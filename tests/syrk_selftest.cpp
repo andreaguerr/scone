@@ -1,35 +1,11 @@
-// Self-test of the double-double product S = A^T A of src/syrk_tiles.hpp (the Schur product of scone).
+// Self-test of the double-double product S = A^T A of src/syrk_tiles.hpp, the Schur product of scone.
+// tests/syrk_selftest.sh builds and runs it and compares the hashes it prints with tests/syrk_selftest.expected
+// (docs/DEVELOPING.md, "The tests").  -DSYRK_SELFTEST_NO_MPFR leaves out the comparison with MPFR and needs neither
+// MPFR nor GMP; -DSYRK_SELFTEST_NO_MAIN leaves out main(), for a harness that wants the cases.
 //
-//   tests/syrk_selftest.sh [--quick]            builds and runs it, and compares the hashes it prints
-//                                               with tests/syrk_selftest.expected
-//
-// What is checked, for every case:
-//   * every entry of the lower triangle against the exact sum (MPFR): the error must stay below 2^-94
-//     in units of sqrt(S_kk S_ll), and an entry is finite exactly when its exact value is;
-//   * the strict upper triangle of S is not touched;
-//   * the result does not depend on the number of threads or on the tiling: the product is run with the
-//     tilings that 1, 2, 3, 4, 8, 20, 40, 64 and 80 threads get (on as many of those threads as OpenMP
-//     allows here), and all runs must give the same bits;
-//   * how many blocks of 32 rows use the biased kernel, where a case is built for a given number;
-//   * one hash of S, printed, to compare builds: the same hashes on another machine or with another
-//     compiler mean that that build computes the same bits.
-// Then many small hostile matrices are run, with a combined hash per family.
-//
-// The cases: 35 cases and 12,000 small matrices of general kinds; cases at the lower end of the
-// window of the biased kernel (pieces of columns with norms 2^-400 to
-// 2^-460 next to ordinary columns, in every lane of a strip and every row of a block; see SYRK_TAME_MIN
-// in src/syrk_tiles.hpp); and 8,000 small matrices with exponents around that limit.
-//
-// Compile-time switches: SYRK_SELFTEST_NO_MPFR leaves the comparison with MPFR out (hashes, tilings and
-// the upper triangle only; needs neither MPFR nor GMP); SYRK_SELFTEST_NO_MAIN leaves main() out, for a
-// harness that wants the cases.
-//
-// All data are made from raw 64-bit random draws with exact or correctly rounded operations only (+, -,
-// *, /, sqrt, fma, ldexp), and where a product is added to something the product is exact, so that
-// fusing the two into one operation changes nothing: the matrices are the same with every compiler,
-// library and contraction setting (the hashes are, with Apple clang, g++-15 and x86-64 code).  For the
-// same reason no expression holds two draws: C++ does not say which operand of a product, or which
-// argument of a call, is evaluated first, and two draws there would come in the compiler's order.
+// The data are made from raw 64-bit random draws with exact or correctly rounded operations only; no expression
+// adds a rounded product to anything, and none holds two draws (C++ leaves the order of the operands of a product,
+// and of the arguments of a call, to the compiler), so that the matrices are the same with every compiler.
 #include <omp.h>
 #include <algorithm>
 #include <cmath>
@@ -48,8 +24,7 @@
 #endif
 #include "../src/syrk_tiles.hpp"
 
-// Random numbers that are the same with every compiler and library: raw 64-bit draws and exact arithmetic
-// only (the standard distributions differ between libstdc++ and libc++).
+// raw 64-bit draws, not the standard distributions, which differ between libstdc++ and libc++
 struct Rng {
   std::mt19937_64 r;
   explicit Rng(unsigned seed) : r(seed) {}
@@ -76,11 +51,9 @@ struct Case {
 };
 
 // ---- the hash ------------------------------------------------------------------------------------
-// One step: h and w go in, and the result is a one-to-one function of either when the other is held
-// fixed (xor, products by odd numbers and x ^= x >> 32 are all invertible), so a change in one word
-// always changes the hash, and changes in several words cancel only by a 2^-64 accident.  (The
-// simpler step h ^= w; h *= prime lets the top bit of a word reach only the top bit of h: an even
-// number of flipped sign bits leaves it unchanged.)
+// One step: a one-to-one function of h and of w when the other is held fixed (xor, products by odd numbers and
+// x ^= x >> 32 are invertible), so that a change in one word always changes the hash.  (h ^= w; h *= prime would
+// let the top bit of a word reach only the top bit of h.)
 static std::uint64_t mix(std::uint64_t h, const std::uint64_t w) {
   h ^= w;
   h *= 0x9E3779B97F4A7C15ull;
@@ -89,9 +62,8 @@ static std::uint64_t mix(std::uint64_t h, const std::uint64_t w) {
   h ^= h >> 32;
   return h;
 }
-// Hash of the lower triangle: all 64 bits of both parts of every entry (the sign of a zero included),
-// except that every NaN counts as one and the same value.  The bits of a NaN are not fixed by IEEE 754:
-// x86 sets the sign bit of a NaN it generates, arm64 does not.
+// Hash of the lower triangle: all 64 bits of both parts of every entry (the sign of a zero included), but every
+// NaN counts as one value: x86 sets the sign bit of a NaN it generates, arm64 does not.
 static std::uint64_t hash_lower(const std::vector<dd>& S, int n) {
   std::uint64_t h = 1469598103934665603ull;
   for (int l = 0; l < n; ++l)
@@ -183,7 +155,7 @@ static bool check(const Exact& X, int n, const std::vector<dd>& S, double& worst
       }
       if (!fin[(size_t)k * n + k] || !fin[(size_t)l * n + l]) continue;
       if (!is_finite(got)) {
-        // tolerated only if a product overflows on the way although the sum is finite (never in these cases)
+        // (right only where a product overflows on the way to a finite sum, which no case here does)
         ok = false; why = "non-finite entry where the exact value is finite"; break;
       }
       Mp d = to_mp(got) - E[id];
@@ -204,7 +176,7 @@ static bool check(const Exact& X, int n, const std::vector<dd>& S, double& worst
 
 // One small matrix of a hostile kind (constant, alternating, few distinct values, one huge entry per
 // block, geometric decay, small integers, ...), with exponents around `centre` and rows spread over up to
-// 2^+-(maxspread - 1).  (maxspread = 60 in the first three families of small matrices.)
+// 2^+-(maxspread - 1).
 static void fuzz_matrix(Rng& r, const int centre, const int maxspread, long& m, int& n, std::vector<dd>& A) {
   m = 1 + (long)(r.r() % 130);
   n = 1 + (int)(r.r() % 7);
@@ -274,8 +246,8 @@ static long fuzz(const long trials, const int centre, const int maxspread, const
 }
 
 // ---- cases at the lower end of the window of the biased kernel -------------------------------------
-// The limit that these cases are built around.  It is written out here, not taken from the header: the
-// window is part of what was verified, and a header with another limit must fail the cases below.
+// The limit that these cases are built around, written out here and not taken from SYRK_TAME_MIN: a header with
+// another limit must fail the cases below.
 static const double WINDOW_MIN = 0x1p-914;   // smallest sum of squares of a tame piece (norm 2^-457)
 
 // the sum of squares as syrk_tiles::piece_scale forms it (four chains of fma)
@@ -413,8 +385,7 @@ static std::vector<Case> make_cases(const bool quick) {
                          A[(size_t)k * m + i] = mkdd(hi, hi * 0x1p-55);
                        }
                    }});
-  // (with a window that ended at 2^-800 this case would be on the general path; the pieces of the columns
-  // at 2^-450 have norms near 2^-447.5 and are tame: all 7 blocks use the biased kernel)
+  // (the pieces of the columns at 2^-450 have norms near 2^-447.5 and are tame: all 7 blocks use the biased kernel)
   cases.push_back({"tiny entries 2^-300, 2^-450 (bias path; squares below 2^-800)", 200, 21, [](std::vector<dd>& A, long m, int n) {
                      Rng r(17);
                      for (int k = 0; k < n; ++k)
@@ -546,11 +517,9 @@ static std::vector<Case> make_cases(const bool quick) {
   return cases;
 }
 
-// Scaling a matrix by a power of two scales every operation of the biased kernel exactly, unless a
-// result is rounded differently because it has become denormal.  For rows of comparable size none does
-// inside the window: S(2^-452 A) must be 2^-904 S(A), bit for bit.  (The pieces of the scaled matrix
-// have norms 2^-449.9 to 2^-446.1; the bias of a block is at least 2^-898.5, and the errors of its sums,
-// the smallest numbers the kernel works with, are near 2^-951: far above 2^-1022.)
+// Scaling a matrix by a power of two scales every operation of the biased kernel exactly unless a result becomes
+// denormal, which for rows of comparable size inside the window none does (the smallest numbers the kernel works
+// with here, the errors of its sums, are near 2^-951, far above 2^-1022): S(2^-452 A) must be 2^-904 S(A) bit for bit.
 static bool scaling_check(std::uint64_t& hash, long& biased, long& nblk) {
   const long m = 300;
   const int n = 41;
@@ -669,11 +638,9 @@ int main(int argc, char** argv) {
     put_hash(h, name);
     if (!ok) ++nfail;
   }
-  // exponents around 0, around 2^+-400 (2^400 is the upper limit of the biased kernel, with blocks on both
-  // sides of it; 2^-400 is where a window symmetric about 1 would end), and around the lower limit of this
-  // header (pieces of norm 2^-457: blocks on
-  // both sides of it): entries of 2^-462 with rows spread over up to 2^+-15, and of 2^-460 with rows
-  // spread over up to 2^+-5
+  // exponents around 0 and +-395, rows spread over up to 2^+-59 (the biased kernel ends at norms of 2^400: blocks
+  // on both sides of it); and around its lower end, pieces of norm 2^-457: entries of 2^-462 with rows spread over
+  // up to 2^+-15, and of 2^-460 with rows spread over up to 2^+-5 (blocks on both sides of it)
   const int centres[] = {0, 395, -395, -462, -460};
   const int spreads[] = {60, 60, 60, 16, 6};
   const long ntr = quick ? 500 : 4000;

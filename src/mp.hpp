@@ -1,9 +1,5 @@
-// Minimal value-semantics wrapper around mpfr_t.
-//
-// Precision model: every *newly created* value (default construction, results
-// of operators) gets Mp::prec bits.  Copies keep the precision of their
-// source.  This lets the program hold the problem data at a high precision and
-// run the iterations at a lower one, just by changing Mp::prec between phases.
+// Mp, a value-semantics wrapper around mpfr_t; Ball and Mag, numbers with a bound on their error; decimal output;
+// and end_now, for an exit() that several threads of a parallel region may reach at once.
 #pragma once
 #include <mpfr.h>
 #include <unistd.h>
@@ -15,15 +11,8 @@
 #include <string>
 #include <vector>
 
-// The program is ended by one thread.  A thread that comes while another is ending it waits for the end of the process.
-// (For every exit() that several threads of a parallel region can reach at the same moment.  Two threads inside exit()
-// are undefined behaviour in C, and the C libraries then give each function that was registered with atexit to one of
-// them only, so that one thread can end the process while the other is still at work in such a function.  The thread
-// that waits holds nothing that the thread that ends the program needs, and nothing waits for it: the process ends
-// under it.  pause() returns when a signal was handled: hence the loop.)
-// The gate is a function of its own: the first thread that comes to it passes, and every thread that comes after it
-// stays in it until the process has ended.  (It has one caller besides end_now: second::refused of src/main.cpp, which
-// starts the program again from a thread of a parallel region without going through exit().)
+// The first thread to come passes and ends the process; every later one waits here until the process ends under it
+// (two threads inside exit() are undefined behaviour; pause() returns after each handled signal, hence the loop).
 inline void end_gate() {
   static std::atomic_flag ending = ATOMIC_FLAG_INIT;
   if (ending.test_and_set()) for (;;) pause();
@@ -33,6 +22,8 @@ inline void end_gate() {
   std::exit(status);
 }
 
+// Precision: a new value (default or numeric constructor, operator result) gets Mp::prec bits; a copy keeps that of
+// its source.  So the data can stay at a high precision while the iterations run at a lower one.
 struct Mp {
   mpfr_t v;
   static inline mpfr_prec_t prec = 256;
@@ -101,9 +92,8 @@ inline std::string mp_str(const Mp& a, int digits) {
   s.resize(n);
   return s;
 }
-// The same number with its last digit rounded downwards (towards minus infinity) and upwards: a number that is
-// printed as a bound from below must not be above the number it stands for, and one that is printed as a bound
-// from above must not be below it.
+// The last digit rounded towards minus infinity (up = false) or plus infinity: a number printed as a lower bound
+// must not be above the number it stands for, nor one printed as an upper bound below it.
 inline std::string mp_str_towards(const Mp& a, int digits, bool up) {
   if (mpfr_zero_p(a.v)) return "0";
   const char* format = up ? "%.*RUe" : "%.*RDe";
@@ -115,7 +105,6 @@ inline std::string mp_str_towards(const Mp& a, int digits, bool up) {
 }
 inline std::string mp_str_down(const Mp& a, int digits) { return mp_str_towards(a, digits, false); }
 inline std::string mp_str_up(const Mp& a, int digits) { return mp_str_towards(a, digits, true); }
-// plain fixed-point decimal string (the format SDPB writes)
 inline std::string mp_str_fixed(const Mp& a, int digits_after_point) {
   int n = mpfr_snprintf(nullptr, 0, "%.*Rf", digits_after_point, a.v);
   std::string s(n + 1, '\0');
@@ -125,19 +114,15 @@ inline std::string mp_str_fixed(const Mp& a, int digits_after_point) {
 }
 
 // ---- a value with a bound on its error ------------------------------------------
-// The final checks must not announce a sign that rounding has decided.  A Ball is a
-// number v with a bound e on its error: the exact quantity lies in [v - e, v + e].
-// The value is rounded to nearest and the bound upwards.  An operation that MPFR
-// carries out exactly adds nothing to the bound, so exact data stay exact: a zero
-// remains a zero and a constraint that holds with equality is seen to hold.
+// The exact quantity lies in [v - e, v + e]; v is rounded to nearest and e upwards, and an operation that MPFR
+// carries out exactly adds nothing to e (exact data stay exact).  For the final checks: no sign decided by rounding.
 struct Ball {
   Mp v, e;
   Ball() {}
   explicit Ball(const Mp& x) : v(x) {}   // an exact number
 };
 
-// the operation that produced r.v was rounded to nearest (`inexact`: the value MPFR
-// returned): the error is at most 2^-prec |r.v|
+// r.v came from a rounding to nearest (inexact: the ternary value of MPFR): its error is at most 2^-prec |r.v|
 inline void ball_rounded(Ball& r, int inexact) {
   if (!inexact) return;
   Mp t;
@@ -198,22 +183,16 @@ inline Ball operator/(const Ball& a, const Ball& b) {
   ball_rounded(r, t);
   return r;
 }
-// What the bound allows one to say.  (A comparison with a NaN is false: a computation
-// that failed is never "certainly" anything.)
+// A comparison with a NaN is false: a computation that failed is never "certainly" anything.
 inline bool certainly_pos(const Ball& b) { return b.v > b.e; }
 inline bool certainly_nonneg(const Ball& b) { return b.v >= b.e; }
 inline bool certainly_neg(const Ball& b) { return -b.v > b.e; }
 inline bool exactly_zero(const Ball& b) { return mpfr_zero_p(b.v.v) && mpfr_zero_p(b.e.v); }
-// the quantity must be >= 0:  +1 it certainly is, -1 it certainly is not, 0 undecided
 inline int sign_nonneg(const Ball& b) { return certainly_nonneg(b) ? 1 : (certainly_neg(b) ? -1 : 0); }
 
 // ---- a cheap upper bound ----------------------------------------------------------
-// Where a long computation needs a bound on the error of every number (the elimination
-// of the equalities, their substitution in the constraint rows), the bounds are kept as
-// magnitudes m 2^e, m a double in [0.5, 1) or zero: a few nanoseconds per operation, and
-// no size is out of range.  Every operation rounds upwards (by 2^-50, more than the
-// rounding of the double arithmetic), so a Mag is never below what it stands for; a zero
-// stays a zero.
+// Mag: m 2^e, m a double in [0.5, 1) or zero and e a long, so that no size is out of range.  Every product and sum
+// rounds upwards by a factor 1 + 2^-50, more than the double rounding: a Mag is never below what it stands for.
 struct Mag {
   double m = 0;
   long e = 0;
@@ -231,8 +210,8 @@ inline Mag mag_up(const Mp& x) {   // at least |x|
   return mag_make(std::fabs(d), e);
 }
 inline Mag mag_2exp(long k) { return Mag{0.5, k + 1}; }   // 2^k
-// At least |x|, and less than twice it, from the exponent alone: for loops over every number of the rows, where the
-// conversion of mag_up (a rounding of the whole mantissa) is what costs.  A number that is none counts as huge.
+// 2^E for x = m 2^E, 1/2 <= |m| < 1: at least |x|, at most twice it, from the exponent alone (cheaper than mag_up,
+// which rounds the whole mantissa, in loops over every number of the rows).  NaN and infinity count as huge.
 inline Mag mag_top(const Mp& x) {
   if (mpfr_zero_p(x.v)) return Mag();
   if (!mpfr_regular_p(x.v)) return Mag{0.5, LONG_MAX / 8};
@@ -257,7 +236,7 @@ inline bool operator<(const Mag& a, const Mag& b) {
   if (a.m == 0) return true;
   return a.e != b.e ? a.e < b.e : a.m < b.m;
 }
-inline Mag mag_shift(const Mag& a, long k) { return a.m == 0 ? a : Mag{a.m, a.e + k}; }   // a 2^k
+inline Mag mag_shift(const Mag& a, long k) { return a.m == 0 ? a : Mag{a.m, a.e + k}; }
 inline Mp mag_mp(const Mag& a) {   // the same number as an Mp, rounded upwards
   Mp r;
   if (a.m == 0) return r;
@@ -265,7 +244,7 @@ inline Mp mag_mp(const Mag& a) {   // the same number as an Mp, rounded upwards
   mpfr_mul_2si(r.v, r.v, a.e, MPFR_RNDU);
   return r;
 }
-// |x| against a: -1 below, 0 equal, +1 above.  Decided on the exponents whenever they differ.
+// |x| against a: -1 below, 0 equal, +1 above.  Both mantissas lie in [0.5, 1), so differing exponents decide.
 inline int cmp_abs(const Mp& x, const Mag& a) {
   if (mpfr_zero_p(x.v)) return a.m == 0 ? 0 : -1;
   if (a.m == 0) return 1;

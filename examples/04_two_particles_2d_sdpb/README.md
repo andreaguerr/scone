@@ -23,7 +23,7 @@ two command lines side by side. `sdpb_out.txt` and `sdpb_y.txt` are what SDPB wr
 it: its `out.txt`, without the line of its run time, and its `y.txt`, from SDPB
 3.0.0-90-g72ad4d8b with `pmp2sdp --precision=768` and
 `sdpb --precision 768 --dualityGapThreshold 1e-12`. Its two objectives are
-4.83919067727910 and 4.83919067728647. Its y agrees with scone's to 5e-5 on components
+4.83919067727910 and 4.83919067728647. Its y agrees with scone's to 3e-5 on components
 of size up to 512: the objective fixes y less sharply than it fixes the bound
 (`docs/SDPB.md`, "The solution y").
 

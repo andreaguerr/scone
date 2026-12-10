@@ -1,99 +1,6 @@
-// The output folder of SDPB, written by scone for a matrix file (--pmp with --outDir, --writeSolution).
-//
-// Someone whose scripts call pmp2sdp and sdpb on a matrix file and then read SDPB's output folder can call
-// scone on the same file and read this folder with the same scripts: the same file names, the same layout,
-// the same variables and signs, the same notation of the numbers.  What SDPB writes is taken from its source
-// (commit 72ad4d8b, version 3.0.0-90; the files concerned are the same in 3.1.0) and from folders
-// that it wrote; tests/run.py compares every file below with such folders (tests/data/sdpb_ref).
-//
-//   out.txt                        seven lines "key = value;"                                        always
-//   iterations.json                one record per Newton iteration                                   always
-//   c_minus_By/c_minus_By.json     every block of the file at the solution                           always
-//   y.txt                          the free variables y                                              y
-//   z.txt                          all the variables z of the file                                   z
-//   x_<j>.txt                      the multiplier of block j of the file, as a vector                x
-//   X_matrix_<2j>.txt              the same as a matrix                                              X
-//   Y_matrix_<2j>.txt              block j of the file at the solution, as a matrix                  Y
-//
-// (last column: the letter of --writeSolution that asks for the file; the list is SDPB's, default x,y.)
-//
-// out.txt says whose folder it is.  As SDPB does when it has read its command line (SDPB_Parameters.cxx), the
-// directory is made and its out.txt emptied before the matrix file is opened (Folder::start), and the seven
-// lines are written last, when every other file is there (Folder::write).  So an out.txt with text is that of
-// this run and stands for a complete folder, and an empty one says that the run did not get that far: the file
-// was refused, the run was stopped, or it is still going.  The out.txt of an earlier run does not outlive a run
-// that names the folder and whose command line is accepted, unless the program may not open it for writing or may
-// not look into its folder: it then stays as it is, and the run ends with exit status 5 and a line that names the
-// file or the folder (at its start; for the folder of a label that is closed altogether, when the solve of that
-// objective starts).  The same holds when a file of the result cannot be written, or when the folder cannot
-// be given for the file (a sample scaling that is not positive, and the two other cases of Folder::write): the
-// run ends with exit status 5 or 1 and its out.txt is empty.  With --out next to --outDir the folder is written
-// first and the two files of --out after it, y.txt before out.txt; an out.txt that is cut short is emptied again
-// (put_last), and so is the out.txt of the folder when a file of --out cannot be written (Folder::withdraw).
-// When the run starts, both places are prepared and the out.txt of both emptied before the run ends for either (the
-// driver, with Folder::start and forget_earlier_out).  So no out.txt that the program can write, in either place, has
-// text after a run that was to write it and did not write everything it was asked for.  (A run with --dump-rows writes
-// into neither place and one with --eval-y not into the directory of --out: they leave them alone.  With --objectives
-// the folders are those of the labels that objective_labels reads.)
-// With a native file no folder is written and nothing is made, but the run names the DIR of --outDir: an out.txt with
-// text that is there, or in the folder of a label, is emptied when the run starts (Folder::start), so that the words
-// of a run on a matrix file do not stand in DIR after it.  One that may not be opened for writing ends the run at its
-// start with exit status 5 and its name; one in a folder that is closed altogether is not seen, and stays.
-//
-// out.txt says what was established, and no more (Outcome and the namespace `reason` below; the same words and
-// the same rule for the out.txt of --out, which the driver writes).  SDPB's words for an optimum stand in
-// terminateReason only when the run ends as solved under the rule of the certificate.  primalObjective is a
-// number only where it is an upper bound on the optimum that the run has proved (or the estimate with which a
-// run under --gap-rule distance ends as solved, and the words say so); where no upper bound is established it
-// is "inf", and so is dualityGap.  dualObjective is always the objective of the file at the y that is written, less
-// what the evaluation of that objective leaves open (the rounding of its products, and what the reader knows of an
-// objective that it has reduced): where y satisfies every constraint it is a bound from below on the optimum.  The
-// last digit of primalObjective is rounded upwards and that of dualObjective downwards.
-//
-// The variables.  The file has variables z_0 ... z_N, an objective a.z, a normalization n.z = 1 and blocks
-// M_j(z) = sum_k z_k M_jk that must be positive semidefinite.  pmp2sdp removes the variable with the largest
-// |n_k|, the first one among equals; so does the reader of src/pmp.hpp (HiProblem::inorm).  y is z without
-// that component, z_i = (1 - sum_{k != i} n_k z_k) / n_i, and the solver maximises b0 + b.y.
-//
-// Where the numbers come from.  y is the solver's final point in the variables of the file, at --prec bits.
-// z and the blocks M_j(z) are those of the final check (pmp::verify), which reads the file again and
-// evaluates every block from the file's own numbers at --prec bits: nothing of the iteration enters them,
-// and the matrices in c_minus_By are the ones that the report has judged ("0 of N blocks violated").
-//
-//   c_minus_By[j]   the entries of s_j M_j(z) in the order (0,0), (0,1), (1,1), (0,2), (1,2), (2,2), ...: the
-//                   upper triangle column by column, which for a symmetric matrix is the lower triangle row
-//                   by row, the packed order of this program (pk in src/smallmat.hpp).  No factor 2 off the
-//                   diagonal.  All the blocks of the file, in the order of the file, also those that do not
-//                   depend on y (which the solver drops when it reads the file).
-//   s_j             the "sample scaling" of the block, by pmp2sdp's rules for a block of constants
-//                   (sample_scaling below).  It is 1 unless the block has a prefactor other than 1.
-//   x_<j>           with L_j the multiplier of block j, b_n + sum_j <L_j, dM_j/dy_n> = 0 for every free
-//                   variable n:  x[r,r] = L_j[r][r] / s_j,  x[r,c] = 2 L_j[r][c] / s_j,  in the order above.
-//   X, Y            X_matrix_<2j> = L_j and Y_matrix_<2j> = M_j(z), row by row.  (SDPB: X = (beta^2 / s_j) L_j
-//                   and Y = (s_j / beta^2) M_j with beta the sampled bilinear basis of the block, and
-//                   beta^2 = s_j unless the block gives a basis or a reduced scaling of its own.  A file with
-//                   such a key is not served: SDPB 3.0.0-90 itself carries two of them over to the blocks
-//                   that follow.)
-//
-// The multiplier of a block of the file.  The solver holds block j as D_j M_j D_j, D_j the diagonal congruence
-// of pmp::precondition (HiProblem::dscale), its equation is A^T x + b^ = 0 with b^ the objective in its
-// variables divided by its length beta, and the packed x of a block holds a symmetric matrix Xs_j.  Hence
-//     L_j = beta D_j Xs_j D_j,      sum_j <L_j, dM_j/dy_n> + b_n = beta (R^T r)_n,
-// r the residual that the report gives and R the triangular matrix of the change of variables; L_j = 0 for a
-// block that the reader dropped.  (Checked by tests/run.py: the equation, from the files that are written.)
-//
-// Blocks that the reader read as an equality.  Two opposite 1 x 1 blocks, v.z >= 0 and -t v.z >= 0, are an
-// equality, which the reader eliminates with one variable of the file for each (src/cone.hpp, pmp::read): the
-// solver holds neither block.  Their multipliers l1, l2 >= 0 enter the equation above only through
-// nu = l1 - t l2, the multiplier of the equality, and nu follows from the equation for the eliminated variables,
-//     b_n + sum over the other blocks of <L_j, dM_j/dy_n> + sum over the pairs of nu_i v_i[n] = 0,
-// a linear system with as many equations as variables were eliminated (pair_multipliers below).  The files then
-// give l1 = nu, l2 = 0 where nu > 0 and l1 = 0, l2 = -nu / t otherwise.
-//
-// The notation of a number is SDPB's (number() below): its readers in the Wolfram Language apply ToExpression
-// to the lines of y.txt and z.txt, which takes 5.99e-01 for an expression in the symbol e and 0.599 for a number.
-//
-// What is not SDPB's: see the README, "Using scone in place of SDPB".
+// The output folder in SDPB's layout, written for a matrix file under --outDir (out.txt, iterations.json,
+// c_minus_By/c_minus_By.json and the files of --writeSolution), so that scripts written for SDPB can read it.
+// docs/OUTPUT.md describes the files, docs/SDPB.md what differs from SDPB.
 #pragma once
 #include <fcntl.h>
 #include <omp.h>
@@ -113,19 +20,13 @@
 
 namespace sdpb_out {
 
-// ---- numbers -------------------------------------------------------------------------------------------
-// SDPB prints every number through a C++ stream in the default floating format (set_stream_precision.hxx):
-// with P1 = ceil(b log10 2) + 1 significant digits in out.txt, c_minus_By.json and iterations.json, and with
-// P1 - 1 in the files of --writeSolution; b is its precision in bits, here --prec.
+// SDPB's notation (a C++ stream in the default format): P1 = ceil(b log10 2) + 1 significant digits in out.txt and
+// c_minus_By.json, P1 - 1 in the files of --writeSolution; b: the precision in bits, here --prec.
 inline int digits_of(long prec) { return (int)std::ceil((double)prec * std::log10(2.0)) + 1; }
 
-// v with `digits` significant digits, as that format writes it: 0 is "0"; otherwise the digits without the
-// zeros at their end and, with X the decimal exponent (|v| = d.ddd x 10^X), plain notation if -4 <= X < digits
-// (0.000123, 12345678.91, 1000) and d.ddd, "e", the sign of X and at least two digits of |X| otherwise
-// (6.46e-15, 1.15e-104, 1e+300); "-" in front of a negative number, nothing in front of a positive one.
-// plain: the count that decides between the two notations, if it is not `digits` (see the doubles below).
-// towards: how the last digit is rounded.  To nearest for every number but the two bounds of out.txt: the upper
-// bound is rounded upwards and the bound from below downwards, so that the digits that are written are bounds too.
+// v with `digits` significant digits as that stream writes it: trailing zeros dropped, plain notation if
+// -4 <= X < digits (X the decimal exponent), otherwise d.ddde-XX (the sign of X, two digits of |X| at least).  plain:
+// that bound, if it is not `digits`.  towards: the rounding of the last digit, up or down for the bounds of out.txt.
 inline std::string number(mpfr_srcptr v, int digits, int plain = 0, mpfr_rnd_t towards = MPFR_RNDN) {
   if (mpfr_nan_p(v)) return "nan";
   if (mpfr_inf_p(v)) return mpfr_sgn(v) < 0 ? "-inf" : "inf";
@@ -153,8 +54,7 @@ inline std::string number(mpfr_srcptr v, int digits, int plain = 0, mpfr_rnd_t t
 inline std::string number(const Mp& v, int digits) { return number(v.v, digits); }
 inline std::string number_up(const Mp& v, int digits) { return number(v.v, digits, 0, MPFR_RNDU); }
 inline std::string number_down(const Mp& v, int digits) { return number(v.v, digits, 0, MPFR_RNDD); }
-// A double of the iteration: in the notation of a stream that prints 17 digits, with as few of them as give
-// the same double back.  More digits would be those of its binary expansion, not of the quantity.
+// A double: in the notation of a 17-digit stream, with the fewest digits that give the same double back.
 inline std::string number(double v) {
   mpfr_t t;
   mpfr_init2(t, 53);
@@ -168,12 +68,6 @@ inline std::string number(double v) {
   return s;
 }
 
-// ---- files and directories -------------------------------------------------------------------------------
-// A file or a directory that cannot be written is said on standard error, with the reason, and ends the run
-// with exit status 5, as for --out.
-
-// A file that could not be written: its name, the reason (errno), and whether it was the file itself that
-// could not be made or its content that could not be written.
 struct Unwritten {
   std::string path;
   int reason = 0;
@@ -183,8 +77,8 @@ struct Unwritten {
     else fprintf(stderr, "%s: %s\n", path.c_str(), strerror(reason));
   }
 };
-// `text` becomes the content of the file `path`.  false, with *why filled in and nothing printed, if it does
-// not (the files of the blocks are written by several threads, which report through this).
+// false, with *why filled in and nothing printed (several threads report through it), if `text` is not written to
+// `path`.
 inline bool put(const std::string& path, const std::string& text, Unwritten* why) {
   FILE* f = fopen(path.c_str(), "w");
   if (!f) { *why = Unwritten{path, errno, false}; return false; }
@@ -199,17 +93,14 @@ inline bool put(const std::string& path, const std::string& text) {
   why.say();
   return false;
 }
-// The text of an out.txt, which is the last file that is written into its directory.  A script reads the first line
-// of out.txt to learn how the run ended, so the words of a result must not stand there after a run that ends because
-// a file could not be written: if the text is not written whole (a full disk can cut it off after its first line),
-// the file is emptied again, which needs no room.  false, with one line printed, if the text is not there.
+// out.txt, written last: if its text is not written whole (a full disk), the file is emptied again, which needs no
+// room, so that no partial result stands in it.  false, with one line printed, if the text is not there.
 inline bool put_last(const std::string& path, const std::string& text) {
   if (put(path, text)) return true;
   Unwritten unsaid;
   put(path, "", &unsaid);
   return false;
 }
-// the directory and those above it, as far as they are missing (SDPB: create_directories)
 inline bool make_directories(const std::string& path) {
   for (size_t at = 1; at <= path.size(); ++at) {
     if (at < path.size() && path[at] != '/') continue;
@@ -220,8 +111,8 @@ inline bool make_directories(const std::string& path) {
   if (stat(path.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) { fprintf(stderr, "%s: not a directory\n", path.c_str()); return false; }
   return true;
 }
-// Do two names of the command line mean one directory?  By the file system if both exist, by their text
-// (without doubled and final slashes and a leading "./") otherwise.
+// Two names of one directory: by the file system if both exist, otherwise by their text without doubled and final
+// slashes and a leading "./".
 inline bool same_directory(const std::string& a, const std::string& b) {
   struct stat sa, sb;
   if (stat(a.c_str(), &sa) == 0 && stat(b.c_str(), &sb) == 0) return sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino;
@@ -235,13 +126,8 @@ inline bool same_directory(const std::string& a, const std::string& b) {
   };
   return plain(a) == plain(b);
 }
-// The labels of an objectives file (--objectives), each the name of the folder DIR/<label> of an objective, by
-// the rules of read_objectives in src/main.cpp: the text of a line before its first colon, without the blanks
-// around it, or obj<k> for the k-th objective (from 0) if the line has no label; empty lines and lines that
-// start with # are no objectives.  Read here before the problem is, without a word and without ending the
-// program: the scan stops at the first line that read_objectives will refuse for its label or for a control
-// character (a label with a '/' in it, "." and ".." name no folder below DIR, and none is touched for them),
-// and a file that cannot be opened has no labels.
+// The labels of an --objectives file, by the rules of read_objectives (src/main.cpp), which this must follow.
+// Silent; it stops at the first line that read_objectives refuses, so that no folder outside DIR is touched.
 inline std::vector<std::string> objective_labels(const std::string& path) {
   std::vector<std::string> labels;
   std::ifstream f(path);
@@ -262,9 +148,8 @@ inline std::vector<std::string> objective_labels(const std::string& path) {
   return labels;
 }
 
-// ---- the sample scaling of a block -------------------------------------------------------------------------
-// The text of a JSON value of the matrix file, as the reader kept it (pmp::RawBlock::keys), read here without
-// ending the program on what is not expected: every function says false instead.
+// A JSON value of the matrix file as the reader kept it (pmp::RawBlock::keys); every function returns false on what
+// it does not expect.
 struct Text {
   const char *p, *e;
   explicit Text(const std::string& s) : p(s.data()), e(s.data() + s.size()) {}
@@ -296,7 +181,7 @@ struct Text {
     out.assign(a, (size_t)(p - a));
     return p > a;
   }
-  bool value(Mp& x) {   // a decimal number, rounded to the precision of x
+  bool value(Mp& x) {
     std::string w;
     if (!word(w) || w.empty()) return false;
     for (const char ch : w)
@@ -305,7 +190,7 @@ struct Text {
     mpfr_strtofr(x.v, w.c_str(), &end, 10, MPFR_RNDN);
     return *end == '\0' && mpfr_number_p(x.v) != 0;
   }
-  bool values(std::vector<Mp>& out) {   // an array of numbers
+  bool values(std::vector<Mp>& out) {
     out.clear();
     if (!take('[')) return false;
     if (take(']')) return true;
@@ -316,7 +201,7 @@ struct Text {
       return take(']');
     }
   }
-  bool skip() {   // any value
+  bool skip() {
     blanks();
     if (p >= e) return false;
     if (*p == '"') { std::string w; return word(w); }
@@ -340,11 +225,8 @@ struct Text {
   }
 };
 
-// A prefactor {"base": b, "constant": c, "poles": [p, ...]} at the point x: c b^x / prod_p (x - p), as SDPB
-// evaluates it for the sample scalings (Damped_Rational.hxx, sample_scalings.cxx): a factor x - p below
-// 1e-16 in size is replaced by 1e-16, and a prefactor that does not give its constant or its base has zero
-// there, which is how SDPB's parser starts them (Json_Damped_Rational_Parser.hxx).  A key that SDPB does
-// not know (it refuses the file) is passed over.
+// A prefactor at x, c b^x / prod_p (x - p), as SDPB evaluates it (Damped_Rational.hxx): a factor below 1e-16 in size
+// becomes 1e-16, and a missing constant or base is zero, as SDPB's parser starts them; unknown keys are passed over.
 inline bool prefactor_at(const std::string& text, const Mp& x, Mp& value) {
   Text t(text);
   Mp constant(0), base(0);
@@ -375,18 +257,10 @@ inline bool prefactor_at(const std::string& text, const Mp& x, Mp& value) {
   return true;
 }
 
-// The sample scaling s_j of a block of constants, by the rules of pmp2sdp (Polynomial_Vector_Matrix.cxx,
-// sample_points.cxx, sample_scalings.cxx): the number "sampleScalings"[0] if the block has that key;
-// otherwise its prefactor (key "prefactor" or "DampedRational") at the sample point, which is
-// "samplePoints"[0] if the block has that key and 0 otherwise; 1 if the block has no prefactor either.
-// Measured on SDPB's folders: 3, 0.5 and 7 for the three spellings (tests/data/sdpb_ref/tiny_scaled).  The
-// matrix files of bootstrap problems that were at hand have the prefactor 1 and none of the other keys.
-// A key that is given twice counts as it stands last, as in SDPB's parser.
-// basis: a key of the block that enters X and Y and nothing else (see the top of this file), if it has one.
-// false, with the reason in *why, if the keys cannot be read or the scaling is not a positive number: SDPB
-// imposes s_j M_j >= 0, which is the constraint that scone has solved only for s_j > 0.  "Not a positive number"
-// is: a number below zero; zero; a key ("sampleScalings", "samplePoints", the prefactor) whose text cannot be
-// read as numbers.  In each of these the run cannot say that it solved the constraint of the file as SDPB reads it.
+// The sample scaling s_j of a block of constants, by pmp2sdp's rules: "sampleScalings"[0]; else the prefactor at
+// "samplePoints"[0], or at 0; else 1.  The last of a repeated key counts.  basis: a key that changes X and Y.
+// false, with *why, unless s_j is a positive number: SDPB imposes s_j M_j >= 0, the constraint solved here only for
+// s_j > 0.
 inline bool sample_scaling(const pmp::Evaluated::Block& block, Mp& s, std::string* basis, std::string* why) {
   const std::string *prefactor = nullptr, *points = nullptr, *scalings = nullptr;
   basis->clear();
@@ -420,49 +294,28 @@ inline bool sample_scaling(const pmp::Evaluated::Block& block, Mp& s, std::strin
   return true;
 }
 
-// ---- what an out.txt says -----------------------------------------------------------------------------------
-// The first four lines of an out.txt, for the folder of --outDir (Folder::write) and for the out.txt of --out (the
-// driver): the words of terminateReason, and whether the run has an upper bound on the optimum to give.
-//   upper true    primalObjective is that upper bound and dualityGap is SDPB's formula on the two objectives,
-//                 |primal - dual| / max(|primal| + |dual|, 1);
-//   upper false   no upper bound is established: primalObjective and dualityGap are written as "inf".
-// dualObjective is the objective of the file at the y that is written, less what its evaluation leaves open, in every
-// case; it is a bound from below on the optimum exactly when that y satisfies every constraint, which the words say.
+// The first lines of an out.txt (the folder of --outDir, and --out): the words of terminateReason, and whether
+// primalObjective and dualityGap are a proved upper bound and its gap (upper) or "inf".
 struct Outcome {
   const char* reason;
   bool upper;
 };
-// The words.  The first are SDPB's for an optimum, and a script that looks for them finds them only after a run
-// that ends as solved under the rule of the certificate (exit status 0 for that objective).  None of the others
-// contains them.
+// Only `optimal` holds SDPB's words for an optimum, and only a run solved under the rule of the certificate writes it;
+// no other sentence may contain them.
 namespace reason {
-// y satisfies every constraint of the file, the certificate holds and its upper bound is within the gap asked; or
-// the objective does not depend on y; or the equalities fix every variable and the value there is known to the gap
 const char* const optimal = "found primal-dual optimal solution";
-// y satisfies every constraint and an upper bound is proved, but the two are further apart than the gap asked
 const char* const short_of_gap = "not converged: the bounds are proved, the gap is not reached";
-// the same bounds, within the gap, at a point that the solver's own evaluation of the constraints does not confirm
 const char* const unconfirmed = "not converged: the bounds are proved, the point is not confirmed by the solver's own check";
-// y satisfies every constraint, so dualObjective is a bound from below; nothing bounds the optimum from above
 const char* const no_certificate = "not converged: no certificate, no upper bound is established";
-// a constraint is violated at y, or the precision does not decide it: dualObjective is not a bound either
 const char* const not_feasible = "not converged: y is not shown to satisfy the constraints";
-// --gap-rule distance, a run that ends as solved by that rule (exit status 0): primalObjective is its estimate
 const char* const estimate = "solved by the estimate of --gap-rule distance, not certified";
-// the same rule with the diameter of the feasible set in the place of the estimated distance
 const char* const diameter = "solved by --gap-rule distance with the diameter of the feasible set, not certified";
-// --gap-rule distance, a run that does not end as solved, at a y that satisfies every constraint
 const char* const no_estimate = "not converged under --gap-rule distance: no upper bound is established";
 }  // namespace reason
 
-// The out.txt of an earlier run in the directory `dir` of --out, or with an objectives file in the folders
-// dir/<label> of its labels, is emptied: a run that ends before it has a result (a file that is refused or found
-// infeasible while it is read, a run that is stopped) then leaves no out.txt that says "found primal-dual optimal
-// solution" for it.  Nothing is made that is not there.  0, or the exit status with which the run ends (5), with one
-// line for every out.txt that could not be emptied: the others are emptied all the same.  (Folder::start does the
-// same with the DIR of --outDir when the input is a native file, for which no folder is written.)
-//   dir_said   the test of `dir` has failed and printed its line (the driver): the out.txt of `dir` itself is emptied
-//              if it can be, and no second line is printed if it cannot
+// Empties the out.txt of an earlier run in `dir`, and in dir/<label> for an objectives file, so that a run that ends
+// early leaves no earlier result there; makes nothing.  0, or 5 after one line per failure.  dir_said: the failure
+// of `dir` was said already.
 inline int forget_earlier_out(const std::string& dir, const std::string& objectives, bool dir_said) {
   std::vector<std::string> folders{dir};
   if (!objectives.empty())
@@ -480,13 +333,10 @@ inline int forget_earlier_out(const std::string& dir, const std::string& objecti
   return status;
 }
 
-// The multipliers of the blocks that the reader read as equalities (see the top of this file).
-//   pairs      the two blocks of each pair, by their numbers in the file
-//   at         the file at the final y; at.columns are the eliminated variables, as indices of z, and every block has
-//              the coefficients of these variables (pmp::Evaluated)
-//   L          per block of the file, its multiplier, packed (empty for a block that has none: zero)
-// out[j], for a block j of a pair: its multiplier, a number that is not negative (zero for every other block).
-// false if the system is too large to be solved here (more than max_rank equalities; the work grows like their cube).
+// The multipliers of the pairs of opposite 1 x 1 blocks v.z >= 0, -t v.z >= 0 read as equalities: nu, the
+// multiplier of the equality, solves b_n + sum_j <L_j, dM_j/dy_n> + sum_i nu_i v_i[n] = 0 over the eliminated
+// variables; then l1 = nu, l2 = 0 if nu > 0, else l1 = 0, l2 = -nu / t.  false beyond PAIR_MAX_RANK eliminated
+// variables (the work grows like their cube).
 const long PAIR_MAX_RANK = 1000;
 inline bool pair_multipliers(const std::vector<std::pair<long, long>>& pairs, const pmp::Evaluated& at, const std::vector<std::vector<Mp>>& L,
                              std::vector<Mp>& out) {
@@ -564,23 +414,19 @@ inline bool pair_multipliers(const std::vector<std::pair<long, long>>& pairs, co
   return true;
 }
 
-// ---- the folder ----------------------------------------------------------------------------------------------
 struct Folder {
-  // the command line
   std::string dir;            // --outDir
   std::string list = "x,y";   // --writeSolution: SDPB's default
   bool dir_given = false, list_given = false;
   bool x = false, y = false, z = false, X = false, Y = false;
   bool active = false;        // a folder is written: --outDir was given and the input is a matrix file
-  // what the run leaves here for it
   pmp::Evaluated at;                       // the file at the final y (pmp::verify fills it)
-  std::vector<IpmIteration> iterations;    // the Newton iterations of the current objective (the stages add them)
+  std::vector<IpmIteration> iterations;    // the Newton iterations of the current objective
   double t_program = 0, t_objective = 0;   // when the program and the current objective started (omp_get_wtime)
   std::string folder;                      // where the current objective is written
 
-  // Before the final check (pmp::verify) of an objective: if the files of the multipliers are asked for and the reader
-  // has eliminated variables through pairs of blocks that it read as equalities, the check keeps the numbers of the
-  // file for those variables (pair_multipliers needs them).  Then the place where the check leaves what it evaluates.
+  // Where pmp::verify leaves what it evaluates; with x or X asked and pairs read as equalities, it keeps the
+  // coefficients of their variables too (pair_multipliers).
   pmp::Evaluated* keep(const HiProblem& P) {
     // (Without a folder the check still leaves the blocks with their keys here: write() tests the sample scalings.)
     at.columns.clear();
@@ -593,8 +439,7 @@ struct Folder {
     return &at;
   }
   std::vector<IpmIteration>* log() { return active ? &iterations : nullptr; }
-  // After the command line is read.  out: the directory of --out; matrix_file: the input is one (--pmp).
-  // 0, or the exit status with which the run ends (2), its line printed.
+  // After the command line is read (out: the directory of --out; matrix_file: --pmp): 0, or 2 after its line.
   int check(const std::string& out, bool matrix_file) {
     if (dir_given && dir.empty()) {
       fprintf(stderr, "bad value '' of --outDir: the name of the directory for the output folder in SDPB's layout\n");
@@ -629,26 +474,15 @@ struct Folder {
     return 0;
   }
 
-  // The run starts: the command line is in order, and nothing has been read yet.  As SDPB does at this point, DIR is
-  // made, with the directories above it, and its out.txt is emptied: whatever happens from here on (a file that is
-  // refused or found infeasible while it is read, a run that is stopped), the out.txt of an earlier run is not left to
-  // speak for this one.  A DIR that cannot be made or written to is said now, not after the solve: it is tested as
-  // the directory of --out is, by making a file of its own name in it, which is removed again.
-  //   solving      false for --eval-y, which writes no out.txt: one that is there is removed
-  //   objectives   the file of --objectives, if given: the folders are then DIR/<label>, and the out.txt that is there
-  //                for a label of the file is emptied (the folder of an objective is made when its solve starts: begin)
-  // 0, or the exit status with which the run ends (5), with one line for every step that failed.  A step that fails
-  // does not keep the later ones from being taken: every out.txt that can be emptied is, also in a DIR in which no
-  // new file can be made.
-  // With a native file no folder is written, and nothing is made or tested: but the run names DIR, so an out.txt with
-  // text that is there, or in the folder DIR/<label> of a label of the objectives file, is emptied as that of the
-  // directory of --out is (forget_earlier_out).  Without it the words of an earlier run on a matrix file would stand
-  // in DIR after a run on a native file that names DIR, whatever its end.
+  // The run starts, before anything is read: DIR is made and tested now, not after the solve, and an out.txt of an
+  // earlier run in it (and in DIR/<label> with --objectives) is emptied, also after a step that failed.  solving false
+  // (--eval-y): out.txt is removed.  With a native file nothing is made, but an out.txt with text in DIR is emptied
+  // all the same.  0, or 5 after one line per failure.
   int start(bool solving, const std::string& objectives) const {
     if (!active) return dir.empty() ? 0 : forget_earlier_out(dir, objectives, false);
     if (!make_directories(dir)) return 5;
     int status = 0;
-    {   // (can a new file be made in DIR?  Found only when the results are written, a folder that is closed costs the solve.)
+    {   // (a DIR that is closed is found now, not after the solve)
       const std::string probe = dir + "/.scone_write_test_" + std::to_string((long)getpid());
       const int fd = open(probe.c_str(), O_WRONLY | O_CREAT, 0644);
       if (fd < 0) { fprintf(stderr, "cannot write a new file in %s: %s\n", dir.c_str(), strerror(errno)); status = 5; }
@@ -672,9 +506,7 @@ struct Folder {
     }
     return status;
   }
-  // An objective starts (objective oi of nobj, with its label): its folder is DIR, or DIR/<label> as for --out when the
-  // objectives come from a file.  The folder is made and its out.txt emptied, as start() does for DIR.
-  // 0, or the exit status with which the run ends (5), its line printed.
+  // An objective starts: its folder (DIR, or DIR/<label>) is made and its out.txt emptied; 0, or 5 after its line.
   int begin(double program_start, double now, size_t oi, size_t nobj, const std::string& label) {
     iterations.clear();
     t_program = program_start;
@@ -710,7 +542,7 @@ struct Folder {
     for (const std::string& v : numbers) t += v + "\n";
     return t;
   }
-  // c_minus_By/c_minus_By.json: one object, one list per block, numbers as strings; no blank and no line end anywhere
+  // c_minus_By/c_minus_By.json: s_j M_j(z) for every block, packed, numbers as strings; no blank and no line end
   bool put_blocks(const std::string& where, const std::vector<Mp>& s, int digits) const {
     std::string t = "{\"c_minus_By\":[";
     for (size_t j = 0; j < at.blocks.size(); ++j) {
@@ -723,8 +555,7 @@ struct Folder {
     return make_directories(where + "/c_minus_By") && put(where + "/c_minus_By/c_minus_By.json", t);
   }
 
-  // --eval-y: what follows from a given y alone, whatever the list says: y.txt, z.txt and c_minus_By.  No out.txt:
-  // nothing was solved.  0, or the exit status with which the run ends.
+  // --eval-y: y.txt, z.txt and c_minus_By of the given y, whatever the list; no out.txt, since nothing was solved.
   int write_point(const std::string& file, long prec, const std::vector<Mp>& yv) const {
     const int P1 = digits_of(prec), P2 = P1 - 1;
     std::vector<Mp> s;
@@ -738,16 +569,9 @@ struct Folder {
     return written ? 0 : 5;
   }
 
-  // The folder of the result of the current objective (begin).
-  //   outcome, pobj, dobj, gap, perr, derr  what goes to out.txt: the words and the numbers of the out.txt of --out
-  //                                         (Outcome above)
-  //   yv                                    the free variables of the file
-  //   P, xs, beta                           the solver's blocks, its multipliers, and the length of the objective
-  //                                         in its variables (see "The multiplier of a block of the file" above)
-  // 0, or the exit status with which the run ends: 5 if a file cannot be written, 1 if the file has a block that
-  // cannot be served.  Nothing is printed when all is written.  Without a folder (a matrix file and no --outDir) the
-  // sample scalings are tested all the same and nothing is written: 1, with the line of the block, if one is not a
-  // positive number, since the run has then solved another constraint than the one that SDPB imposes.
+  // The folder of the result of the current objective.  xs: the solver's multipliers; beta: the length of the
+  // objective in its variables.  0; 5 if a file cannot be written; 1 if a block cannot be served, which is tested
+  // also without a folder.
   int write(const std::string& file, long prec, const Outcome& outcome, const Mp& pobj, const Mp& dobj, const Mp& gap, const Mp& perr, double derr,
             const std::vector<Mp>& yv, const HiProblem& P, const std::vector<Mp>& xs, const Mp& beta) const {
     const int P1 = digits_of(prec), P2 = P1 - 1;
@@ -756,7 +580,7 @@ struct Folder {
     // (also without a folder: a block whose sample scaling is not positive is not the constraint that SDPB imposes)
     if (!scalings(file, active && (X || Y), s)) return 1;
     if (!active) return 0;
-    // the solver's block of each block of the file; -1: the reader dropped it (it does not depend on y)
+    // the solver's block of each block of the file; -1: the reader dropped it
     std::vector<long> mine(nb, -1);
     for (long k = 0; k < P.nblk; ++k) {
       const long j = P.orig[k];
@@ -768,10 +592,7 @@ struct Folder {
     }
     if (!make_directories(folder)) return 5;
 
-    // iterations.json: "[", a record per iteration, "]".  The keys are SDPB's as far as the iteration has the
-    // quantity; P-err, R-err, beta, Q_cond_number, max_block_cond_number and block_name have no counterpart
-    // and are left out.  Two keys more: the phase (centring: towards the central path at a fixed mu, where no
-    // objective is evaluated; path: along it) and the entry of --work.
+    // iterations.json: SDPB's keys where the iteration has the quantity, and two of its own, phase and stage.
     {
       std::string t = "[";
       double before = t_objective;
@@ -805,14 +626,11 @@ struct Folder {
       if (!put(folder + "/z.txt", vector_text(t))) return 5;
     }
     if (x || X || Y) {
-      // One file for every block of the file and each of the three letters.  Where making a file is slow (on a
-      // network file system it can take far longer than on a local disk) these files are the whole cost
-      // of the folder, and more than the solve of a file of many small blocks: the blocks are shared among the threads.
-      // Every block is tried, and of the files that could not be written the one of the block that comes first is said,
-      // the first of that block: the message does not depend on the threads.
-      // The multiplier of every block of the file that has one: L_j = beta D_j Xs_j D_j for a block that the solver
-      // holds, and for the two blocks of a pair that the reader read as an equality what the equation of the
-      // eliminated variables gives them (pair_multipliers).
+      // The multiplier of block j of the file: L_j = beta D_j Xs_j D_j for a block that the solver holds (D_j:
+      // HiProblem::dscale), from pair_multipliers for the blocks of a pair, zero otherwise.  x is L_j / s_j with the
+      // entries off the diagonal doubled; X = L_j and Y = M_j(z), without s_j: SDPB's (q^2 / s_j) L_j and (s_j / q^2) M_j,
+      // q its sampled bilinear basis, and q^2 = s_j wherever X or Y is written (scalings() then refuses a block with a
+      // basis of its own).  Of the files that cannot be written, that of the first block is said.
       std::vector<std::vector<Mp>> Lall((size_t)nb);
 #pragma omp parallel for schedule(dynamic, 16)
       for (long j = 0; j < nb; ++j) {
@@ -878,10 +696,7 @@ struct Folder {
       }
       if (first_block >= 0) { first.say(); return 5; }
     }
-    // out.txt last (it has been empty since the run started): a reader that takes its text for "the run has
-    // ended" then finds the whole folder.
-    // terminateReason, primalObjective and dualityGap: what the run has established (Outcome above).  Solver
-    // runtime: whole seconds since the start.
+    // out.txt last, so that its text means that the whole folder is there.
     std::string t = std::string("terminateReason = \"") + outcome.reason + "\";\n";
     t += "primalObjective = " + (outcome.upper ? number_up(pobj, P1) : std::string("inf")) + ";\n";
     t += "dualObjective   = " + number_down(dobj, P1) + ";\n";
@@ -892,9 +707,8 @@ struct Folder {
     return put_last(folder + "/out.txt", t) ? 0 : 5;
   }
 
-  // The out.txt of the current objective is emptied again.  The driver calls this when the folder is complete and a
-  // file of --out then cannot be written: the run ends with exit status 5, and an out.txt with the words of a result
-  // would say that it ended otherwise.  One line says what was done.
+  // Empties the out.txt of the current objective again when a file of --out could not be written after the folder:
+  // the run ends with exit status 5.
   void withdraw() const {
     if (!active) return;
     Unwritten why;

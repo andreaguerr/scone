@@ -85,7 +85,7 @@ MATRIX_FILES = [
     ("sdpb_ref", "tiny_padded.json", "both", Fraction(33, 5)),
     ("sdpb_ref", "tiny_scaled.json", "both", Fraction(33, 5)),
     ("sdpb_ref", "tiny_equality.json", "native", Fraction(33, 5)),
-    ("sdpb_ref", "tiny_singular.json", "native", Fraction(33, 5)),
+    ("sdpb_ref", "tiny_singular.json", "both", Fraction(33, 5)),
     ("sdpb_ref", "tiny_infeasible.json", "infeasible", None),
     ("repro", "norm0013_K80_J100.json", "both", Fraction(-5)),
     ("repro", "norm0110_K0_J225.json", "precision", Fraction(-577)),
@@ -93,9 +93,9 @@ MATRIX_FILES = [
     ("repro", "norm_flat_K240.json", "precision", None),
     ("repro", "norm_infeasible_K240.json", "precision", None),
     ("repro", "norm_two_K240.json", "precision", None),
-    # a sampled polynomial problem whose normalization is a contraction of one of its blocks: the reader of
-    # matrix files takes that block for a bound on the unknowns, the first attempt ends without a certificate,
-    # and the second attempt on the matrix file (docs/SDPB.md) certifies it; optimum -17/16
+    # a sampled polynomial problem whose normalization is a contraction of one of its blocks, which the reader of
+    # matrix files takes for a bound on the unknowns; under the default, --metric all, the run over all rows
+    # certifies it, or the run under --metric unitarity that follows it does (docs/SDPB.md); optimum -17/16
     ("writers", "normalized_block.json", "both", Fraction(-17, 16)),
 ]
 
@@ -1202,11 +1202,11 @@ def the_page_on_the_converter():
     # "Both inputs": the counts that the page gives are those of the table MATRIX_FILES
     kinds = [kind for _, _, kind, _ in MATRIX_FILES]
     counts = (len(kinds), kinds.count("both"), kinds.count("native"), kinds.count("infeasible"), sum(k.startswith("precision") for k in kinds), kinds.count("precision"))
-    sentence = ("Of the nineteen small matrix files of the package, eleven are certified from both with intervals that agree; two are certified, and one is proved "
+    sentence = ("Of the nineteen small matrix files of the package, twelve are certified from both with intervals that agree; one is certified, and one is proved "
                 "infeasible, from the converted file only; five are solved from neither at the default precision: with `--prec 900` the five converted files are "
                 "certified, and so are the five matrix files.")
-    failed += report(counts == (19, 11, 2, 1, 5, 5) and (text is None or sentence in " ".join(text.split())), "converter: the counts of docs/WRITING.md",
-                     "19 small matrix files: 11 certified from both, 2 certified and 1 infeasible from the converted file only, 5 at --prec 900, all 5 also as matrix files")
+    failed += report(counts == (19, 12, 1, 1, 5, 5) and (text is None or sentence in " ".join(text.split())), "converter: the counts of docs/WRITING.md",
+                     "19 small matrix files: 12 certified from both, 1 certified and 1 infeasible from the converted file only, 5 at --prec 900, all 5 also as matrix files")
     total += 1
     return failed, total
 

@@ -102,7 +102,7 @@ NUMBER = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")   
 PARTS = re.compile(r"([+-]?)([0-9]*)\.?([0-9]*)(?:[eE]([+-]?[0-9]+))?")
 RATIO = re.compile(r"([+-]?[0-9]+)[ \t]*/[ \t]*([0-9]+)")                        # "p/q"
 ZERO = re.compile(r"[+-]?(?:0+\.?0*|\.0+)(?:[eE][+-]?[0-9]+)?")                    # a number that is zero
-MAX_EXP10 = 100000000   # the range of scone: a number that is not zero lies between 1e-100000000 and 1e+100000000 in size
+MAX_EXP10 = 100000000   # the range of scone: a number that is not zero, d.ddd x 10^E with d not 0, has |E| <= MAX_EXP10
 MAX_SIZE = 64           # the largest matrix record
 KINDS = dict(U="unitarity", D="disc", L="linear inequality", E="linear equality", Q="second-order cone",
              P="symmetric matrix", H="Hermitian matrix", C="coupled channels")

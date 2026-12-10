@@ -68,7 +68,7 @@ among them the initial matrix scales, `--maxComplementarity` and
 |---|---|---|
 | `pmp2sdp --input=FILE` | `--pmp FILE` | scone reads the matrix file itself |
 | `-s`, `--sdpDir` | | no intermediate folder |
-| `--precision` | | no counterpart is needed. In SDPB it is the precision of all the arithmetic; scone iterates in about 32 digits whatever the problem. `--prec` (768 bits by default) is the precision of the data, of the change of variables and of the final check, and sets the number of digits that are written, about 232 at 768 bits. Raise it only when a report asks for it |
+| `--precision` | | no counterpart is needed. In SDPB it is the precision of all the arithmetic; scone chooses the digits of its iterations itself: about 32 (double-double) first, then 192 bits and more only where a problem needs them (`--work`). `--prec` (768 bits by default) is the precision of the data, of the change of variables when Gram-Schmidt computes it, and of the final check, and sets the number of digits that are written, about 232 at 768 bits. Raise it only when a report asks for it |
 | `--dualityGapThreshold` | `--gap` | the same definition; pass it (default 1e-12, SDPB's is 1e-30) |
 | `--primalErrorThreshold`, `--dualErrorThreshold` | | scone does not stop on residuals: see "Verdicts" below |
 | `--maxIterations` (default 500) | `--maxit` (default 200) | not the same: scone's limit holds for each run of each entry of the precision ladder `--work`, and a run can make several times that many iterations in all |
@@ -93,7 +93,7 @@ the same):
 | `c_minus_By.json` | the same structure: one key, one list of strings for each block in the order of the file, the upper triangle column by column; the same lengths for every block |
 | `x_<j>.txt`, the matrices | the same first lines, lengths and order of entries; `x` is the upper triangle with the entries off the diagonal doubled, in both |
 | the notation of numbers | plain decimal, `0.5999...`, and an exponent only for small numbers, `8.08...e-05`, in the same places in both folders; never `5.99e-01`, which a reader in the Wolfram Language would take for an expression |
-| the number of digits | set by the precision in both: at 768 bits about 232 |
+| the number of digits | set by the precision in both: at 768 bits about 232, but for a number that ends earlier, which both write without the zeros at its end. Where scone's y ends earlier than SDPB's, "The digits of y and z" below says why |
 | the folder at the start of a run | both make the folder and an empty `out.txt` when they start, and write the text of `out.txt` last |
 | the files of an earlier run | both leave them: a second run with a shorter list leaves the `x`, `X`, `Y` and `z` files of the first run in the folder |
 
@@ -122,22 +122,91 @@ and ends with 0. A script that takes any status other than 0 for a crash must le
 1 pass and read `out.txt`.
 
 **A second attempt on a matrix file.** scone builds its one-time change of variables on
-the blocks of a matrix file that bound the unknowns, as unitarity discs do. The report
-calls them bounding blocks: `metric from 39 bounding blocks (78 rows)`. Whether a block
-is one is decided when the file is read, by a test on the numbers of the block, and a
-block can pass that test without bounding anything. A 2 x 2 block of a conformal problem
-whose normalization is a quadratic form of that block is such a block: in SDPB's
-mixed-correlator example it has 2 rows, which see 2 of the 274 directions (independent
-combinations) of the unknowns, and a run that relies on it stops in the change of
-variables with the advice to raise `--prec`.
+an inner product of the constraint rows. The reader of a matrix file takes some of its
+blocks for bounding blocks: blocks that bound the unknowns, as unitarity discs do.
+Whether a block is one is decided when the file is read, by a test on the numbers of the
+block, and a block can pass that test without bounding anything. A 2 x 2 block of a
+conformal problem whose normalization is a quadratic form of that block is such a block:
+in SDPB's mixed-correlator example it has 2 rows, which see 2 of the 274 directions
+(independent combinations) of the unknowns.
 
-scone therefore does the following, for a matrix file only. It runs as this page
-describes. If that run, the first attempt, ends with exit status 1, has established an
-upper bound for no objective, and its bounding blocks leave directions of the unknowns
-unseen, scone starts itself again on the same command line and reads the file with no
-block taken for bounding: the change of variables is then built on all rows, as it is
-for a matrix file without bounding blocks. Between the two reports stands one NOTE, as
-in this run on a small file of the tests:
+How the bounding blocks enter the inner product is what `--metric` says
+(`docs/OPTIONS.md`). It matters for a file with blocks of both kinds, in which the
+reader takes some blocks for bounding and not all; a file in which it takes none, or
+every one, is read in the same way under both values. Under the default, `--metric all`,
+the inner product is over all rows: the bounding blocks enter it in the frame in which
+they bound the unknowns, and every other block with its own rows. The report says so, as
+in `metric from all 129 rows (--metric all: the 78 rows of 39 bounding blocks, in the
+frame in which they bound the unknowns, and the 51 rows of the 8 other blocks)`. Under
+`--metric unitarity`, which is how version 0.1.0 read every matrix file, the inner
+product is over the rows of the bounding blocks alone, `metric from 39 bounding blocks
+(78 rows)`, and a run that relies on a block like the one above stops in the change of
+variables with the advice to raise `--prec`. Each reading has a second run of its own,
+which the program makes by itself on the same command line when a run on such a file
+ends without a certificate, under the conditions that the next two paragraphs give.
+
+*Under the default.* Nothing tells in advance whether the inner product over all rows
+serves a given file as well as the one over the bounding blocks. On one hand-made file
+of the tests (an entry that the file holds to 2^-545 of another) it does not: the reading
+over all rows ends without a certificate, at 768 bits and at 1024, where the reading over
+the bounding blocks certifies the file. So, if a run on a file with blocks of both kinds
+ends with exit status 1 after its change of variables, which is how a run without a
+certificate within the gap asked ends, or stops inside its change of variables, scone
+starts itself again on the same command line and reads the file as under `--metric
+unitarity`. One NOTE stands between the first report and the output of that run, as in
+this run on a small file of the tests:
+
+    NOTE: the run above read this file with its inner product over all rows (--metric
+    all): its reader took 1 block of the file for a bounding block (one that bounds the
+    unknowns, as a unitarity disc does), next to 3 blocks that it did not take for
+    bounding, and the 2 rows of that block, which see no more than 2 of the 4 directions
+    (independent combinations of the unknowns), entered the inner product of the change
+    of variables, which is over all 5 rows, in the frame in which such a block bounds
+    the unknowns. The run above relied on that reading and ended without a certificate
+    within the gap asked, possibly because of it: what it advises (to raise --prec, for
+    one) need not apply. A second attempt follows: the same command line from the start,
+    with the file read as under --metric unitarity, where the inner product of the change
+    of variables is over the rows of the bounding blocks alone. Everything below this
+    NOTE, to the end of the output of this run, is the output that the same command line
+    with --metric unitarity gives, its own second attempt included where it makes one.
+
+Everything below that NOTE is the output of the same command line under `--metric
+unitarity`, with the second attempt of that reading (below) where it makes one: its
+reports, its exit status and its files. The report below the NOTE has no line of its own
+that says what it is. Where the first run stopped in its change of variables, the NOTE
+says "stopped in its change of variables" in the place of "ended without a certificate
+within the gap asked"; with several objectives it says for how many of them, as in
+"ended without a certificate within the gap asked for 1 of its 2 objectives". The run is
+made again also after a certificate that is short of the gap, and where some objectives
+were certified and others were not: what the run under `--metric unitarity` gives then
+replaces what the first run gave.
+
+Where three things hold, a run under the default therefore ends either with the
+certificate of its first run or exactly as the same command line with `--metric
+unitarity` ends: the rule of the certificate (under `--gap-rule distance` nothing of
+this is done); input files that can be read a second time as they were (not a pipe, nor
+the standard input where the system does not open the file behind it anew, as macOS does
+not, nor a file that was replaced or written again during the run: then nothing is said,
+and the run ends as its first run ended); and an executable that can be started again
+(if it was moved, replaced or touched during the run, or may not be executed, one line
+on the standard error, "NOTE: a second attempt on this file, with the file read as under
+--metric unitarity, could not be started: ...", says so, and the run ends as its first
+run ended). The run is not made again either after a verdict of `--eval-y`, which is
+made on the file itself, or where the exit status 1 is that of the writer of the output
+folder in SDPB's layout, which cannot be given for the file (a sample scaling that is
+not positive; a bilinear basis with `X` or `Y` asked): the run under `--metric
+unitarity` ends there in the same way, with exit status 1 and nothing written, and the
+report is that of the first run. Nor is the run made again where the process does not
+come to the program's own end: where a signal ends it, or the system for a limit of time
+or of memory, or an abort.
+
+*Under `--metric unitarity`, and in the run that follows a run of the default.* As in
+version 0.1.0: if a run ends with exit status 1, has established an upper bound for no
+objective, and its bounding blocks leave directions of the unknowns unseen, scone starts
+itself again on the same command line and reads the file with no block taken for
+bounding: the change of variables is then built on all rows, as it is for a matrix file
+without bounding blocks. Between the two reports stands one NOTE, as in the same run on
+the same small file:
 
     NOTE: the reader took 1 block of this file for a bounding block (one that bounds the
     unknowns, as a unitarity disc does); it has 2 rows, which leave at least 2 of the 4
@@ -149,56 +218,55 @@ in this run on a small file of the tests:
     rows. Everything below this NOTE, to the end of the output of this run, is the
     report of that second attempt.
 
-and the report of the second attempt says in its third line that it is the second
-attempt. A run that ends with exit status 0 is never followed by a second attempt. Where
-the first attempt stopped in its change of variables, the NOTE says "stopped in its
-change of variables" in the place of "ended without a certificate".
+and the report of that attempt says in its third line that it is the second attempt.
+Where the run stopped in its change of variables, the NOTE says "stopped in its change of
+variables" in the place of "ended without a certificate". With `--objectives` this
+attempt is made only if no objective ended with an upper bound. Where some did and
+others did not, the run ends as it is, and a NOTE after the report says that the
+objectives without an upper bound can be given in a run of their own. It is not made
+either under `--gap-rule distance`, after a verdict of `--eval-y`, or where an input file
+cannot be read again as it was (as above: nothing is said); and where the program cannot
+start itself again, one line on the standard error says so, with the words "a second
+attempt on this file, with no block taken for bounding, could not be started".
+
+On that small file a run with the default options thus prints three reports, the run
+over all rows, the run under `--metric unitarity` and its second attempt, with the two
+NOTEs between them, and ends with exit status 1, as 0.1.0 ends it. A run that ends with
+exit status 0 is never followed by another.
 
 What this means for a script:
 
-- The exit status is that of the second attempt.
-- The standard output holds two reports. The result is the last one. A script that
-  searches the output for the first line `bound: b.y` reads the bound of the first
-  attempt, next to the exit status of the second: take the lines after the last line
-  that begins `scone ` and the version.
-- The files of `--out` and `--outDir`: the second attempt prepares the two places as
-  every run does, which empties the `out.txt` that the first attempt wrote, and writes
-  its own files when it has a result. An `out.txt` with text is therefore that of the
-  second attempt. An empty `out.txt` means that the second attempt ended before it
-  wrote; the other files of the folder can then be those of the first attempt, and are
-  not to be used.
-- Each of the two reports can hold NOTEs about the generic start made again with a
-  larger starting slack (`docs/HOW_IT_WORKS.md`, "A solution far from the start"). They
-  belong to the report in which they stand: each attempt looks for a larger start by
-  itself.
-- The run takes the time of the two attempts, and each attempt can make its path from
-  the generic start twice, with three larger starts between. A time limit that the
-  first attempt alone would have met can be reached during the second; the run is then
-  ended as any run is.
+- The exit status is that of the last run.
+- The standard output holds two or three reports. The result is the last one. A script
+  that searches the output for the first line `bound: b.y` reads the bound of the first
+  run, next to the exit status of the last: take the lines after the last line that
+  begins `scone ` and the version.
+- The files of `--out` and `--outDir`: each later run prepares the two places as every
+  run does, which empties the `out.txt` that the run before it wrote, and writes its own
+  files when it has a result. An `out.txt` with text is therefore that of the last run
+  that wrote one. An empty `out.txt` means that the last run ended before it wrote; the
+  other files of the folder can then be those of an earlier run, and are not to be used.
+- Each report can hold NOTEs about the generic start made again with a larger starting
+  slack (`docs/HOW_IT_WORKS.md`, "A solution far from the start"). They belong to the
+  report in which they stand: each run looks for a larger start by itself.
+- The run takes the time of all of its runs, and each of them can make its path from the
+  generic start twice, with three larger starts between. A time limit that the first run
+  alone would have met can be reached during a later one; the run is then ended as any
+  run is. Under the default a file with blocks of both kinds that is not certified is
+  solved twice, or three times where `--metric unitarity` makes its own second attempt,
+  and a file of that kind that has no solution is never certified.
 - The process is the same one from the first line to the last: its number, its streams
-  and its limits do not change, and a signal sent to it reaches whichever attempt is
-  running. On Linux the second attempt runs on the processors of the first, also where
-  the threads are bound to processors (`OMP_PROC_BIND`, `OMP_PLACES`,
-  `GOMP_CPU_AFFINITY`); if they cannot be put back, one line says so and the second
-  attempt is started all the same.
-- With `--objectives` the second attempt is made only if no objective ended with an
-  upper bound. Where some did and others did not, the run ends as it is, and a NOTE
-  after the report says that the objectives without an upper bound can be given in a
-  run of their own.
-- The second attempt reads the files of the command line again. It is not made where
-  one of them is a pipe, or the standard input where the system does not open the file
-  behind it anew (macOS), or was replaced or written again during the run: nothing is
-  said, and the run ends as the first attempt ended.
-- If the program cannot start itself again (its executable was moved, replaced or
-  touched during the run, or may not be executed), one line on the standard error says
-  so and the run ends as the first attempt ended.
+  and its limits do not change, and a signal sent to it reaches whichever run is at
+  work. On Linux every later run runs on the processors of the first, also where the
+  threads are bound to processors (`OMP_PROC_BIND`, `OMP_PLACES`, `GOMP_CPU_AFFINITY`);
+  if they cannot be put back, one line says so and the run is started all the same.
 - For a file whose false bounding block stands next to true ones, which the second
-  attempt does not reach, and for a file with unitarity blocks and positivity blocks,
-  on which the inner product over the bounding blocks alone costs Gram-Schmidt, convert
-  the file to the native format with `tools/pmp_to_cone.py`: the native file is solved
-  with the inner product over all rows (`--metric all`, the default). The developer
-  setting `SCONE_NO_BOUNDING=1` reads the matrix file that way in one attempt
-  (`docs/DEVELOPING.md`).
+  attempt of `--metric unitarity` does not reach, the reading over all rows of the
+  default can serve: the file of the tests of that kind is certified by it at once.
+  Otherwise convert the file to the native format with `tools/pmp_to_cone.py`; the
+  native file is solved with the inner product over all rows, each record with its own
+  rows. The developer setting `SCONE_NO_BOUNDING=1` reads the matrix file with no block
+  taken for bounding, in one attempt (`docs/DEVELOPING.md`).
 
 **The numbers of `out.txt`.** They are bounds, not values as evaluated.
 
@@ -219,11 +287,25 @@ on y, and scone's y is the less sharp of the two. The objective fixes y to the g
 one direction only; along the others y follows the boundary that it touches, to the
 square root of the gap at worst. SDPB iterates at its full precision and brings its
 residuals far below the gap, which draws its y closer to the optimum; scone stops when
-the bound is proved. Measured on example 4 against the optimum (SDPB at a gap of 1e-30),
-relative to the largest component of y: SDPB at a gap of 1e-15 is within 4e-14, scone at
+the bound is proved. Measured with version 0.1.0 on example 4 against the optimum (SDPB
+at a gap of 1e-30), relative to the largest component of y: SDPB at a gap of 1e-15 is within 4e-14, scone at
 the same gap within 6e-9, scone at 1e-20 within 3e-12 and at 1e-25 within 2e-17. So: if
 a script uses the digits of y, or of the blocks at the solution, lower `--gap` until
 they are there. The same holds for the entries of `c_minus_By`.
+
+**The digits of y and z.** Where the exact products computed the change of variables,
+the y that scone writes is a binary number of fewer bits than `--prec`, written as it is
+held, and it can end before the last digit that the precision allows: after about 180
+digits in most runs of the tests, in which the iteration ends in double-double at 768
+bits, and further, up to all of them, where the iteration goes on to a wider entry of
+`--work` (`docs/OUTPUT.md`, "The folder of `--outDir DIR`"). z ends with it, and so do
+the entries of `c_minus_By` where the numbers of the file are binary fractions. SDPB
+writes about 232 digits of each at 768 bits. Under the default, `--metric all`, this includes a matrix file with blocks
+of both kinds whose scales lie within 2^40 of each other, for which version 0.1.0
+computed the change of variables by Gram-Schmidt and wrote 232 digits, as SDPB does. A
+script that compares the two folders as text, or counts digits, sees the difference;
+the digits beyond those that the gap fixes are not part of the result in either folder
+("The solution y", above).
 
 **The multipliers x and X.** They are the multipliers of the iterate that is reported,
 brought to the blocks of the file. They are complementary to the blocks to the gap. Do
@@ -315,14 +397,19 @@ of threads, except the times in `iterations.json` and the last digits of
 y can differ beyond the digits that the iteration holds (in the 25th digit of the bound
 on example 4), far below the gap.
 
-**Speed.** How scone compares with SDPB in time is measured on the problems of the
-paper (to appear); nothing on this page is a measurement of time. One thing to know
-before timing it yourself: scone has two ways to compute its change of variables
-(`docs/HOW_IT_WORKS.md`, section 2), and a matrix file that has discs next to other
-blocks, as bootstrap files do, takes the slower one. The same problem in the native
-format takes the other. A second thing: each of `x`, `X` and `Y` is one file for every
-block, and on a network file system writing them can take longer than the solve; pass
-`--writeSolution y,z` if the script does not read the multipliers.
+**Speed.** How scone compares with SDPB in time is measured on the problems of the paper
+(to appear); nothing on this page is a measurement of time. One thing to know before
+timing it yourself: scone has two ways to compute its change of variables
+(`docs/HOW_IT_WORKS.md`, section 2). Under the default a matrix file that has discs next
+to other blocks, as bootstrap files do, takes the faster one where the scales of the
+file lie within 2^40 of each other. Beyond that the result of the faster way is
+discarded, the file is read a second time, and the slower way computes the change of
+variables over all rows. The native file of the same problem can keep the faster way
+beyond 2^40, up to a limit that its run measures, and it is the format to time. With
+`--metric unitarity` such a matrix file takes the slower way, as in version 0.1.0. A
+second thing: each of `x`, `X` and `Y` is one file for every block, and on a network
+file system writing them can take longer than the solve; pass `--writeSolution y,z` if
+the script does not read the multipliers.
 
 ## What is absent
 
@@ -346,8 +433,13 @@ Both programs were run on three matrix files with every solution file written
 (`--writeSolution x,y,z,X,Y`), and the two folders were compared file by file, every
 number read with 400 digits. SDPB was version 3.1.0 for the two examples and 3.0.0-90
 for the third file, run with the precision and the gap of the table and its default
-error thresholds of 1e-30; scone was this version with `--gap` as in the table and
-default options otherwise.
+error thresholds of 1e-30; scone was version 0.1.0, with `--gap` as in the table and
+default options otherwise. Its reading of a matrix file is the one that this version
+gives with `--metric unitarity`, bit for bit. Under the default of this version, `--metric
+all`, the change of variables of these files is computed from all their rows ("A second
+attempt on a matrix file", above): the bound is held to the gap in the same way, and the
+digits of y beyond those that the gap fixes are those of another change of variables
+("The solution y", above). The comparison below was not made again with that reading.
 
 | | example 2: `examples/02_toy_sdpb` | example 4: `examples/04_two_particles_2d_sdpb` | a single-scalar bootstrap problem from the benchmarks of the paper |
 |---|---|---|---|
@@ -429,12 +521,13 @@ What not to rely on:
   run as the result of this one: after exit status 2 nothing is touched, and after
   exit status 5 an `out.txt` that could not be opened for writing keeps its text
   (`docs/OUTPUT.md`, "What happens to the files of an earlier run").
-- It reads the report from the standard output: after a second attempt there are two
-  reports, and the result is the last one ("A second attempt on a matrix file", above).
+- It reads the report from the standard output: after a second run there are two or
+  three reports, and the result is the last one ("A second attempt on a matrix file",
+  above).
 - It sets a time limit: a run that ends without a certificate can take the time of two
-  attempts, and each of them can try several starts.
+  or three runs, and each of them can try several starts.
 - After exit status 1 with an empty `out.txt` it does not read the other files of
-  `--out` and `--outDir`: they can be those of a first attempt.
+  `--out` and `--outDir`: they can be those of an earlier run.
 
 ## From a matrix file to the native format
 
@@ -459,6 +552,7 @@ compare line by line. The native format writes `out.txt` and `y.txt` through `--
 (`docs/OUTPUT.md`); the folder of `--outDir` is written for matrix files only.
 
 Two problems of the paper with 277 unknowns, 21,590 rows as matrix files and 22,925 as
-native files, were run three times in each format with 64 threads. As native files they
-peaked at 4.5 and 5.2 GB, as matrix files at 6.3 GB each; the matrix files also took the
-slower way to the change of variables ("Speed", above).
+native files, were run three times in each format with 64 threads, with version 0.1.0.
+As native files they peaked at 4.5 and 5.2 GB, as matrix files at 6.3 GB each; the
+matrix files also took the slower way to the change of variables ("Speed", above), as
+they do under the default of this version: their scales lie more than 2^40 apart.

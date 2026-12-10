@@ -1,76 +1,11 @@
-// The triangular factor of a tall double-double matrix, through a factor in double precision.  The routine
-// is written so that a return of "true" can be trusted: the tests that a factor must pass are listed below.
-//
-//   bool qr_precond::qr(const dd* A, long m, int n, double rho, dd* L,
-//                       qr_precond::Info* info = nullptr, const qr_precond::Opt* opt = nullptr,
-//                       qr_precond::Workspace* ws = nullptr);
-//
-//   A:   m x n double-doubles, column-major.  NOT modified, whatever the routine returns.
-//   rho: >= 0; the matrix factorised is B = [A; sqrt(rho) I_n] (a copy of m + n rows is made when rho > 0).
-//   L:   n x n, row-major.  On true L[i*n + k] = R[k][i] for k <= i, with B = Q R, R upper triangular with a
-//        positive diagonal; the strict upper triangle of L is zero.  On false L may hold anything.
-//   ws:  optional memory that the caller keeps between calls (one m x n double-double matrix); without it the
-//        routine allocates and frees that matrix in every call.
-//
-//   true  means: a factor was computed and it passed every test listed below.
-//   false means: "not factorised here, use the present loop".  It is returned
-//        - outside the domain of the routine: fewer than QRP_N_MIN = 32 columns or fewer than QRP_ASPECT_MIN = 4
-//          rows per column;
-//        - for a zero column, a number that is not finite, an entry that is not a proper double-double (a trailing
-//          part above 2^-50 of its leading part), a column outside 2^-600 .. 2^600, a bad rho, no memory, a build
-//          with floating-point contraction;
-//        - when the rough factor has a zero pivot or pivots out of range, or the corrected rows have no Cholesky
-//          factor in double-double;
-//        - when a pass is not accepted (the terms of the solves are larger than the columns they reproduce,
-//          QRP_GROWTH_MAX; a column of the corrected rows is far too long, QRP_XLEN_MAX; the correction is too far
-//          from the identity for the sensitivity of the factor; the rows solved with the cheap kernel weigh too
-//          much) and the one second pass, made with the factor of the first pass as the rough factor, is not
-//          accepted either;
-//        - when the matrix has no full column rank at 106 bits (a pivot below 2^-96 of its column), or the largest
-//          sensitivity of the factor is above QRP_SMAX_MAX = 2^72 (fewer than ten digits of the factor exist);
-//        - when the columns that could hold the largest sensitivities are too many to examine;
-//        - when the largest entries of the error would rest on too few rows of the factor, counting only rows in
-//          which the present loop is certain to make rounding errors of the usual size (QRP_SCORE_MIN): on any
-//          other matrix a comparison with the present loop has no meaning;
-//        - when the finished factor fails the probe against A (QRP_PROBE_K).
-//
-// Method (NOTES.md has the error analysis and the measurements).
-//
-//  1. Columns are scaled by powers of two to unit size and rounded to double.  R0, the triangular factor of that
-//     matrix, is computed by Householder reflections in double precision (chunks of rows reduced on their own and
-//     merged pairwise).  Rows too small to change any column by 2^-54 of its norm are left out, unless fewer
-//     than QRP_KEEP_MIN n rows would remain or a pivot of R0 falls below 2^-50 of its column: then R0 is computed
-//     again from all rows.
-//  2. A pass: U = the rough factor with unit diagonal (rows divided by the diagonal, columns by powers of two).
-//     X = A U^-1 in double-double, row by row, into a matrix of its own.  Per block of 32 columns one of four
-//     kernels: "bx" (8 operations per product, errors of the size of the terms), "bm" (14 operations, the sums
-//     of the block exact to the third double: blocks whose products spread over more than 2^46, and, in matrices
-//     with at least 16 rows per column, every block of the rows that weigh most), "gx" (no assumption at all),
-//     and, in the first pass only, "bs" (5 operations, errors of the size of the bias) for rows of X that are
-//     small; a row solved with "bs" whose norm then turns out not to be small is solved again accurately.
-//     G = X^T X with syrk_tiles::syrk; Cholesky factor R1 of G in double-double; R = R1 U with every sum exact
-//     to its third double ("bq", 20 operations per product) and one rounding per entry.
-//  3. A pass is accepted when (a) the terms of the solves are not larger than the columns of A they add up to
-//     (the growth, computed from the diagonal of G, U and the column norms of R, at most QRP_GROWTH_MAX: it is 1
-//     when the rough factor is a factor of the leading doubles, and thousands when the rough factor is useless);
-//     (b) no column of X is longer than QRP_XLEN_MAX (a pivot of the rough factor that is wrong by orders of
-//     magnitude shows there); (c) the error that G can have, times a bound on its condition number, is below
-//     2^-90, or below 2^-114 times the largest sensitivity of the factor (computed in double-double from the
-//     factor itself), never above 2^-60; (d) the rows solved with "bs" weigh little.  If the first pass is not accepted, its factor, rounded
-//     to double, becomes the rough factor of ONE second pass that starts again from A (no "bs" there); the result
-//     of a second pass owes nothing to the first but its preconditioner.  If that is not accepted either: false.
-//  4. Tests of the finished factor: rank (pivots), the largest sensitivity (at most 2^72), the structure of its
-//     error (over how many rows of the factor the largest entries of the error matrix are spread, counting only
-//     rows whose column of the orthogonal factor is not made of plus and minus powers of two: there the present
-//     loop may make no rounding error at all), and a probe against the matrix itself: for a fixed vector z of
-//     signs, R^-T (A^T (A (R^-1 z))) must be z.
-//
-// The bits of L and the return value are a function of A, m, n and rho alone: every number goes through the
-// same operations in the same order whatever the number of threads, the slab height or the vector length.
-// All fused operations are explicit std::fma calls and no other statement has the form a*b+c, so the code
-// computes the same with -ffp-contract=off and with contraction inside an expression (Apple clang's default);
-// it must not be compiled with -ffp-contract=fast (GCC's default!) or -ffast-math: the routine tests for the
-// first at run time and returns false.
+// The triangular factor of a tall double-double matrix through a factor in double precision: the fast routine of
+// the QR route (--qr fast), whose factor the solver checks (src/qr_check.hpp) before it takes it.
+// qr() factorises [A; sqrt(rho) I_n] = Q R (A: m x n, column-major, not modified; rho >= 0).  true: L[i*n + k] =
+// R[k][i] for k <= i, R with a positive diagonal, the strict upper triangle of L zero.  false: declined (the reason
+// in Info::why), L undefined.  L and the return value depend on A, m, n and rho alone, not on the threads.  Every
+// fused operation is an explicit std::fma and no other statement has the form a*b + c, so contraction inside an
+// expression (Apple clang's default) changes nothing; -ffp-contract=fast (GCC's default) is refused at run time
+// (false) and -ffast-math at compile time (docs/INSTALL.md).
 #pragma once
 #include <omp.h>
 #include <algorithm>
@@ -121,10 +56,10 @@
 #define QRP_ROW_DROP 0x1p-54   // rows whose entries are all below this over sqrt(m) (columns of unit size) are left out of
 #endif                         //     the double-precision factorisation: together they change no column by 2^-54 of its norm
 #ifndef QRP_KEEP_MIN
-#define QRP_KEEP_MIN 4         // ... unless fewer than this many rows per column would remain,
+#define QRP_KEEP_MIN 4         // rows are left out of R0 only if at least this many rows per column remain
 #endif
 #ifndef QRP_R0_PIVOT_MIN
-#define QRP_R0_PIVOT_MIN 0x1p-50   // or a pivot of R0 falls below this times the norm of its column: then no row is left out
+#define QRP_R0_PIVOT_MIN 0x1p-50   // R0 again from all rows if a pivot falls below this times its column norm
 #endif
 #ifndef QRP_QPANEL
 #define QRP_QPANEL 32          // reflections made one by one before the columns to their right are updated four at a time
@@ -139,7 +74,7 @@
 #define QRP_CHOL_SYRK_MIN 96   // trailing blocks of the Cholesky factorisation smaller than this are updated without syrk_tiles
 #endif
 #ifndef QRP_RANGE_MIN
-#define QRP_RANGE_MIN 0x1p-46  // the kernel "bx" is used when every product of a block is at least this times the bias
+#define QRP_RANGE_MIN 0x1p-46  // the kernel "bx" is used when every nonzero product of a block is at least this times the bias
 #endif
 #ifndef QRP_LEV_C
 #define QRP_LEV_C 0.0025       // a row of X whose squared norm is estimated below this times n/m gets the cheap kernel
@@ -151,11 +86,11 @@
 #define QRP_LEV_REDO 4.0       // a row solved with the cheap kernel whose squared norm is above this times QRP_LEV_C n/m is solved again
 #endif
 #ifndef QRP_HI_LEV
-#define QRP_HI_LEV 0.25        // a row of X whose squared norm is estimated above this gets the kernel "bm" in every block,
+#define QRP_HI_LEV 0.25        // a row of X whose squared norm is estimated above this gets "bm" in every block
 #endif
 #ifndef QRP_HI_ASPECT
-#define QRP_HI_ASPECT 16       //     if the matrix has at least this many rows per column (there are about n such rows: with
-#endif                         //     fewer rows per column they would cost more than a few percent)
+#define QRP_HI_ASPECT 16       // QRP_HI_LEV applies to matrices with at least this many rows per column
+#endif
 // ---- these decide between true and false ----
 #ifndef QRP_N_MIN
 #define QRP_N_MIN 32           // fewer columns: false (the routine is not faster there)
@@ -167,24 +102,22 @@
 #define QRP_GROWTH_MAX 1.25    // a pass is accepted only if the terms of its solves, taken in the root of the sum of their squares,
 #endif                         //     are at most this times the column of A they add up to (1 for a sound rough factor)
 #ifndef QRP_XLEN_MAX
-#define QRP_XLEN_MAX 0x1p20    // ... and only if no column of X is longer than this: with a rough factor that is a factor of the leading
-#endif                         //     doubles a column of X is at most about 1 + 2^-53 times the sensitivity (2^19 at the limit 2^72;
-                               //     2^16 at most on any pass accepted in the sweeps); a longer one means that a pivot of the rough
-                               //     factor is wrong by orders of magnitude
+#define QRP_XLEN_MAX 0x1p20    // a pass is accepted only if no column of X is longer than this: a sound rough factor
+#endif                         //     gives at most about 1 + 2^-53 times the sensitivity (2^19 at QRP_SMAX_MAX)
 #ifndef QRP_GROWTH_GIVE_UP
 #define QRP_GROWTH_GIVE_UP 16.0   // a first pass whose growth is above this is not followed by a second one: false at once
 #endif
 #ifndef QRP_EPS_G
-#define QRP_EPS_G 0x1p-97      // error of an entry of G = X^T X and of its factorisation, relative to its diagonal (see NOTES.md)
+#define QRP_EPS_G 0x1p-97      // error of an entry of G = X^T X and of its factorisation, relative to its diagonal
 #endif
 #ifndef QRP_E_TARGET
 #define QRP_E_TARGET 0x1p-90   // error of the factor from G that is always accepted
 #endif
 #ifndef QRP_TAU_S
-#define QRP_TAU_S 0x1p-114     // ... and this times the largest sensitivity of the finished factor is accepted too,
+#define QRP_TAU_S 0x1p-114     // an error of the factor from G up to this times the largest sensitivity is accepted too
 #endif
 #ifndef QRP_TAU_CAP
-#define QRP_TAU_CAP 0x1p-60    //     but never more than this (a bound on the condition number of G above 2^37 is not trusted)
+#define QRP_TAU_CAP 0x1p-60    // the error accepted is never above this (a bound on cond(G) above 2^37 is not trusted)
 #endif
 #ifndef QRP_RANK_MIN
 #define QRP_RANK_MIN 0x1p-96   // a pivot of the factor below this times the norm of its column: no factor is returned
@@ -205,34 +138,34 @@
 #define QRP_JL 8               // sign vectors used to find the columns of the inverse factor that matter
 #endif
 #ifndef QRP_CAND_MAX
-#define QRP_CAND_MAX 16        // columns of the inverse factor examined first (those with the largest estimated norms),
+#define QRP_CAND_MAX 16        // columns of the inverse factor with the largest estimated norms that are examined first
 #endif
 #ifndef QRP_PIV_CAND
-#define QRP_PIV_CAND 4         //     together with the columns with the weakest pivots (found without random vectors),
+#define QRP_PIV_CAND 4         // columns with the weakest pivots examined first as well (chosen without random vectors)
 #endif
 #ifndef QRP_CAND_EXTRA
-#define QRP_CAND_EXTRA 1000000 //     and as many more as could hold a larger entry (a limit here would turn matrices with many
-#endif                         //     equally sensitive columns into false; all n columns cost about n/(2m) of a call)
+#define QRP_CAND_EXTRA 1000000 // most further columns examined, those that could hold a larger entry
+#endif                         //     (a limit would turn matrices with many equally sensitive columns into false)
 #ifndef QRP_COVER_SLACK
-#define QRP_COVER_SLACK 2.0    // ... which a column could if this times its estimated norm is above the largest sensitivity found and a
-#endif                         //     solve in double precision with its error bound does not prove the contrary
+#define QRP_COVER_SLACK 2.0    // a column may hold a larger entry if this times its estimated norm is above the largest
+#endif                         //     found, unless a solve in double precision with its error bound proves otherwise
 #ifndef QRP_ROWS_MAX
 #define QRP_ROWS_MAX 16        // rows of the factor whose columns of the orthogonal factor are examined
 #endif
 #ifndef QRP_GENERIC_MIN
-#define QRP_GENERIC_MIN 0x1p-30   // such a column counts only if at least this share of it (relative to the square of its largest
-#endif                            //     entry) lies in entries that are not that largest entry times a power of two
+#define QRP_GENERIC_MIN 0x1p-30   // a column of the orthogonal factor counts if at least this share of it, relative to its
+#endif                            //     largest entry squared, lies in entries that are not that entry times a power of two
 #ifndef QRP_POW2_TOL
-#define QRP_POW2_TOL 0x1p-20   // ... within this relative distance
+#define QRP_POW2_TOL 0x1p-20   // how close an entry must be to the largest entry times a power of two to count as one
 #endif
 #ifndef QRP_PROBES
 #define QRP_PROBES 1           // vectors of the probe of the finished factor against A
 #endif
 #ifndef QRP_PROBE_K
 #define QRP_PROBE_K 0x1p7      // the probe may miss z by this times sqrt(m) 2^-106 times the largest sensitivity (the sums over the
-#endif                         //     m rows are what limits the probe itself; healthy factors reach 2^3.4 in these units),
+#endif                         //     m rows are what limits the probe itself), or by QRP_PROBE_ABS
 #ifndef QRP_PROBE_ABS
-#define QRP_PROBE_ABS 0x1p-84  //     or by this
+#define QRP_PROBE_ABS 0x1p-84  // the probe may always miss z by this
 #endif
 
 #define QRP_VL SYRK_VL
@@ -382,7 +315,6 @@ inline dd dd_sqrt(const dd& a) {
 }
 inline dd dd_inv(const dd& a) {
   const double q1 = 1.0 / a.hi;
-  // r = 1 - a q1
   const dd aq = dd_mul(a, dd(q1));
   const dd r = dd_sub(dd(1.0), aq);
   const double q2 = r.hi / a.hi;
@@ -828,7 +760,8 @@ struct UPack {
 };
 
 // From the triangle T (row-major, row length ld, positive diagonal d_k = f_k 2^e_k, 1 <= f_k < 2):
-//   U[k][j] = T[k][j] / f_k * 2^-e_j   (k < j).     false: a diagonal entry that is not positive and finite.
+//   U[k][j] = T[k][j] / f_k * 2^-e_j   (k < j).
+// false: a diagonal entry that is not positive and finite, or whose exponent e_k is outside -400 .. 400.
 inline bool build_u(const double* T, const idx ld, const int n, UPack& U, const int nth, const bool par) {
   const int NB = (n + QRP_W - 1) / QRP_W;
   U.n = n;
@@ -911,12 +844,10 @@ inline bool build_u(const double* T, const idx ld, const int n, UPack& U, const 
 // =====================================================================================================
 // 3. The kernels of the substitution and of the product
 // =====================================================================================================
-// "bx": (h, lt, le)[j] += a_q * P[q][j] for four rows q of a panel, a_q = (ah, al) double-doubles.
-// h starts from a bias B >= 2.25 sum |a b| (the sum over all 32 terms of the block), so that for every term
-//     q = fl(ah b), e = ah b - q (exact), s = fl(h + q), t = (h - s) + q = h + q - s (exact),
-// and the t of a block are multiples of the last bit of the smallest product and at most 2^-52 B each: their
-// sums are exact (the block is given to this kernel only if all its products are within 2^45 of the bias).
-// le takes e and the product with the trailing part of a: numbers of the size of 2^-53 q, not of 2^-53 B.
+// "bx": (h, lt, le)[j] += a_q * P[q][j] for four rows q of a panel, a_q = (ah, al) double-doubles.  h starts from a
+// bias B >= 2.25 sum |a b| (the 32 terms of the block), so that for q = fl(ah b) and s = fl(h + q) both e = ah b - q
+// and t = h + q - s are exact; the t, multiples of the last bit of the smallest product and at most 2^-52 B each, sum
+// exactly when every nonzero product is at least QRP_RANGE_MIN B.  le takes e and al b, of the size of 2^-53 q.
 QRP_INLINE void bx_pass4(const double a0h, const double a0l, const double a1h, const double a1l, const double a2h,
                          const double a2l, const double a3h, const double a3l, const double* P, double* h, double* lt,
                          double* le, const idx j1) {
@@ -1053,13 +984,9 @@ QRP_INLINE void bs_fold(const double* h, const double* l, const double bk, const
 
 
 // "bq": (h1, h2, a3)[j] += a_q * P[q][j] for four rows q of a panel, the sum of the block exact to its third double.
-// h1 starts from the bias B of "bx" and takes the leading products exactly as there: q = fl(ah b), s = fl(h1 + q),
-// t = h1 + q - s (exact).  The three numbers of the second order of every term, t, the error of q and fl(al b), go
-// into h2, which starts from the bias B2 = 2^-45 B: their sum over the block is at most
-//     32 * 2^-52 B (the t: half the last bit of a number below 2 B) + 2 * 2^-53 B / 2.25 < 2^-46.9 B,
-// so h2 stays within [3/4, 5/4] B2 and every such addition has an exact error by the same argument.  Those errors,
-// at most 2^-97 B each, and the error of fl(al b) are summed in a3: its additions lose at most 2^-136 B in a block.
-// Nothing is assumed on the spread of the products, only that the bias exists (both pieces inside the window).
+// h1 takes the leading products from the bias B of "bx", t = h1 + q - s exact; t, the error of q and fl(al b) go into
+// h2, which starts from B2 = 2^-45 B: their sum over a block is below 2^-46.9 B, so h2 stays within [3/4, 5/4] B2 and
+// its errors are exact as well; a3 sums those and the error of fl(al b).  Only the bias is assumed, not the spread.
 QRP_INLINE void bq_pass4(const double a0h, const double a0l, const double a1h, const double a1l, const double a2h,
                          const double a2l, const double a3h, const double a3l, const double* P, double* h1, double* h2,
                          double* a3, const idx j1) {
@@ -1252,12 +1179,10 @@ QRP_INLINE void gx_block(const dd* a, const double sign, const double* P, double
   }
 }
 
-// One step of the solve inside a block: (mh, ml)[j] += a * p[j] for the lanes j0 <= j < j1, with the exact product
-// of the leading parts, an exact sum into mh, and the pair renormalised at every step (to let the
-// trailing double grow until its lane becomes the pivot costs up to a bit of accuracy where the block is
-// most of the matrix).  The renormalisation is the short one (hi = s + w, lo = w - (hi - s)): it is exact when
-// |s| >= |w|; when the leading sum s has cancelled below w, which is of the second order, it loses at most the
-// rounding error of s + w, a number of the size of 2^-106 times the terms, like the other errors of the step.
+// One step of the solve inside a block: (mh, ml)[j] += a * p[j] for the lanes j0 <= j < j1, the product of the leading
+// parts and the sum into mh exact, the pair renormalised at every step (a trailing double left to grow costs up to a
+// bit).  The short renormalisation (hi = s + w, lo = w - (hi - s)) is exact when |s| >= |w|, and otherwise loses at
+// most the rounding of s + w, about 2^-106 of the terms, like the other errors of the step.
 QRP_INLINE void tri_step(const double ah, const double al, const double* p, double* mh, double* ml, const idx j0,
                          const idx j1) {
   const double nh = -ah, nl = -al;
@@ -1475,8 +1400,8 @@ inline void solve_rows(SubWork& wk, const UPack& U, const int n, const int r0, c
 
 // dst := X = (src diag(colscale)) U^-1, row by row (src and dst: m x n, column-major; they may be the same matrix).
 // colscale: powers of two.
-// lev (n x QRP_LEV_PROBES, or null): (leading parts of a scaled row) * lev is that row of A R0^-1 times a matrix of
-// random signs, whose squared norm is QRP_LEV_PROBES times the squared norm of the row, up to a factor of about two.
+// lev (n x QRP_LEV_PROBES, or null): (leading parts of a scaled row) * lev is that row of A R^-1, R the rough factor,
+// times random signs: its squared norm is QRP_LEV_PROBES times that of the row, up to a factor of about two.
 // A row estimated below QRP_LEV_C n/m is solved with the kernel "bs" (use_cheap); if its squared norm then comes out
 // above QRP_LEV_REDO QRP_LEV_C n/m it is solved again with the accurate kernels.  A row estimated above QRP_HI_LEV
 // gets "bm" in every block (use_hi).  cheap_row (m bytes, or null): 1 for the rows that kept the cheap kernel.
@@ -1922,15 +1847,10 @@ inline bool column_norms(const dd* T, const int n, std::vector<double>& D, doubl
   return true;
 }
 
-// The growth of the solves of a pass.  Column j of the scaled matrix is a_j = x_j + sum_{k < j} x_k U[k][j], where
-// the x_k are the columns of the corrected rows X; the rounding errors of the solves are of the size of 2^-106
-// times these terms.  With gd[k] = |x_k|^2 (the diagonal of G = X^T X) and D[j] = |a_j| (the norm of column j of
-// the factor),
-//     gamma_j^2 = (gd[j] + sum_{k < j} gd[k] U[k][j]^2) / D[j]^2
-// is the sum of the squares of all the terms of column j over the square of what they add up to: 1 when the
-// columns of X are orthogonal, about 1 whenever the rough factor is a factor of the leading doubles of A (also
-// when A is so ill-conditioned that X is far from orthonormal: the long columns of X then carry small weights), and
-// thousands to billions when the rough factor is useless and the solves cancel.  Returns the largest gamma_j.
+// The growth of the solves of a pass: the largest gamma_j, gamma_j^2 = (gd[j] + sum_{k < j} gd[k] U[k][j]^2) / D[j]^2,
+// the sum of the squares of the terms of column j of the scaled matrix, a_j = x_j + sum_{k < j} x_k U[k][j] (x_k the
+// columns of X, gd[k] = |x_k|^2, D[j] = |a_j|), over the square of their sum.  About 1 for a sound rough factor;
+// thousands and more when the rough factor is useless and the solves cancel.
 inline double solve_growth(const std::vector<double>& gd, const UPack& U, const double* D, const int n) {
   std::vector<double> g2((size_t)U.NB * QRP_W, 0.0);
   for (int j = 0; j < n; ++j) g2[(size_t)j] = gd[(size_t)j];
@@ -1977,18 +1897,11 @@ QRP_INLINE double dotsq4(const double* x, const double* y, const int len) {
   const double sa = s0 + s1, sb = s2 + s3;
   return sa + sb;
 }
-// An upper bound of the largest sensitivity among the entries of column j of the inverse of T, from a solve in double
-// precision.  Th: the leading parts of T (upper triangular, n x n row-major doubles).  The computed solution yh of
-// T y = e_j satisfies |y - yh| <= g |T^-1| |T| |yh| with g = (2 (j + 1) + 4) 2^-53 (the classical bound for
-// substitution; the factor 2 and the 4 cover the rounding of this bound and the trailing parts of T).  With nu[l]
-// the norm of row l of T,
-//     (|T^-1| |T| |yh|)[p]  <=  rho[p] sqrt(j + 1) |yh|_2,     rho[p] = norm of row p of T^-1 diag(nu),
-// by the Cauchy-Schwarz inequality; rho, the row norms of the inverse of T with unit ROWS, is given by the caller
-// (estimated with sign vectors in double-double, with a factor 4 of safety).  So every |y[p]| is at most
-// yb[p] = |yh[p]| + g sqrt(j + 1) |yh|_2 rho[p], and every sensitivity of the column at most
-// sqrt(sum_{p >= k} (T[k][p] yb[p])^2).  The bound is close to the truth when T is well conditioned or ill-conditioned
-// through the sizes of its rows (the usual case here), and useless when rho is of the order of 2^40 and more; the
-// caller then computes the column in double-double.  y, yb: n doubles each.
+// An upper bound of the sensitivities of column j of T^-1 from a solve in double precision.  Th: the leading parts of
+// T; rho: the row norms of T^-1 diag(nu), nu the row norms of T, as the caller estimates them (with a factor 4).  The
+// computed yh of T y = e_j has |y - yh| <= g |T^-1| |T| |yh|, g = (2 (j + 1) + 4) 2^-53, and (|T^-1| |T| |yh|)[p] <=
+// rho[p] sqrt(j + 1) |yh|_2, so |y[p]| <= yb[p] = |yh[p]| + g sqrt(j + 1) |yh|_2 rho[p], and every sensitivity of the
+// column is at most sqrt(sum_{p >= k} (T[k][p] yb[p])^2).  y, yb: n doubles each.
 inline double screen_column(const double* Th, const double* rho, const int n, const int j, double* y, double* yb) {
   y[j] = 1.0 / Th[(size_t)j * n + j];
   for (int p = j - 1; p >= 0; --p) {
@@ -2009,38 +1922,13 @@ inline double screen_column(const double* Th, const double* rho, const int n, co
   return std::sqrt(best) * (1.0 + 0x1p-30);
 }
 
-// The structure of the error of a triangular factor T (upper triangular, n x n row-major).
-//
-// If every entry of T had an independent relative error eps, the entry (k, j) of E = T T^^-1 - I would be of the size
-//     eps * s[k][j],     s[k][j]^2 = sum_{p = k .. j} (T[k][p] Y[p][j])^2,     Y = T^-1,
-// and this is how the rounding errors of a routine that works with 106 bits reach E.  The column norms of s are the
-// column norms of the inverse of T with unit columns.
-//
-// 1. Which columns of s are examined.  QRP_JL sign vectors give all column norms within a factor of about two
-//    (one triangular solve each); a column's estimate is never taken below its pivot ratio (norm over pivot), which
-//    is certain.  The columns within a factor 8 of the largest estimate (at most QRP_CAND_MAX) and the QRP_PIV_CAND
-//    columns with the weakest pivots (chosen without random vectors) are computed in double-double, one triangular
-//    solve each.  Every other column that could hold a sensitivity above the largest found (QRP_COVER_SLACK times
-//    its estimate exceeds it) gets an upper bound of its sensitivities from a solve in double precision with the
-//    classical error bound of substitution (screen_column); the columns that this bound does not settle are computed in double-double
-//    too (QRP_CAND_EXTRA can limit their number; then covered = false and the routine returns false when columns
-//    remain).  smax is the largest sensitivity found, and not less than the bound of column_norms.
-//
-// 2. The score.  The comparison with the present loop is a comparison of two largest entries of two matrices of
-//    rounding errors.  The present loop computes row k of the factor by products of the columns of A with column k
-//    of the orthogonal factor, q_k; its rounding errors in row k are independent of those in the other rows, but the
-//    entries of one row share them.  So what counts is the number of ROWS that hold an entry within a factor 4 of
-//    smax, and only rows in which the present loop does make rounding errors: when the entries of q_k are plus or
-//    minus its largest entry times powers of two (one row of A far above all others; equal rows; columns of signs),
-//    the products with q_k can be exact and the present loop can be exact where this routine is not.  For the rows of
-//    the largest entries (at most QRP_ROWS_MAX, the best first) q_k is computed in double precision from the
-//    corrected rows Xb (mrows x n column-major) and their Cholesky factor Lc (lower triangular n x n row-major); a
-//    row counts if at least QRP_GENERIC_MIN of q_k, relative to the square of its largest entry, lies in entries
-//    that are not that entry times a power of two.  Each row that counts adds
-//        3.3 + min(4, log2(P_k) / 2) - log2(smax / (its largest sensitivity))        bits,
-//    P_k = (sum_i q_ik^2)^2 / sum_i q_ik^4 the number of rows of A over which q_k is spread (the errors of the
-//    present loop grow with it, measured: NOTES.md).  The score is a cautious estimate of -log2 of the probability
-//    that the present loop comes out 8 times below this routine by chance.
+// The structure of the error of a triangular factor T (upper triangular, n x n row-major).  The sensitivity
+// s[k][j]^2 = sum_{p = k .. j} (T[k][p] Y[p][j])^2, Y = T^-1, is how independent relative errors of the entries of T
+// reach E = T T^^-1 - I.  smax: the largest found in the columns of s that could hold it, in double-double (the others
+// settled by their estimates or by screen_column), and not below the bound of column_norms.  The score adds, for each
+// row of the factor with an entry within a factor 4 of smax (QRP_ROWS_MAX rows at most) and a column q_k of the
+// orthogonal factor that is not one entry times powers of two (else the Gram-Schmidt loop of Ipm::schur may round
+// nothing), 3.3 + min(4, log2(P_k) / 2) - log2(smax / its largest sensitivity) bits; P_k = (sum q_ik^2)^2 / sum q_ik^4.
 struct Sens {
   double smax = 1.0, smax_ex = 1.0, cmax = 1.0, score = 1e9, ptop_min = 0.0, wmin = 0.0;
   long ntop = 0;
@@ -2353,7 +2241,7 @@ inline Sens sensitivity(const dd* T, const int n, const double* Dp, const double
     double P = fin ? s2 * s2 / s4 : 1.0;
     if (!(P >= 1.0)) P = 1.0;
     pmin = P < pmin ? P : pmin;
-    if (!fin || !(wrel >= (double)QRP_GENERIC_MIN)) continue;   // the present loop may make no rounding error in this row
+    if (!fin || !(wrel >= (double)QRP_GENERIC_MIN)) continue;   // the Gram-Schmidt loop may round nothing in this row
     ++ngen;
     const double half = std::min(4.0, 0.5 * det_log2(P));
     score += 3.3 + half - rowts[(size_t)rows[(size_t)q]];
@@ -2366,12 +2254,9 @@ inline Sens sensitivity(const dd* T, const int n, const double* Dp, const double
 }
 
 // The probe of the finished factor against the matrix: T (upper triangular, n x n row-major) is the factor of
-// A diag(sc) (A: m x n column-major, sc: powers of two).  For QRP_PROBES sign vectors z,
-//     t = T^-1 z,   y = A (sc t),   g = sc (A^T y),   w = T^-T g
-// in double-double, and the largest |w_j - z_j| is returned (infinity if anything is not finite).  With T = (I + E) T^
-// this is |(E + E^T) z| plus what the four operations leave themselves, which is of the size of 2^-106 times the
-// sensitivity of T: the probe cannot tell an error of that size from a correct factor, but it does not depend
-// on anything the routine estimated.
+// A diag(sc).  For QRP_PROBES sign vectors z, t = T^-1 z, y = A (sc t), g = sc (A^T y), w = T^-T g in double-double;
+// the largest |w_j - z_j| is returned (infinity if anything is not finite).  With T = (I + E) T^ this is |(E + E^T) z|
+// plus about 2^-106 times the sensitivity of T, and depends on nothing that the routine estimated.
 inline double probe(const dd* A, const long m, const int n, const double* sc, const dd* T, const int nth, const bool par) {
   std::vector<double> z((size_t)n);
   std::vector<dd> t((size_t)n), g((size_t)n), y((size_t)m);
@@ -2398,8 +2283,8 @@ inline double probe(const dd* A, const long m, const int n, const double* sc, co
 // =====================================================================================================
 // 6. The routine
 // =====================================================================================================
-// Memory that a caller may keep between calls: the corrected rows X (m x n double-doubles) and, with rho > 0, the
-// matrix [A; sqrt(rho) I].  Without it both are allocated and freed in every call.
+// Memory that a caller may keep between calls: the corrected rows X, and with rho > 0 the matrix [A; sqrt(rho) I]
+// (X has then m + n rows).  Without it both are allocated and freed in every call.
 struct Workspace {
   ABuf<dd> X, B;
   size_t xcap = 0, bcap = 0;
@@ -2431,10 +2316,8 @@ inline bool qr_core(const dd* A, const long m, const int n, dd* L, Info& inf, co
 #pragma omp parallel for schedule(static) num_threads(nth) if (par) reduction(| : bad)
   for (int k = 0; k < n; ++k) {
     const dd* const c = A + (size_t)k * m;
-    // the largest |hi| and the largest |lo| as bit patterns: a number that is not finite has all exponent bits set.
-    // bn: an entry that is not a double-double, i.e. whose trailing part is not small against its leading part
-    // (more than 2^-50 of it, or not zero next to a leading part that is zero; leading parts below 2^-959 are not
-    // examined).  The arithmetic of this routine and of the present loop assumes proper double-doubles.
+    // The largest |hi| and |lo| as bit patterns (not finite: all exponent bits set).  bn: an entry whose trailing part
+    // is above 2^-50 of its leading part, or not zero next to a zero one (leading parts below 2^-959 not examined).
     std::uint64_t bh = 0, bl = 0, bn = 0;
 #pragma omp simd reduction(max : bh, bl) reduction(| : bn)
     for (long i = 0; i < m; ++i) {
@@ -2670,10 +2553,9 @@ inline bool qr_core(const dd* A, const long m, const int n, dd* L, Info& inf, co
       why = "the correction is too far from the identity";
     }
     if (!why && inf.rows_cheap > 0 && delta > 0.25) {
-      // The cheap kernel was used on rows that are small in X; when X is far from orthonormal a small row of X
-      // may weigh more than its size says.  A row enters the error of the factor with its norm in X times its
-      // norm in the orthogonal factor (its squared norm after R1^-1, estimated here with four sign vectors in
-      // double precision): the share of the cheap rows in the sum of these weights must be small.
+      // The cheap kernel was used on rows that are small in X; with X far from orthonormal such a row may weigh more.
+      // A row weighs (its norm in X)^2 (its norm in the orthogonal factor)^2, the second from four sign vectors in
+      // double precision: the share of the cheap rows must be small.
       const int np = 4;
       std::vector<double> Yv((size_t)n * np);   // R1^-1 Omega
       {

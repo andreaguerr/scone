@@ -99,7 +99,7 @@ BLANKS = re.compile(rb"[ \t]+")
 LONG_EXPONENT = re.compile(rb"[eE][+-]?[0-9]{8}")
 PARTS = re.compile(rb"([+-]?)([0-9]*)\.?([0-9]*)(?:[eE]([+-]?)([0-9]+))?")
 COUNT = re.compile(rb"[ \t]*([0-9]{1,18})[ \t]*")
-MAX_EXP10 = 100000000     # the range of the solver: d.ddd x 10^E with |E| <= 100000000 (header of src/cone.hpp)
+MAX_EXP10 = 100000000     # the range of the solver: d.ddd x 10^E with |E| <= 100000000 (DECIMAL_RANGE of src/cone.hpp)
 BEYOND = 10 ** 30         # stands for an exponent field of more than 18 digits: beyond every range
 LONG_LINE = 50000000      # a line shorter than this holds no number long enough to leave the range by its digits alone
 EXACT_REACH = 20000       # decimal places beyond which exact arithmetic is not tried (EXACT_REACH of the solver)

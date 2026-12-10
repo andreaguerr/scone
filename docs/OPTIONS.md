@@ -32,8 +32,7 @@ file is opened, with exit status 2 and one line that names the option and the va
 The word of an option with a choice, such as `--qr fast` or `--qr gs`, is looked at
 only when the command line names a problem file: `build/scone --cone FILE --qr
 nonsense` ends with "bad value 'nonsense' of --qr (fast | gs)", and `build/scone --qr
-nonsense` alone prints the list of options, as every command line without a problem
-file does, also with exit status 2.
+nonsense` alone prints the list of options, also with exit status 2.
 
 An option that scone does not know is answered with one line on the standard error,
 also with exit status 2:
@@ -75,9 +74,9 @@ error and ends with exit status 2.
 Print the name and the version of the program and end with exit status 0:
 
     build/scone --version
-    scone 0.1.0
+    scone 0.1.1
 
-The first line of every report names the version too (`scone 0.1.0:
+The first line of every report names the version too (`scone 0.1.1:
 problem.cone`), so that a report says which program wrote it. The version is the one
 line of the file `VERSION`, which the Makefile hands to the compiler.
 
@@ -101,13 +100,18 @@ Solve for several objectives over the same constraints. FILE holds one objective
 each line: an optional `label:`, then the numbers of an objective as the input file has
 them, separated by blanks or tabs. With `--cone` these are the n coefficients and then
 the constant; with `--pmp` one number for each variable of the file, the one that the
-normalization fixes included. The input file is read, and the change of variables made,
+normalization fixes included. Empty lines, lines of blanks and tabs, and lines whose
+first character after the blanks and tabs is `#` are skipped. A line may end with a
+carriage return; a control character anywhere else in FILE, other than a tab, is
+refused, with exit status 1. The input file is read, and the change of variables made,
 once. The objective of the input file itself is then not solved. The results of each
 objective go to `DIR/<label>/`, for the DIR of `--out` and of `--outDir`. An objective
-without a label is called `obj0`, `obj1`, ... by its place in FILE, counting from 0. No
-two labels may be the same. The exit status is 0 only if every objective ends as solved;
-the `out.txt` of each label says how that objective ended, whatever the exit status of
-the run (`docs/OUTPUT.md`, "How a run can end").
+without a label, or with an empty one, is called `obj0`, `obj1`, ... by its place among
+the objectives of FILE, counting from 0. No two labels may be the same, also not up to
+the case of their letters (one folder on a file system that ignores case, as macOS does
+by default): such a file ends the run with exit status 2. The exit status is 0 only if
+every objective ends as solved; the `out.txt` of each label says how that objective
+ended, whatever the exit status of the run (`docs/OUTPUT.md`, "How a run can end").
 No default. Example: with the three lines
 
     largest_y4:  0 0 0 1 0
@@ -130,7 +134,14 @@ y satisfies every constraint of the file, and 1 if a constraint is violated, an 
 is missed, or `--prec` bits do not decide one; the last line of the report says which:
 "--eval-y: this y satisfies every constraint of the file (exit status 0)" or "--eval-y:
 this y is NOT shown to satisfy every constraint of the file: see the check above (exit
-status 1)". A problem file that the reader does not take ends with the status of the
+status 1)". Where the reader found constraints on the boundary of their cone for every
+y, such as an inequality that repeats an equality or one of two opposite
+inequalities, the report prints the check a second time with these judged as
+equalities, as the final check of a solve judges them, and that second check
+decides, so that the `y.txt` of a run that ended as solved passes. The last line
+then reads "--eval-y: this y satisfies every constraint of the file, with those
+that the reader read as equalities judged as equalities (exit status 0)" when the
+y passes. A problem file that the reader does not take ends with the status of the
 reader, 1 or 3. With `--outDir DIR`, for a matrix file, `y.txt`, `z.txt` and
 `c_minus_By` of the given y are written into DIR, and no `out.txt`; the folder of
 `--out` is left alone. No default.
@@ -205,14 +216,15 @@ The file of this example has 6 blocks: the folder then holds `x_0.txt` to `x_5.t
 `X_matrix_0.txt`, `X_matrix_2.txt`, ... `X_matrix_10.txt`, with the same for `Y`.
 
 **`--quiet`**
-Do not print the two tables of the iterations, nor the two lines about the reading of
-the file on the standard error. Default: they are printed.
+Do not print the two tables of the iterations, nor the lines on the standard error about
+the reading of the file and the change of variables (its progress, why Gram-Schmidt
+computes it, a second reading of the file). Default: they are printed.
 
     build/scone --cone examples/01_toy/problem.cone --quiet
 
 **`--verbose`**
 Also print, on the standard error, the times and the sizes of the parts of the change of
-variables. Default: they are not printed.
+variables, where the exact products compute it. Default: they are not printed.
 
     build/scone --cone examples/01_toy/problem.cone --verbose
 
@@ -317,21 +329,34 @@ certify its result. `gs`: by modified Gram-Schmidt at `--prec` bits, the slower 
 `auto`, the default: `fast` where it applies, `--gap` is not below 3e-67 and the
 constraints of the file are written at scales within 2^40 of each other, or within the
 larger limit that the run measures on its result (`docs/HOW_IT_WORKS.md`, section 2);
-`gs` otherwise, and whenever `fast` cannot certify its result. Only `auto` keeps the
-exact products beyond 2^40, and a run that kept them and ends without a certificate is
-made a second time with `gs` where the scales lie beyond 2^40. The line
+`gs` otherwise, and whenever `fast` cannot certify its result. `auto` keeps the
+exact products beyond 2^40 only up to the limit that the run measures, and a run that
+kept them and ends without a certificate is made a second time with `gs` where the scales
+lie beyond 2^40; `fast` keeps them at any scale and says so in a NOTE. On a matrix file with
+blocks of both kinds under `--metric all` they are kept within 2^40 only. The line
 `preconditioning` of the report says which way was used, and the line below it says why
 when it was Gram-Schmidt, or how far beyond 2^40 the exact products were kept.
 
     build/scone --cone examples/01_toy/problem.cone --ortho gs
 
 **`--metric WHICH`**
-For `--cone`: the constraint rows that define the inner product of the change of
-variables. `all`, the default, or `unitarity`: only the rows of the records that bound
-the size of an amplitude (`U`, `D`, `C`). With `unitarity` the change of variables is
-computed by Gram-Schmidt.
+The constraint rows that define the inner product of the change of variables, for both
+kinds of file (`docs/HOW_IT_WORKS.md`, section 2). `all`, the default: every constraint
+row. For a matrix file (`--pmp`) the blocks that its reader takes for bounding (blocks
+that bound the unknowns, as a unitarity disc does) enter in the frame in which they
+bound the unknowns, and every other block with its own rows. `unitarity`: only the rows
+of the constraints that bound the size of an amplitude, the records `U`, `D`, `C` of a
+native file and the blocks of a matrix file that its reader takes for bounding. That is
+how version 0.1.0 read every matrix file, and with `--metric unitarity` this version
+reads a matrix file as 0.1.0 did, bit for bit. Where `unitarity` leaves rows out, the
+change of variables is computed by Gram-Schmidt. A matrix file in which the reader
+takes no block for bounding, or every block, is read in the same way with either value.
+Under the default, a run on a matrix file with blocks of both kinds that does not end
+with a certificate is made again as the same command line runs with `--metric
+unitarity` (`docs/SDPB.md`, "A second attempt on a matrix file").
 
     build/scone --cone examples/01_toy/problem.cone --metric unitarity
+    build/scone --pmp examples/02_toy_sdpb/problem.json --metric unitarity
 
 ## Running
 
@@ -355,11 +380,14 @@ What decides that a run ends as solved. `metric`, the default: the certificate a
 `--prec` bits (`docs/CERTIFICATE.md`). `certificate` is a second name of `metric`.
 `distance`: a stopping test without a certificate. It multiplies what the multipliers
 miss of their equation by a distance to the optimum, and that distance is an estimate
-unless the constraints themselves bound the feasible set. It can call a point optimal
-that is not: its result line says "optimal to the requested tolerance by the ESTIMATE
-of --gap-rule distance", its exit status is 0, and its `out.txt` does not have SDPB's
-words `found primal-dual optimal solution`. It exists so that the two rules can be
-compared; do not use it for results.
+unless the inner product of the change of variables is over bounding blocks alone that
+see every direction (for a native file, only under `--metric unitarity`); on a matrix file with blocks
+of both kinds under `--metric all` it is always an estimate (with `--metric unitarity`
+it is what it was in version 0.1.0). It can call a point optimal that is not: its result
+line says "optimal to the requested tolerance by the ESTIMATE of --gap-rule distance",
+its exit status is 0, and its `out.txt` does not have SDPB's words `found primal-dual
+optimal solution`. It exists so that the two rules can be compared; do not use it for
+results.
 
     build/scone --cone examples/01_toy/problem.cone --gap-rule distance
 
@@ -388,7 +416,13 @@ their equation.
 
 **`--dump-rows FILE`**
 Write the constraint rows as they are read, before the change of variables, to FILE in
-MPFR's binary format, and stop with exit status 0. Nothing is solved. No default.
+MPFR's binary format, and stop with exit status 0. Nothing is solved. FILE begins with
+one line of text, `scone-rows 1 <m> <n> <m_metric> <prec>`: m and n are the constraint
+rows and the variables that the report counts, m_metric the number of rows, the first
+ones, over which the inner product of the change of variables is taken (0: all rows),
+and prec the bits of `--prec`. The m x n numbers follow, column by column (the m
+entries of the first variable, then those of the next), each as MPFR's
+`mpfr_fpif_export` writes it. No default.
 
     build/scone --cone examples/01_toy/problem.cone --dump-rows rows.bin
 
@@ -405,7 +439,7 @@ it; the lines of a report that begin with `result:` are all in `docs/OUTPUT.md`.
 | 0 | the problem is solved: y satisfies every constraint of the file and the upper bound is proved within `--gap` | `result: optimal to the requested tolerance, certified at high precision` |
 | 0 | the equalities of a native file fix every variable, and that point satisfies every constraint | `result: the equalities fix every variable, and that point satisfies every constraint: it is the optimum` |
 | 0 | `--eval-y`: the y satisfies every constraint | `--eval-y: this y satisfies every constraint of the file (exit status 0)` |
-| 0 | `--help`, `--version`, `--dump-rows`: nothing was solved | the list of options; `scone 0.1.0`; `wrote 6 x 3 rows to rows.bin` |
+| 0 | `--help`, `--version`, `--dump-rows`: nothing was solved | the list of options; `scone 0.1.1`; `wrote 6 x 3 rows to rows.bin` |
 | 0 | only with `--gap-rule distance`: solved by the estimate of that rule, not certified | `result: optimal to the requested tolerance by the ESTIMATE of --gap-rule distance` |
 | 1 | not solved: the two bounds are proved and further apart than `--gap` | `result: NOT solved to the requested tolerance: the certificate holds, and its upper bound is not within the gap asked` |
 | 1 | not solved: y satisfies every constraint, and no upper bound is proved | `result: NOT solved: no certificate.` |

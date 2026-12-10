@@ -1,21 +1,7 @@
 #!/bin/bash
-# Build and run the self-test of the double-double product S = A^T A of src/syrk_tiles.hpp
-# (tests/syrk_selftest.cpp), and compare the hashes it prints with tests/syrk_selftest.expected.
-#
-#   tests/syrk_selftest.sh [--quick]       Apple clang on macOS, g++ on Linux (flags as in the Makefile)
-#   CXX=g++-15 tests/syrk_selftest.sh      another compiler; GCC gets -ffp-contract=off
-#   tests/syrk_selftest.sh --update        rewrite tests/syrk_selftest.expected from this run (full run only)
-#
-# Environment:
-#   CXX, ARCH        compiler and CPU flag (default: the native CPU)
-#   EXTRA            more compiler flags.  -DSYRK_VL=4 or 8 must not change a hash; -DSYRK_BIAS=0,
-#                    -DSYRK_TAME_MIN=... or -DSYRK_NB=... change the arithmetic, and the hashes with it
-#   PARMIN           SYRK_PAR_MIN of the build (default 0: tiny products run on several threads too;
-#                    1000000 is the value of the solver, with which they run on one)
-#   OMP_NUM_THREADS  threads that really run; the tilings of up to 80 threads are checked in any case
-#
-# The binary and the hashes of the run go to build/tests/.  Exit status 0: every case passes and every
-# hash is the expected one, i.e. this build computes, bit for bit, what the reference build computed.
+# Build and run the self-test of the double-double product S = A^T A of src/syrk_tiles.hpp (tests/syrk_selftest.cpp)
+# and compare the hashes it prints with tests/syrk_selftest.expected.  tests/syrk_selftest.sh [--quick] [--update];
+# docs/DEVELOPING.md, "The tests".
 set -e
 dir=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$dir")
@@ -53,7 +39,8 @@ tag=$(basename "$CXX")
 out="$root/build/tests/syrk_selftest_$tag"
 hashes="$out.hashes"
 expected="$dir/syrk_selftest.expected"
-# (the command as an array of words: the folder of the tree may have a blank in its path)
+# (an array of words: the path of the tree may hold a blank.)  SYRK_PAR_MIN is PARMIN, 0 by default, so that tiny
+# products run on several threads too; the solver's value, 1000000, runs them on one.
 cmd=("$CXX" -std=c++17 -O3 $ARCH -Wall -Wno-unknown-pragmas $OMP -DSYRK_PAR_MIN=${PARMIN:-0} $EXTRA -o "$out" "$dir/syrk_selftest.cpp" $LIBS)
 echo "${cmd[*]}"
 "${cmd[@]}"

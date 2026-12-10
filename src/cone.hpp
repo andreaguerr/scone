@@ -1,90 +1,6 @@
-// Native cone problems.
-//
-// The problem is stated as it is in the S-matrix bootstrap, with no rescaling:
-//
-//   maximize  b.y + const   subject to a list of constraints, each of one of these kinds
-//   (y real, n components; every coefficient may be given with any number of digits):
-//
-//   U  unitarity, elastic form      |1 + i g.y| <= 1             g a complex row
-//   D  disc                         |s_0 + s.y| <= eta           s complex, eta > 0
-//   L  linear inequality            c_0 + p.y >= 0
-//   E  linear equality              c_0 + p.y  = 0               (eliminated when the file is read)
-//   Q  second-order cone            t_0 + t.y >= |z_0 + z.y|     t real, z complex
-//   P  real symmetric d x d matrix with affine entries, positive semidefinite
-//   H  complex Hermitian d x d matrix with affine entries, positive semidefinite
-//   C  coupled channels: a complex SYMMETRIC k x k matrix S(y) with affine entries
-//      whose largest singular value is <= 1   (unitarity of k coupled channels)
-//
-// U is  2 Im(g.y) >= |g.y|^2 : a three-dimensional (rotated) second-order cone,
-//     (2 - u) u >= w^2,      u = Im(g.y),  w = Re(g.y),
-// carried in the coordinates (2 - u, w, u), the form in which a small slack is a
-// small number.  Every kind is, for the solver, a small symmetric matrix that
-// depends on a few rows a_q.y and must be positive semidefinite:
-//     U, D   [[eta + Re S, Im S], [Im S, eta - Re S]]                     2 x 2
-//     Q      [[t + Re z, Im z], [Im z, t - Re z]]                         2 x 2
-//     H      [[Re M, -Im M], [Im M, Re M]]                               2d x 2d
-//     C      1 + [[Re S, Im S], [Im S, -Re S]]                           2k x 2k
-// (the last has eigenvalues 1 +- the singular values of S when S is symmetric).
-//
-// File format (text):
-//     scone-cone-problem 2                      line 1  ("1" is accepted: U and L only)
-//     n <number of variables>                   line 2
-//     objective <v_1> ... <v_n> <constant>      line 3
-//   then the records, in any order:
-//     U <Re g_1> <Im g_1> ... <Re g_n> <Im g_n>
-//     D <eta> <Re s_0> <Im s_0> <Re s_1> <Im s_1> ... <Re s_n> <Im s_n>
-//     L <c_0> <p_1> ... <p_n>
-//     E <c_0> <p_1> ... <p_n>
-//     Q <t_0> <t_1> ... <t_n> <Re z_0> <Im z_0> <Re z_1> <Im z_1> ... <Re z_n> <Im z_n>
-//     P <d>      then d(d+1)/2 lines "<c_0> <p_1> ... <p_n>",
-//                one per entry, in the order (0,0), (1,0), (1,1), (2,0), (2,1), ...
-//     H <d>      then d(d+1)/2 lines "<Re c_0> <Im c_0> <Re p_1> <Im p_1> ... <Re p_n> <Im p_n>",
-//                the entries M_ij, i >= j, same order (M_ji is the conjugate; M_ii real)
-//     C <k>      then k(k+1)/2 lines in the layout of H, the entries S_ij, i >= j (S_ji = S_ij)
-//
-// What the reader requires (anything else is an error that names the line):
-//   - A line ends with a line feed, or with carriage return + line feed; the last line
-//     of the file is complete (the file ends with a line feed).
-//   - The three header lines are lines 1, 2 and 3: nothing before or between them.
-//   - After line 3, empty lines, lines that hold only blanks and lines whose first
-//     character is # are skipped BETWEEN records.  Inside a P, H or C record, from its
-//     header line to its last entry line, such a line is an error.
-//   - A keyword (scone-cone-problem, n, objective) or the letter of a record starts its
-//     line and is followed by one space.  Numbers are separated by spaces or tabs.
-//   - The version, n and the sizes d, k are plain integers (digits only) with nothing
-//     else on the line; d and k lie between 1 and 64.
-//   - A number is a decimal string: an optional sign, digits with an optional point
-//     (at least one digit), an optional exponent e or E with an optional sign and
-//     digits.  A number that is not zero, written as d.ddd x 10^E with d not 0, needs
-//     -100000000 <= E <= 100000000.  (MPFR holds more, about 1e-323228496 to
-//     1e+323228496, but the solver squares what it reads, and the squares must fit.)
-//     "inf", "nan", MPFR's "@" exponent and stray bytes are errors.
-//   - eta > 0 in D; the imaginary parts on the diagonal of H are zero.
-//
-// Before the solve the reader eliminates the equalities, drops the records that do not
-// depend on y and hold, and removes from a block the directions on which it vanishes for
-// every y; equalities that contradict each other and a record without y that fails make
-// the problem infeasible (exit status 3).  These decisions are taken on the decimal
-// numbers of the file, in exact rational arithmetic ("exact numbers" below).  The rounded
-// numbers, each with a bound on its error, are a first look that settles the ordinary
-// case and costs nothing.  How, and what is done when the exact arithmetic would take
-// too long, is described where the decisions are made: "numbers with a bound on their
-// error", the two routines that solve the equalities, "blocks that are singular for
-// every y".
-//
-// An equality may also come as two opposite inequalities, c + a.y >= 0 and
-// -(c + a.y) >= 0: that is how the input of SDPB, which has no equality, states one.  The
-// reader finds such pairs, exactly, and reads each as the equality: see "two opposite
-// records: an equality" (and, for matrix files, "matrix files: two opposite 1 x 1 blocks"
-// at the end of this file).
-//
-// Sizes near threshold.  In D, Q and C the constants eta -+ Re s_0, t_0 -+ Re z_0 and
-// delta_ij -+ Re c_0 are formed first, here and in the final check, by one routine
-// (constant_sum): the two decimal numbers are added exactly and the sum is rounded once,
-// so the reader and the final check hold the same constants.  The part that depends on y
-// is added to them.  A slack far below the size of these numbers is therefore kept: an
-// amplitude of size 1e-170 written as S = 1 + i T, or a fixed part S_0 = 1 - 1e-340
-// next to eta = 1.
+// The native cone format (--cone): the reader (equalities, pairs of opposite records, blocks singular for every y) and
+// the final check, cone::verify; at the end pmp::read, the reader of matrix files that the driver calls, which also reads
+// two opposite 1 x 1 blocks as an equality.  The format: docs/FORMAT.md; the records as matrices: docs/HOW_IT_WORKS.md.
 #pragma once
 #include <fcntl.h>
 #include <omp.h>
@@ -113,10 +29,8 @@ struct Line { const char* p; const char* e; };
 inline bool digit(char c) { return c >= '0' && c <= '9'; }
 inline bool blank(char c) { return c == ' ' || c == '\t'; }
 
-// Is [p, q) a decimal number: an optional sign, digits with an optional point (at
-// least one digit), an optional exponent?  MPFR would take more than that ("1@3" is
-// 1000 for it, and it stops reading at a NUL byte), so a token is checked before
-// MPFR sees it.  *nonzero: the mantissa has a digit other than 0.
+// [p, q) is a decimal number: optional sign, digits with an optional point (at least one digit), optional exponent.
+// Checked before MPFR sees a token: MPFR takes more ("1@3") and stops at a NUL.  *nonzero: a digit other than 0.
 inline bool decimal_p(const char* p, const char* q, bool* nonzero) {
   long digits = 0;
   *nonzero = false;
@@ -134,25 +48,18 @@ inline bool decimal_p(const char* p, const char* q, bool* nonzero) {
   return p == q;
 }
 
-// The range of the numbers of a file.  A number that is not zero is d.ddd x 10^E with d
-// not 0, and E must lie between -DECIMAL_RANGE and DECIMAL_RANGE.  MPFR itself holds
-// about 1e-323228496 to 1e+323228496, but the solver squares what it reads (the norms of
-// the rows, eta^2 of a disc), and a square must be a number too: a file written at
-// 1e-300000000 has squares of 1e-600000000, which MPFR does not hold.  With
-// this range a square is inside 1e+-200000002, and a file written throughout at either
-// end of it is solved like the same file at scale one.
+// The largest |E| of a non-zero number of the file, written d.ddd x 10^E with d not 0.  MPFR holds about 1e+-323228496,
+// but the solver squares what it reads (the norms of the rows, eta^2 of a disc), and the squares must fit.
 const long DECIMAL_RANGE = 100000000;
-// 2^-BINARY_INSIDE and 2^BINARY_INSIDE are within that range (10^100000000 = 2^332192809.49):
-// a number between them needs no second look.
+// 2^-BINARY_INSIDE and 2^BINARY_INSIDE are within that range (10^100000000 = 2^332192809.49): between them, no second look.
 const long BINARY_INSIDE = 332192808;
 const char* const MALFORMED = "wrong number of entries, or a malformed number";
 const char* const OUT_OF_RANGE = "a number outside the range of this program: a number that is not zero must lie between 1e-100000000 and 1e+100000000 in size";
 
-// E of the decimal number [p, q), which is not zero, written as d.ddd x 10^E with d not 0.
-// (An exponent field of more than 18 digits is beyond every range: LONG_MAX or LONG_MIN.)
+// E of the non-zero decimal number [p, q) as d.ddd x 10^E, d not 0; LONG_MAX or LONG_MIN past 18 exponent digits.
 inline long decimal_exponent(const char* p, const char* q) {
   if (*p == '+' || *p == '-') ++p;
-  long place = 0, lead = 0;   // the place of the digit being read, 0 for the units; that of the first digit that is not 0
+  long place = 0, lead = 0;   // place: of the digit being read (0: units); lead: of the first digit that is not 0
   bool found = false, point = false;
   for (; p < q && *p != 'e' && *p != 'E'; ++p) {
     if (*p == '.') { point = true; continue; }
@@ -171,11 +78,8 @@ inline long decimal_exponent(const char* p, const char* q) {
   return lead + (neg ? -field : field);
 }
 
-// The token [p, q) into x; false if it is not a decimal number, or if it is outside the
-// range above.  The token is copied into a NUL-terminated buffer first: the MPFR parser
-// must not be handed the (unterminated, possibly gigabyte-long) file mapping.
-// *rounded (if asked for): the binary number is not exactly the decimal one.
-// *range (if asked for) is set when the token is a number and is refused for its size.
+// The token into x; false if it is no decimal number, or outside DECIMAL_RANGE (then *range is set).  *rounded: x is
+// not exactly the decimal number.  Copied into a NUL-terminated buffer: MPFR must not see the unterminated file mapping.
 inline bool set_number(Mp& x, const char* p, const char* q, char* rounded = nullptr, bool* range = nullptr) {
   bool nonzero;
   if (!decimal_p(p, q, &nonzero)) return false;
@@ -190,9 +94,8 @@ inline bool set_number(Mp& x, const char* p, const char* q, char* rounded = null
   if (*end != '\0') return false;
   if (rounded) *rounded = inexact != 0;
   if (!nonzero) return true;
-  // A number beyond the range of MPFR comes back as infinity, as zero or as MPFR's
-  // smallest number.  (Read off the value, not off MPFR's flags, which the threads of the
-  // reader may share.)  Near the ends of the range the decimal number itself decides.
+  // Out of MPFR's range a number comes back as infinity, zero or MPFR's smallest number: read off the value, not off
+  // MPFR's flags, which the threads of the reader may share.  Near the ends of the range the decimal exponent decides.
   bool inside = mpfr_number_p(x.v) && !mpfr_zero_p(x.v);
   if (inside) {
     const long e2 = (long)mpfr_get_exp(x.v);
@@ -202,10 +105,6 @@ inline bool set_number(Mp& x, const char* p, const char* q, char* rounded = null
   return inside;
 }
 
-// parse `count` numbers, separated by spaces or tabs, from [p, e) into out[0..count);
-// nothing else may be on the line.  For the final check: rounded[k] says whether number
-// k was rounded on conversion, token[k] is where it stands in the file.  *range: see
-// set_number.
 inline bool parse_numbers(const char* p, const char* e, long count, Mp* out, char* rounded = nullptr, Line* token = nullptr, bool* range = nullptr) {
   for (long k = 0; k < count; ++k) {
     while (p < e && blank(*p)) ++p;
@@ -220,14 +119,9 @@ inline bool parse_numbers(const char* p, const char* e, long count, Mp* out, cha
   return p == e;
 }
 
-// A line whose numbers parse_numbers has refused, and not for the size of one of them: where its numbers stand, and
-// how many of them it must hold.  (p == nullptr: no such line.)
+// a line whose numbers parse_numbers refused, not for their size, for malformed_text (p == nullptr: none)
 struct BadNumbers { const char* p = nullptr; const char* e = nullptr; long count = 0; };
 
-// What is wrong with such a line, for the message: the first word that is no number, quoted as it stands in the
-// file, and the number of words of the line where that is not the count it needs ("expected 7 numbers, found 6").
-// A byte that cannot be printed is shown as \x and its code (a minus sign or a blank that is not ASCII, a NUL, a
-// carriage return in the middle of a line); a long word is cut.
 inline std::string malformed_text(const BadNumbers& where) {
   long found = 0;
   bool have_word = false, cut = false;
@@ -261,27 +155,11 @@ inline std::string malformed_text(const BadNumbers& where) {
 }
 
 // ---- exact numbers ---------------------------------------------------------------------
-// A number of the file is a decimal string, that is a fraction with a power of ten below,
-// and so is everything that sums, products and the elimination of the equalities make of
-// such numbers.  The solver computes with the numbers rounded to --prec bits; but whether
-// a number is zero, and which sign it has, cannot always be read off a rounded number:
-// 1 - 0.99...9 with 240 nines is 1e-240 in the file and rounding noise at 768 bits.
-// Where a decision of the reader or of the final check hangs on such a number, it is
-// computed from the decimal strings in rational arithmetic (GMP), in which nothing is
-// rounded: the constants eta -+ Re s_0 and their like, a record that does not depend on
-// y, the solved form of the equalities and what it makes of a row, the directions on
-// which a block vanishes.  None of this is done for the numbers of a U or L record that
-// is simply read: a single number is rounded once by MPFR, and that is exact enough.
-//
-// What it costs is digits: 1e-20000 as a fraction has a denominator of 20000 digits.
-// Numbers whose decimal exponent is beyond EXACT_REACH (and beyond their own length) are
-// therefore not turned into fractions.  A decision that would need one is taken on the
-// rounded numbers and their error bounds, and only if those decide it for certain;
-// otherwise the run stops and names the line.
+// Whether a number is zero, and its sign, are decided where it matters on the decimal strings, in fractions (GMP): at 768
+// bits 1 - 0.99...9 (240 nines) is noise.  No fraction is made beyond EXACT_REACH decimal places: 1e-20000 has 20000 digits.
 const long EXACT_REACH = 20000;
 
-// A decimal token (already checked by decimal_p, and by set_number for its range) as
-// m 10^e with m an integer.
+// a token checked by decimal_p and set_number, as m 10^e with m an integer
 inline void decimal_split(const Line& t, mpz_t m, long* e) {
   std::string digits;
   const char* p = t.p;
@@ -297,10 +175,9 @@ inline void decimal_split(const Line& t, mpz_t m, long* e) {
   const long ex = p < t.e ? strtol(std::string(p + 1, t.e).c_str(), nullptr, 10) : 0;
   mpz_set_str(m, digits.c_str(), 10);
   if (neg) mpz_neg(m, m);
-  *e = mpz_sgn(m) == 0 ? 0 : ex - frac;   // (a zero has no exponent of its own)
+  *e = mpz_sgn(m) == 0 ? 0 : ex - frac;   // a zero gets e = 0, whatever its exponent field
 }
 
-// a fraction, with the semantics of a value
 struct Rat {
   mpq_t q;
   Rat() { mpq_init(q); }
@@ -312,30 +189,27 @@ struct Rat {
 };
 inline bool zero(const Rat& a) { return mpq_sgn(a.q) == 0; }
 inline int sgn(const Rat& a) { return mpq_sgn(a.q); }
-inline void add_mul(Rat& a, const Rat& f, const Rat& b, Rat& t) { mpq_mul(t.q, f.q, b.q); mpq_add(a.q, a.q, t.q); }   // a += f b  (t: scratch)
-inline void sub_mul(Rat& a, const Rat& f, const Rat& b, Rat& t) { mpq_mul(t.q, f.q, b.q); mpq_sub(a.q, a.q, t.q); }   // a -= f b
-// a += k b for a small integer k
+inline void add_mul(Rat& a, const Rat& f, const Rat& b, Rat& t) { mpq_mul(t.q, f.q, b.q); mpq_add(a.q, a.q, t.q); }
+inline void sub_mul(Rat& a, const Rat& f, const Rat& b, Rat& t) { mpq_mul(t.q, f.q, b.q); mpq_sub(a.q, a.q, t.q); }
 inline void add_times(Rat& a, long k, const Rat& b, Rat& t) {
   if (k == 0) return;
   mpq_set_si(t.q, k, 1);
   mpq_mul(t.q, t.q, b.q);
   mpq_add(a.q, a.q, t.q);
 }
-// the fraction rounded once to the working precision; the value MPFR returns (zero: nothing was rounded)
+// rounded once; returns MPFR's ternary value (0: nothing was rounded)
 inline int round_to(Mp& x, const Rat& a) { return mpfr_set_q(x.v, a.q, MPFR_RNDN); }
 inline Mp mp_of(const Rat& a) { Mp x; round_to(x, a); return x; }
-// |a| to the digits of a double, never below it: for the sizes by which pivots are chosen and bounds are kept
+// |a| to the digits of a double, never below it
 inline Mag mag_up(const Rat& a) {
   if (zero(a)) return Mag();
   long en, ed;
   const double n = mpz_get_d_2exp(&en, mpq_numref(a.q)), d = mpz_get_d_2exp(&ed, mpq_denref(a.q));   // (both truncated)
   return mag_make(std::fabs(n) / d * (1.0 + 0x1p-50), en - ed);
 }
-// the number of bits that numerator and denominator of a take together: what an operation on it costs
 inline double bits_of(const Rat& a) { return (double)(mpz_sizeinbase(mpq_numref(a.q), 2) + mpz_sizeinbase(mpq_denref(a.q), 2)); }
 
-// The token as a fraction; false if its decimal exponent is beyond EXACT_REACH and beyond
-// the length of the token itself (0.00...01 written out is as long as its fraction).
+// false if |e| > EXACT_REACH + the length of the token (0.00...01 written out is as long as its fraction)
 inline bool rat_of(const Line& t, Rat& out) {
   mpz_t m, pw;
   mpz_inits(m, pw, (mpz_ptr) nullptr);
@@ -357,7 +231,7 @@ inline bool rat_of(const Line& t, Rat& out) {
   return ok;
 }
 
-// the numbers of a line that was read before (they are well formed), as tokens
+// the tokens of a line that was read before (well formed)
 inline void split(const char* p, const char* e, std::vector<Line>& tok) {
   tok.clear();
   for (;;) {
@@ -370,16 +244,8 @@ inline void split(const char* p, const char* e, std::vector<Line>& tok) {
   }
 }
 
-// a + sign * b for two numbers of the file, EXACTLY, then rounded once into `out`.
-// *inexact (if asked for): the value MPFR returned for that one rounding.
-// The decimal tokens are added as integers on their common power of ten, whatever that
-// power is, and MPFR rounds the decimal number that results, as it does a number of the
-// file.  Adding the two rounded numbers is not the same thing: that sum is known only to
-// the rounding of each of them, 1e-231 of their size at 768 bits, and what 0.1 - 0.1 or
-// 1 - 0.99...9 leaves for a slack of 1e-340 is lost in it.
-// false (and `out` untouched) if the two numbers lie more than EXACT_REACH decimal places
-// apart, and further than they are long: their sum written out would have that many
-// digits.  Two numbers that cancel are never that far apart.
+// a + sign * b exactly, rounded once into `out`: the sum of the rounded numbers would lose what 1 - 0.99...9 leaves of a
+// slack of 1e-340.  false, `out` untouched, if the two lie more than EXACT_REACH places (and their lengths) apart.
 inline bool exact_sum(const Line& a, const Line& b, int sign, Mp& out, int* inexact = nullptr) {
   mpz_t ma, mb, pw;
   mpz_inits(ma, mb, pw, (mpz_ptr) nullptr);
@@ -407,12 +273,8 @@ inline bool exact_sum(const Line& a, const Line& b, int sign, Mp& out, int* inex
   return ok;
 }
 
-// The constants of D, Q and C: eta -+ Re s_0, t_0 -+ Re z_0, delta_ij -+ Re c_0.  The
-// reader and the final check both take them from here, so that they hold the same number:
-// the exact sum rounded once, with what that one rounding can have done as its bound.
-// av, bv: the two numbers as they were read.  They serve only when the two are too far
-// apart for the exact sum; then nothing cancels, and the sum of the rounded numbers, each
-// with its rounding, is as good.
+// The constants of D, Q and C (eta -+ Re s_0, t_0 -+ Re z_0, delta_ij -+ Re c_0), for the reader and the final check alike
+// (in Q when its coefficient sums are exact too), so that both hold the same number.  av, bv: when too far apart to cancel.
 inline Ball constant_sum(const Line& a, const Mp& av, const Line& b, const Mp& bv, int sign) {
   Ball out;
   int inexact = 0;
@@ -425,15 +287,12 @@ inline Ball constant_sum(const Line& a, const Mp& av, const Line& b, const Mp& b
   ball_rounded(y, 1);
   return sign > 0 ? x + y : x - y;
 }
-// the token "1", for delta_ii
 inline Line token_one() {
   static const char one[] = "1";
   return Line{one, one + 1};
 }
 
-// A plain integer between lo and hi that stands alone in [p, e): the version, n, a
-// matrix size.  Digits only, and the whole rest of the line is looked at: "2.9",
-// "2 junk", "2x" and 4294967298 are errors, they are not 2.
+// a plain integer in [lo, hi] alone on [p, e): digits only, so "2.9", "2 junk", "2x" and 4294967298 are errors, not 2
 inline bool parse_count(const char* p, const char* e, long lo, long hi, long* out) {
   while (p < e && blank(*p)) ++p;
   while (e > p && blank(e[-1])) --e;
@@ -448,7 +307,7 @@ inline bool parse_count(const char* p, const char* e, long lo, long hi, long* ou
 
 // ---- records ---------------------------------------------------------------------
 struct Rec {
-  char kind;   // U D L E Q P H C
+  char kind;
   long line;   // index of the record's first line
   int sz;      // d of P and H, k of C; 0 otherwise
 };
@@ -470,17 +329,15 @@ struct File {
   int fd = -1;
   const char* data = nullptr;
   size_t size = 0;
-  std::vector<Line> lines;   // without the line feed, and without the carriage return of a CR LF ending
+  std::vector<Line> lines;   // without the line feed, and without the CR of a CR LF ending
   int n = 0, version = 0;
   std::vector<Rec> recs;
-  // A line that does not fit the format ends the list of records.  It is kept here
-  // and not reported at once: a malformed number on an earlier line comes first.
+  // the first line that breaks the format; reported later, as a malformed number on an earlier line comes first
   long bad_line = -1;
   const char* bad_msg = nullptr;
   void close_() { if (data) munmap((void*)data, size); if (fd >= 0) close(fd); data = nullptr; fd = -1; }
 };
 
-// a line that is skipped between records: empty, only blanks, or a comment
 inline bool skipped(const Line& l) {
   if (l.p < l.e && *l.p == '#') return true;
   for (const char* p = l.p; p < l.e; ++p)
@@ -488,7 +345,6 @@ inline bool skipped(const Line& l) {
   return true;
 }
 
-// map the file, split it in lines, read the header and list the records
 inline void scan(const std::string& path, File& F) {
   F.fd = open(path.c_str(), O_RDONLY);
   if (F.fd < 0) { perror(path.c_str()); exit(1); }
@@ -546,63 +402,33 @@ inline void scan(const std::string& path, File& F) {
 }
 
 // ---- numbers with a bound on their error ---------------------------------------------
-// The elimination of the equalities and what follows from it (their substitution in the
-// constraint rows, the search for directions on which a block vanishes) must decide
-// whether a number is zero.  No threshold fixed in advance can: a coefficient 1e-250
-// may be data, and 1e-40 the rounding residue of a cancellation among numbers of size
-// 1e190.  Every rounded number is therefore carried with a bound on its error, a value
-// (Mp) and a Mag: the rounding of the file's decimal numbers and of every operation
-// since.  Then
-//     |v| >= 2^known_bits * bound   known well enough to divide by, or to stand as a coefficient
-//     |v| <= bound                  zero, as far as this precision can tell
-//     in between                    certainly not zero, but too few of its digits are left
-// The bounds serve in two ways.
-//   - As a first look.  A number that stands derived_bits above its bound is not zero,
-//     and it is kept as it was computed.  Any other number is computed again from the
-//     decimal strings, in fractions (see "exact numbers"): then it is known whether it is
-//     zero, and if it is not, its bound says how many of its bits the rounded numbers of
-//     the solve and of the final check can show.  With fewer than derived_bits the run
-//     stops, names the line and gives the --prec at which there would be enough.
-//   - In place of exact arithmetic, where that is not to be had: when the equalities are
-//     too many or too long to be solved in fractions (see exact_allowance), or when a
-//     number is beyond EXACT_REACH.  There a number that is not above its bound is set
-//     to zero as before, but nothing is concluded from such a zero: a row that vanishes,
-//     a direction on which a block is singular, a record that holds with equality, each
-//     stops the run when it rests on one.
-// known_bits is 100, thirty digits: the margin above rounding that the change of
-// variables asks of a column (pmp::precondition).  At a --prec below 200 it is half of
-// --prec, the accuracy to which the final check asks an equality to hold.  That is what
-// is asked of a pivot of the equalities.  What is computed FROM the solved form (the
-// rows and the objective after the substitution, the constant that an unused equality
-// is left with) inherits its bounds, a few bits wider, and is asked for derived_bits,
-// 32 bits fewer: a pivot that is only just known must not make every row unknown.
+// known_bits, asked of a pivot: the 100 bits that pmp::precondition asks of a column (RANK_GUARD), at most --prec/2 (the
+// final check's tolerance for an equality).  derived_bits, asked of what is computed from the solved form, is up to 32 bits
+// fewer, so that a pivot only just known does not make every row unknown.
 inline long known_bits() { return std::min<long>(100, (long)Mp::prec / 2); }
 inline long derived_bits() { return known_bits() - std::min<long>(32, known_bits() / 2); }
-// the precision at which a number that has `bits` bits left at this one would have `need` (100, or 68 for a derived one)
-// (bits is negative for a number that lies below its bound, which exact arithmetic can tell)
+// the --prec at which a number with `bits` bits left at this one (negative: below its bound) would have `need`
 inline long enough_prec(long bits, long need) {
-  const long lost = (long)Mp::prec - bits;   // what the cancellation takes, whatever the precision
+  const long lost = (long)Mp::prec - bits;   // what the cancellation takes, the same at any precision
   return lost + need + 16;
 }
-// An entry of a constraint row, as the reader stores it, is within this many roundings of
-// what the file says: one for a number of the file, up to nine for the sum of two of them
-// that do not cancel (the rows of Q; a sum that cancels is formed exactly, see read()).
+// A stored row entry is within this many roundings of the file: one for a number of the file, up to nine for a sum of
+// two in Q that do not cancel (a sum that cancels is formed exactly).
 const int FILE_ROUNDINGS = 9;
-inline Mag rounding_unit() { return mag_2exp(-(long)Mp::prec); }   // relative error of one rounding to nearest
+inline Mag rounding_unit() { return mag_2exp(-(long)Mp::prec); }
 inline bool exact_zero(const Mp& v, const Mag& e) { return mpfr_zero_p(v.v) && e.m == 0; }
 inline bool is_zero(const Mp& v, const Mag& e) { return cmp_abs(v, e) <= 0; }
 inline bool stands_above(const Mp& v, const Mag& e, long bits) { return !mpfr_zero_p(v.v) && cmp_abs(v, mag_shift(e, bits)) >= 0; }
 inline bool is_known(const Mp& v, const Mag& e) { return stands_above(v, e, known_bits()); }
 inline bool is_derived(const Mp& v, const Mag& e) { return stands_above(v, e, derived_bits()); }
-// the bits of v that stand above its error bound, to within one (v not zero)
+// the bits of v above its error bound, to within one (v not zero)
 inline long bits_known(const Mp& v, const Mag& e) { return e.m == 0 ? LONG_MAX : (long)mpfr_get_exp(v.v) - e.e; }
 
 // a <- a - f b.  ae, fe, be: the bounds; fa, ba: |f| and |b|; t: scratch.
 inline void submul(Mp& a, Mag& ae, const Mp& f, const Mag& fe, const Mag& fa, const Mp& b, const Mag& be, const Mag& ba, Mp& t) {
   const int r1 = mpfr_mul(t.v, f.v, b.v, MPFR_RNDN);
   const int r2 = mpfr_sub(a.v, a.v, t.v, MPFR_RNDN);
-  // |f b - f* b*| <= |f| be + fe (|b| + be); a rounded result is off by at most 2^-prec of itself.
-  // (An operation that is exact adds nothing: exact data stay exact.)
+  // |f b - f* b*| <= |f| be + fe (|b| + be); a rounded result adds 2^-prec of itself, an exact one nothing.
   ae = ae + fa * be + fe * (ba + be);
   if (r1) ae = ae + mag_up(t) * rounding_unit();
   if (r2) ae = ae + mag_up(a) * rounding_unit();
@@ -616,7 +442,7 @@ inline Mag inverse_bound(const Mp& p, const Mag& pe) {
   mpfr_ui_div(r.v, 1, lo.v, MPFR_RNDU);
   return mag_up(r);
 }
-// a <- a / p; inv = inverse_bound(p, pe)
+// a <- a / p, with inv = inverse_bound(p, pe)
 inline void divide(Mp& a, Mag& ae, const Mp& p, const Mag& pe, const Mag& inv) {
   const int r = mpfr_div(a.v, a.v, p.v, MPFR_RNDN);
   const Mag q = mag_up(a);
@@ -628,7 +454,6 @@ inline void divide(Mp& a, Mag& ae, const Mp& p, const Mag& pe, const Mag& inv) {
   fprintf(stderr, "%s, line %ld: %s\n", path.c_str(), line + 1, msg.c_str());
   exit(status);
 }
-// the same for a place that is given in words ("line 12", "block 7 (counting from 0)")
 [[noreturn]] inline void stop_at(const std::string& path, const std::string& where, const std::string& msg, int status) {
   fprintf(stderr, "%s, %s: %s\n", path.c_str(), where.c_str(), msg.c_str());
   exit(status);
@@ -636,27 +461,23 @@ inline void divide(Mp& a, Mag& ae, const Mp& p, const Mag& pe, const Mag& inv) {
 
 // Where an equality comes from: what the messages call it, and where the reader takes its numbers.
 struct EqSource {
-  long at = 0;          // native file: the index of the first line of its record; matrix file: the number of its block
-  char kind = 'E';      // 'E' an E record of the file
-                        // 'O' two opposite inequalities, which state it together (see "two opposite records: an equality")
-                        // 'M' an entry of two opposite matrix records, which vanishes
-                        // 'F' an entry of one record that must vanish: an equality in disguise (see read())
-  long partner = -1;    // 'O', 'M': where the second of the two records stands
-  // Native file, kinds E, O and M: the equality is c + p.y = 0 with numbers that stand on ONE line of the file, and it is
-  // read from that line as an E record is, each number with the rounding of its own conversion (none, if it is a binary
-  // number): the line of an E or L record, the entry line of a P 1 or H 1 record, the line of an entry of a matrix.
-  long line = -1;       // the index of that line; -1 for kind F
-  int skip = 0;         // the characters before its first number (the letter of an E or L record and the space after it)
-  int step = 1;         // its numbers are the tokens first, first + step, ... of the line: c, p_1, ..., p_n.  An entry line of an
-  int first = 0;        //   H record holds real and imaginary parts in turn: step 2, and first 0 (the real parts) or 1
-  // Kind F: the numbers are those of entry `entry` of the packed matrix of block `block` of the reader.
+  long at = 0;          // native file: index of the first line of its record; matrix file: number of its block
+  char kind = 'E';      // 'E' an E record; 'O' two opposite inequalities; 'M' an entry of two opposite matrices;
+                        // 'F' an entry of one record that must vanish (an equality in disguise)
+  long partner = -1;    // 'O', 'M': where the second record stands
+  // Kinds E, O, M of a native file: c, p_1, ..., p_n are the tokens first, first + step, ... of line `line` after `skip`
+  // characters (an entry line of an H record holds real and imaginary parts in turn: step 2, first 0 or 1).
+  long line = -1;       // -1 for kind F
+  int skip = 0;
+  int step = 1;
+  int first = 0;
+  // Kind F: entry `entry` of the packed matrix of block `block` of the reader.
   long block = -1;
   int entry = 0;
-  long pair = -1;       // 'O', 'M' of a native file: the block of the first record of the pair that states it
+  long pair = -1;       // 'O', 'M' of a native file: the block of the first record of the pair
   bool matrix_file = false;   // the places are blocks of a matrix file, counted from 0
   std::string where() const { return matrix_file ? "block " + std::to_string(at) + " (counting from 0)" : "line " + std::to_string(at + 1); }
   std::string partner_text() const { return matrix_file ? "block " + std::to_string(partner) : "line " + std::to_string(partner + 1); }
-  // the equality in words, as the subject of a sentence that is printed with the place `at`
   std::string name() const {
     switch (kind) {
       case 'O': return std::string(matrix_file ? "the equality that this block and the opposite " : "the equality that this inequality and the opposite one of ") +
@@ -668,10 +489,9 @@ struct EqSource {
       default: return "this equality";
     }
   }
-  // one that is written as such, or stated by a pair: when it follows from the others the report says so
+  // E and O: when it follows from the others the report says so
   bool reported() const { return kind == 'E' || kind == 'O'; }
-  // What to do with one of which rounded numbers cannot say whether it follows from the others, for the message
-  // (solve_equalities).  An entry of two opposite matrices cannot be taken out of the file on its own.
+  // An entry of two opposite matrices cannot be taken out of the file on its own.
   const char* if_it_follows() const {
     return kind == 'M' ? "If it follows from the others, write the equalities that the two opposite records state as E records in their place, without this one."
                        : "If it follows from the others, take it out of the file.";
@@ -679,47 +499,10 @@ struct EqSource {
 };
 
 // ---- equalities ------------------------------------------------------------------
-// e0 + E y = 0, q equalities, brought to reduced row echelon form.  On return
-//     y[epiv[p]] = eh0[p] + sum_f eH[p*nf + f] y[efree[f]],   p < rank,
-// in P, with what the substitution needs to bound its own rounding (P.eHw, P.eh0w).
-// Two routines do it.  solve_equalities_exact computes in fractions and is the one that
-// runs unless the work would pass exact_allowance(); solve_equalities, further down,
-// computes in rounded numbers with a bound on every error.  Both make the same choices:
-//
-//   pivot          Sizes are those of TERMS: a coefficient times the natural size of its
-//                  variable, size[j], which the inequality rows give (see read()).  The
-//                  next equality to be used is the one of which the largest fraction is
-//                  left, its largest term now against its largest term in the file; the
-//                  first such equality in the file.  In it the pivot is the largest term.
-//                  (The largest coefficient is not the largest term: solving
-//                  1e-20 y1 + y2 = 1 for y1 leaves a feasible set 1e20 away from the origin
-//                  and 1e-20 thin.  And the order of the file is not the right order when
-//                  some equalities follow from others: of two large equalities and their
-//                  small difference, the small one and one large one determine y to the
-//                  last digit of each of the three; the two large ones do not.)
-//   dependent      an equality of which the others leave nothing.  It is not used;
-//                  P.notes names the line.
-//   contradictory  an equality of which the others leave a constant alone: the problem is
-//                  infeasible (exit status 3).
-// src says where each equality comes from (EqSource): an E line, two opposite records that
-// state it together, or an entry of the matrix of a record that vanishes (an equality in
-// disguise, see read()); the messages name it accordingly, with its place.
-// fate (if asked for) says of each equality what became of it when the routine returns:
-//     1  it was used: a variable was eliminated with it;
-//     2  it follows from the others, exactly: nothing at all is left of it;
-//     0  neither is known.  That is only ever said in rounded numbers, and only of an
-//        equality in disguise (kind F), whose record is examined again afterwards.
-// The reader takes the two records of a pair for zero where the equalities hold only when
-// every equality that the pair states has fate 1 or 2 (read_once).
+// e0 + E y = 0 solved as y[epiv[p]] = eh0[p] + sum_f eH[p*nf + f] y[efree[f]].  The pivot: in the equality whose largest
+// term kept most of its size in the file, its largest TERM (coefficient x size[j]), not its largest coefficient: 1e-20 y1 +
+// y2 = 1 solved for y1 leaves a set 1e20 away and 1e-20 thin.  fate: 1 used, 2 follows exactly, 0 unknown (rounded, kind F).
 
-// How much exact arithmetic the elimination of the equalities may spend, in the units in
-// which solve_equalities_exact counts its work (see there).  For orientation: 7 dense
-// equalities in 131 variables with numbers of 135 digits are 2e7 units, 20 equalities in
-// 800 variables are 3e9 units, and 40 in 400 variables are 1.1e10 units.  The default
-// allowance is 1e10 units, so the first two of these are solved in fractions and the
-// third is not.  Beyond the allowance the equalities are eliminated in rounded
-// arithmetic.  The environment variable SCONE_EXACT_WORK sets another allowance (0:
-// never in fractions; for tests, and for a file that is worth a longer wait).
 inline double exact_allowance() {
   const char* s = getenv("SCONE_EXACT_WORK");
   return s ? atof(s) : 1e10;
@@ -729,29 +512,20 @@ inline double exact_allowance() {
 struct ExactForm {
   std::vector<Rat> h0, H;
 };
-// What a reader leaves for the objectives that are read after it (--objectives): the solved form in fractions, if the
-// equalities were solved that way.  With it a line of that file is reduced as the objective of the problem file is.
+// the solved form in fractions, if the equalities were solved that way, kept for the objectives of --objectives
 struct KeptForm {
   bool have = false;
   ExactForm X;
 };
 
-// In fractions.  Nothing is rounded, so no bound is needed and no number is in doubt: every
-// coefficient that is not zero can serve as a pivot, an equality of which nothing is left
-// follows from the others exactly, and one that is left with a constant contradicts them.
-// The pivots are still chosen by the rule above, because the choice also decides how well
-// the problem that remains is posed.
-// E, e0: q x n and q fractions (destroyed).  X receives the solved form, and P the same
-// numbers rounded once each, with the bound of that one rounding.
-// false, and P and X untouched: the work would pass `allowance`.  Work is counted before
-// each step, as (equalities to change) x (entries of the pivot row) x (bits of the longest
-// fraction among them): a count of the data alone, the same at every run and on any
-// number of threads.
+// In fractions, with the same pivots; E and e0 are destroyed.  false, P and X untouched, if the work would pass `allowance`:
+// each step is counted before it is made, as (equalities to change) x (entries of the pivot row) x (bits of the longest
+// fraction), from the data alone, so the same on any number of threads.
 inline bool solve_equalities_exact(const std::string& path, std::vector<Rat>& E, std::vector<Rat>& e0, const std::vector<EqSource>& src,
                                    int n, const std::vector<Mag>& size, double allowance, HiProblem& P, ExactForm& X,
                                    std::vector<char>* fate = nullptr) {
   const int q = (int)e0.size();
-  // of each line as it is in the file: its largest coefficient and its largest term
+  // per equality as in the file: its largest coefficient and its largest term
   std::vector<Mag> unit(q), term0(q);
   for (int i = 0; i < q; ++i)
     for (int j = 0; j < n; ++j) {
@@ -764,7 +538,7 @@ inline bool solve_equalities_exact(const std::string& path, std::vector<Rat>& E,
   double work = 0;
   for (;;) {
     int bi = -1, bj = -1;
-    Mag bt;   // the largest term of the equality bi
+    Mag bt;
     for (int i = 0; i < q; ++i) {
       if (used_row[i]) continue;
       int jj = -1;
@@ -810,7 +584,7 @@ inline bool solve_equalities_exact(const std::string& path, std::vector<Rat>& E,
 #pragma omp for schedule(dynamic, 1)
       for (int k = 0; k < q; ++k) {
         Rat* rk = &E[(size_t)k * n];
-        if (k == bi || zero(rk[bj])) continue;   // the variable is not in this equality
+        if (k == bi || zero(rk[bj])) continue;
         f = rk[bj];
         for (int j = 0; j < n; ++j)
           if (j != bj && !zero(rp[j])) sub_mul(rk[j], f, rp[j], t);
@@ -819,7 +593,7 @@ inline bool solve_equalities_exact(const std::string& path, std::vector<Rat>& E,
       }
     }
   }
-  // ---- the equalities that gave no pivot: every coefficient of such a one is zero ----
+  // the equalities left without a pivot have only zero coefficients
   long dependent = 0;
   int contra = -1;
   std::string contra_msg;
@@ -827,7 +601,7 @@ inline bool solve_equalities_exact(const std::string& path, std::vector<Rat>& E,
   for (int i = 0; i < q; ++i) {
     if (used_row[i]) continue;
     if (zero(e0[i])) {
-      if (!src[i].reported()) continue;   // (it vanishes already where the equalities hold: nothing to report)
+      if (!src[i].reported()) continue;
       ++dependent;
       notes.push_back(src[i].where() + ": " + src[i].name() +
                       (unit[i].m == 0 ? " has no variable and a zero constant: it is not used" : " follows from the others, exactly: it is not used"));
@@ -840,12 +614,11 @@ inline bool solve_equalities_exact(const std::string& path, std::vector<Rat>& E,
     }
   }
   if (contra >= 0) stop_at(path, src[contra].where(), contra_msg, 3);
-  // (in fractions every equality is used, or nothing is left of it)
+  // in fractions every equality is used, or follows from the others exactly
   if (fate) {
     fate->assign(q, 2);
     for (int i : prow) (*fate)[i] = 1;
   }
-  // ---- the solved form ----
   const int rank = (int)prow.size();
   P.epiv = pcol;
   for (int j = 0; j < n; ++j) if (!used_col[j]) P.efree.push_back(j);
@@ -856,7 +629,7 @@ inline bool solve_equalities_exact(const std::string& path, std::vector<Rat>& E,
   P.eH.assign((size_t)rank * nf, Mp());
   P.eh0w.assign(rank, Mag());
   P.eHw.assign((size_t)rank * nf, Mag());
-  // (the weights are what HiProblem says of them: the one rounding of the number itself, and the roundings of what it is multiplied with)
+  // the weights of HiProblem: the rounding of the number itself, and of what it is multiplied with
   const Mag w = rounding_unit() * (2.0 * (rank + 1 + FILE_ROUNDINGS));
   auto put = [&](const Rat& v, Rat& exact, Mp& out, Mag& weight) {
     mpq_neg(exact.q, v.q);
@@ -875,51 +648,20 @@ inline bool solve_equalities_exact(const std::string& path, std::vector<Rat>& E,
   return true;
 }
 
-// In rounded numbers, each with a bound on its error (see "numbers with a bound on their
-// error"), for equalities that are too many or too long for the fractions.
-// Er, e0r: the bounds on E and e0 as they come from the file.
-//   pivot          a coefficient that is known: it stands known_bits above its bound.
-//   dependent      an equality of which the others leave exactly nothing (every number
-//                  of it is zero, with a bound of zero).
-//   contradictory  coefficients that are exactly zero, and a constant that is certainly
-//                  not zero.
-// Anything else that is left of an equality without a pivot cannot be decided at this
-// precision, and the run stops with its line: a coefficient or a constant that is
-// certainly not zero, of which too little is known; and an equality of which nothing
-// stands above the bounds without being exactly zero.  Such a one may follow from the
-// others, or differ from them in digits that the precision does not hold: two equalities
-// that differ in their 240th digit must not be merged at 768 bits, which gives a wrong
-// optimum, and one that contradicts the others by 1e-250 must not be dropped.
-// That is so whatever states the equality: an E record, two opposite inequalities, an
-// entry of two opposite matrices.  (Such an entry is not passed over here: the two
-// matrices would then be taken for zero where the other equalities hold, and two
-// entries that differ in their 250th digit, y1 = y2 and y1 = (1 + 1e-250) y2, would give
-// exit status 0 with the optimum of y1 = y2 alone.)  The one exception is an equality in
-// disguise (kind F): nothing is concluded from it here, because its record is examined
-// again afterwards on its own rounded numbers and is refused there (examine).
-// The solved form.  Every number of it, constants included, must be one of three things:
-// exactly zero; known, that is derived_bits above its bound; or not above its bound while
-// that bound is negligible, a part 2^-derived_bits or less of the natural size of the
-// variable that the equality is solved for (then it is zero, or as good as).  Anything in
-// between stops the run with the line of the equality and the --prec that would decide.
-// (This is what catches a pivot that is known but smaller than the rounding of the rest of
-// its line: after the division by it the bounds of the line are huge, and under them the
-// constants of every record that holds the variable could be taken for zero.)
-// loose[j]: variable j is in no inequality, so it has no natural size of its own.  For an
-// equality that is solved for such a variable the yardstick is the largest term of the
-// solved line that is known: the size that the equality itself gives the variable.
-// why_rounded: why the fractions were not used, for the messages.
+// In rounded numbers (Er, e0r: bounds from the file).  An equality left without a pivot is dropped only if exactly zero, and
+// otherwise stops the run as contradictory or undecided (two that differ in their 240th digit must not be merged at 768 bits).
+// Each number of the solved form must be exactly zero, known to derived_bits, or negligible against its variable's size.
 inline void solve_equalities(const std::string& path, std::vector<Mp>& E, std::vector<Mag>& Er, std::vector<Mp>& e0, std::vector<Mag>& e0r,
                              const std::vector<EqSource>& src, int n, const std::vector<Mag>& size, const std::vector<char>& loose,
                              const std::string& why_rounded, HiProblem& P, std::vector<char>* fate = nullptr) {
   const int q = (int)e0.size();
   if (fate) fate->assign(q, 0);
-  std::vector<std::string> names(q);   // (kept: the messages below take them as C strings)
+  std::vector<std::string> names(q);   // kept: the messages take c_str() of them
   std::vector<long> eline(q);
   for (int i = 0; i < q; ++i) { names[i] = src[i].name(); eline[i] = src[i].at; }
   auto name = [&](int i) { return names[i].c_str(); };
   const long prec = (long)Mp::prec;
-  // of each line as it is in the file: its largest coefficient (the unit in which a dropped line is described) and its largest term
+  // per equality as in the file: its largest coefficient (the unit of the messages) and its largest term
   std::vector<Mag> unit(q), term0(q);
   for (int i = 0; i < q; ++i)
     for (int j = 0; j < n; ++j) {
@@ -929,16 +671,10 @@ inline void solve_equalities(const std::string& path, std::vector<Mp>& E, std::v
     }
   std::vector<char> used_row(q, 0), used_col(n, 0);
   std::vector<int> prow;
-  std::vector<Mag> pm(n);   // |entries| of the pivot row
-  // What its bound does not tell from zero is set to zero in the solved form: a variable
-  // that the equalities fix at zero must come out as zero, not as rounding noise (an
-  // equality between two such variables would hold to no digit).  But only where that is
-  // harmless.  The solved form as it is computed satisfies the equalities as they are
-  // stored to their last bits, whatever was lost on the way, and the final check asks for
-  // 2^-(prec/2) of their terms; a zero in place of a number that came through a pivot known
-  // to k bits moves them by 2^-k.  So the zeros are set only where k is prec/2 and 32 bits
-  // more.  pivot_bits[i]: the fewest bits known of a pivot that equality i was divided or
-  // reduced by.
+  std::vector<Mag> pm(n);
+  // A number that its bound does not tell from zero is set to zero (a variable fixed at zero must not come out as noise), but
+  // only after pivots known to prec/2 + 32 bits: the final check asks 2^-(prec/2).  pivot_bits[i]: the fewest bits known of a
+  // pivot that equality i was divided or reduced by.
   std::vector<long> pivot_bits(q, LONG_MAX);
   auto to_zero = [&](int row, Mp& v, Mag& e) {
     if (pivot_bits[row] < prec / 2 + 32 || mpfr_zero_p(v.v) || !is_zero(v, e)) return;
@@ -947,7 +683,7 @@ inline void solve_equalities(const std::string& path, std::vector<Mp>& E, std::v
   };
   for (;;) {
     int bi = -1, bj = -1;
-    Mag bt;   // the largest term of the equality bi
+    Mag bt;
     for (int i = 0; i < q; ++i) {
       if (used_row[i]) continue;
       int jj = -1;
@@ -965,8 +701,7 @@ inline void solve_equalities(const std::string& path, std::vector<Mp>& E, std::v
     P.epiv.push_back(bj); prow.push_back(bi);
     Mp* rp = &E[(size_t)bi * n];
     Mag* rpe = &Er[(size_t)bi * n];
-    {   // The pivot row divided by its pivot.  The zeros are set here, before the row is used:
-        // the other rows are then reduced by a row that says what the solved form will say.
+    {   // zeros are set before the row is used: the others are reduced by what the solved form will say
       const Mp piv = rp[bj];
       const Mag pe = rpe[bj], inv = inverse_bound(piv, pe);
       pivot_bits[bi] = std::min(pivot_bits[bi], bits_known(piv, pe));
@@ -990,7 +725,7 @@ inline void solve_equalities(const std::string& path, std::vector<Mp>& E, std::v
         if (k == bi) continue;
         Mp* rk = &E[(size_t)k * n];
         Mag* rke = &Er[(size_t)k * n];
-        if (exact_zero(rk[bj], rke[bj])) continue;   // the variable is not in this equality
+        if (exact_zero(rk[bj], rke[bj])) continue;
         pivot_bits[k] = std::min(pivot_bits[k], pivot_bits[bi]);
         const Mp f = rk[bj];
         const Mag fe = rke[bj], fa = mag_up(f);
@@ -1002,19 +737,17 @@ inline void solve_equalities(const std::string& path, std::vector<Mp>& E, std::v
       }
     }
   }
-  // ---- the equalities that gave no pivot ----
-  // a in units of b, for the messages
   auto in_units = [](const Mag& a, const Mag& b) { return b.m == 0 ? a : mag_make(a.m / b.m, a.e - b.e); };
   long refused = -1, contra = -1;
   std::string refused_msg, contra_msg;
-  char buf[2048];   // (the longest message, with the name of an entry of two opposite matrices and the reason for the rounded numbers, is about 900 characters)
+  char buf[2048];   // the longest message is about 900 characters
   P.n_eq_dependent = 0;
   for (int i = 0; i < q; ++i) {
     if (used_row[i]) continue;
-    bool exact = true;   // every coefficient is exactly zero
-    int jb = -1;         // the coefficient that is certainly not zero and is best known
+    bool exact = true;
+    int jb = -1;
     long bb = 0;
-    Mag left;            // the largest that a neglected coefficient can be
+    Mag left;
     for (int j = 0; j < n; ++j) {
       const Mp& v = E[(size_t)i * n + j];
       const Mag& r = Er[(size_t)i * n + j];
@@ -1036,20 +769,14 @@ inline void solve_equalities(const std::string& path, std::vector<Mp>& E, std::v
     }
     if (is_zero(e0[i], e0r[i])) {
       if (unit[i].m == 0 || (exact && exact_zero(e0[i], e0r[i]))) {
-        // Nothing is left of it, exactly: it follows from the others.  (An entry of a matrix that vanishes already
-        // where the equalities hold is nothing to report.)
         if (fate) (*fate)[i] = 2;
         if (!src[i].reported()) continue;
         ++P.n_eq_dependent;
         P.notes.push_back(src[i].where() + ": " + names[i] +
                           (unit[i].m == 0 ? " has no variable and a zero constant: it is not used" : " follows from the others, exactly: it is not used"));
       } else if (src[i].kind == 'F') {
-        // (an equality in disguise: nothing is concluded here, its record is examined again on its rounded numbers)
+        // kind F: nothing is concluded here; examine() looks at its record again
       } else if (refused < 0) {
-        // Nothing of it is left above the rounding.  It may follow from the others; it may also differ from what
-        // follows from them in a digit that this precision does not hold, and then it says something more, or
-        // contradicts them.  (Examples: two equalities that differ in their 240th digit; an entry of two
-        // opposite matrices that differs from another in its 250th digit.)
         snprintf(buf, sizeof buf, "once the other equalities are used, nothing of %s stands above the rounding of %ld bits (what they leave of "
                  "it is at most %s in its coefficients and %s in its constant, in units of its largest coefficient). It may follow from the "
                  "others, and it may say something more in digits that %ld bits do not hold: rounded numbers cannot tell. %s %s",
@@ -1068,8 +795,6 @@ inline void solve_equalities(const std::string& path, std::vector<Mp>& E, std::v
       continue;
     }
     if (refused < 0) {
-      // (a constant that is known next to coefficients that vanish to rounding contradicts the others, unless a coefficient
-      // below the rounding is there, which would make the equality one more of them)
       snprintf(buf, sizeof buf, "once the other equalities are used, the coefficients of %s vanish to the rounding of %ld bits and its constant "
                "is %s with an error of up to %s: it contradicts the others, unless one of its coefficients is not zero below that rounding. "
                "Raise --prec%s. %s", name(i), prec, mp_str(e0[i], 3).c_str(), mag_str(e0r[i]).c_str(),
@@ -1082,7 +807,6 @@ inline void solve_equalities(const std::string& path, std::vector<Mp>& E, std::v
   if (refused >= 0) stop(path, refused, refused_msg, 1);
   if (fate)
     for (int i : prow) (*fate)[i] = 1;
-  // ---- the solved form ----
   const int rank = (int)P.epiv.size();
   for (int j = 0; j < n; ++j) if (!used_col[j]) P.efree.push_back(j);
   const int nf = (int)P.efree.size();
@@ -1091,15 +815,14 @@ inline void solve_equalities(const std::string& path, std::vector<Mp>& E, std::v
   P.eh0w.assign(rank, Mag());
   P.eHw.assign((size_t)rank * nf, Mag());
   const Mag w = rounding_unit() * (2.0 * (rank + 1 + FILE_ROUNDINGS));
-  long in_between = -1;   // the smallest line of an equality with a number of its solved form that is neither known nor negligible
+  long in_between = -1;
   std::string between_msg;
-  std::vector<Mag> yardstick(rank);   // per solved line: the size of its variable, against which a bound is negligible
-  // (the zeros once more: later steps have reduced some coefficients to nothing)
+  std::vector<Mag> yardstick(rank);
+  // to_zero again: later steps have reduced some coefficients to nothing
   auto put = [&](int p, int f, Mp& v, Mag& r, Mp& out, Mag& weight) {   // f < 0: the constant
     const int row = prow[p], jp = P.epiv[p];
     to_zero(row, v, r);
     if (!exact_zero(v, r) && !is_derived(v, r) && (in_between < 0 || eline[row] < in_between)) {
-      // the bound as a part of y[jp], against 2^-derived_bits of the size of y[jp]
       const Mag part = f < 0 ? r : r * size[P.efree[f]];
       const Mag room = mag_shift(yardstick[p], -derived_bits());
       const bool certain = !is_zero(v, r);
@@ -1126,7 +849,7 @@ inline void solve_equalities(const std::string& path, std::vector<Mp>& E, std::v
   };
   for (int p = 0; p < rank; ++p) {
     const int i = prow[p];
-    if (loose[P.epiv[p]]) {   // the size that the line gives its variable: its largest known term (of a variable that has a size)
+    if (loose[P.epiv[p]]) {
       yardstick[p] = is_derived(e0[i], e0r[i]) ? mag_up(e0[i]) : Mag();
       for (int f = 0; f < nf; ++f) {
         const Mp& v = E[(size_t)i * n + P.efree[f]];
@@ -1140,22 +863,9 @@ inline void solve_equalities(const std::string& path, std::vector<Mp>& E, std::v
   if (in_between >= 0) stop(path, in_between, between_msg, 1);
 }
 
-// objective over the variables of the file -> objective over the free variables, each number with a bound on what
-// it can differ by from what the file says (berr: one per free variable; cerr: the constant).
-// On entry b and cst are numbers of the file as they were read, and berr, cerr their bounds.  If nothing was
-// eliminated (P.n_full == 0) all four are left as they are.  Otherwise:
-//   - With the solved form in fractions (X) and the objective as it stands in the file (bx: its n coefficients, then
-//     its constant), a coefficient that the rounded numbers do not hold to within 64 bits of the precision is computed
-//     exactly and rounded once; so is the constant.  The others are kept as the rounded numbers give them, with the
-//     bound of that computation.
-//   - Without them (equalities that were eliminated in rounded arithmetic, a number beyond the reach of the
-//     fractions) every coefficient is kept as it was computed, with its bound, WHATEVER is left of it.  Nothing is
-//     set to zero, and nothing is believed: the bound goes to the certificate, which counts it in what the multipliers
-//     miss of their equation.  (Were a coefficient that is not above its bound set to zero here, or one that
-//     is known to less than one bit kept without a word, then with the line 1e300 y1 + (1e300 + 1e60) y2 + y3 next to
-//     the equality y1 + y2 = 0 a run would end "certified" at 1.00000000000002 for an optimum of 1e60 + 1.)  If no
-//     coefficient at all is left above its bound, the run stops: nothing is known of such an objective.
-// at: where the objective stands, for the message.
+// The objective over the free variables, with bounds against the file (berr, cerr).  With the fractions (X; bx: n
+// coefficients, then the constant) a coefficient that lost 64 bits, and the constant, are computed exactly; without them each
+// keeps its value and its bound, never set to zero (that could certify 1.00000000000002 for an optimum of 1e60 + 1).
 inline void reduce_objective(const HiProblem& P, std::vector<Mp>& b, Mp& cst, std::vector<Mag>& berr, Mag& cerr, const ExactForm* X = nullptr,
                              const std::vector<Rat>* bx = nullptr, const std::string* at = nullptr) {
   if (P.n_full == 0) return;
@@ -1167,9 +877,8 @@ inline void reduce_objective(const HiProblem& P, std::vector<Mp>& b, Mp& cst, st
   std::vector<Mag> bp(rank);
   for (int p = 0; p < rank; ++p) bp[p] = mag_up(b[P.epiv[p]]);
   const Mag w = u * (1.05 * (rank + 1 + FILE_ROUNDINGS));
-  // with the fractions at hand a coefficient is kept as computed only if it has lost fewer than 64 bits
   const long keep_bits = std::max(derived_bits(), prec - 64);
-  bool known = false, doubt = false;   // a coefficient that is well known (or exact and not zero); one that is not
+  bool known = false, doubt = false;
   long best = LONG_MIN;
   Rat x, t;
   for (int f = 0; f < nf; ++f) {
@@ -1180,7 +889,7 @@ inline void reduce_objective(const HiProblem& P, std::vector<Mp>& b, Mp& cst, st
       out[f] += b[P.epiv[p]] * P.eH[(size_t)p * nf + f];
       bound = bound + bp[p] * P.eHw[(size_t)p * nf + f];
     }
-    if (bound.m == 0) {   // the substitution did not touch it: the number of the file, with the bound it came with
+    if (bound.m == 0) {
       oerr[f] = (size_t)P.efree[f] < berr.size() ? berr[P.efree[f]] : mag_up(out[f]) * u;
       known = known || !mpfr_zero_p(out[f].v);
       continue;
@@ -1216,8 +925,7 @@ inline void reduce_objective(const HiProblem& P, std::vector<Mp>& b, Mp& cst, st
     const int rounded = round_to(cst, x);
     cerr = rounded ? mag_up(cst) * u : Mag();
   } else {
-    // (the sum of the products with the constants of the solved form is within sum_p |b_p| eh0w[p] of what the file
-    // gives: HiProblem; then the constant of the file itself, and the last sum)
+    // the bound: sum_p |b_p| eh0w[p] (HiProblem), that of the constant of the file, and the rounding of the last sum
     Mag bound = cerr;
     bool moved = false;
     for (int p = 0; p < rank; ++p) {
@@ -1248,44 +956,14 @@ inline std::vector<Mp> expand(const HiProblem& P, const std::vector<Mp>& y) {
 }
 
 // ---- blocks that are singular for every y ------------------------------------------
-// The iteration needs an interior.  A block has none when its matrix
-//     S(y) = C + sum_k y_k M_k
-// vanishes on some direction for every y, S(y) v = 0: a closed channel of a C record
-// (S_jj = 1 and no coupling), a P or H record padded with zeros, an all-zero row, a
-// record that the equalities reduce to nothing.  Such a direction says 0 >= 0.  It is
-// removed when the file is read, after the equalities are substituted:
-//   - The common null space N of C and of all the M_k is found by elimination on the
-//     stacked rows of these matrices.  First on the rounded numbers with their bounds
-//     (struct Echelon): an ordinary block shows full rank after one or two rows, and
-//     that is certain.  When the rounded numbers leave a direction in doubt, the
-//     elimination is done again on the fractions (struct RatEchelon).  The direction is
-//     then there exactly, or it is not.  If it is not, but what the matrices leave on it
-//     is too small for the rounded numbers of the solve to show (fewer than derived_bits
-//     above its bound), the run stops with the line and the --prec that would do.
-//   - The pivot columns I of that elimination and N together span the space, so S(y)
-//     is positive semidefinite exactly when its principal submatrix on I is.  The block
-//     is kept on the indices I, with the rows that still enter it; none of its numbers
-//     is changed.
-//   - A block of which nothing depends on y any more is decided once, on the fractions
-//     (exact_psd).  It holds strictly: it is dropped.  It holds with equality, its matrix
-//     being singular in the file to the last digit: it is dropped too, and the final check
-//     is told (OnBoundary).  It fails, by any amount: the problem is infeasible.
-//   - Where the fractions of a block are not to be had (see "numbers with a bound on
-//     their error"), the rounded numbers decide what their bounds decide for certain and
-//     nothing else: a direction that vanishes only to rounding, or a record without y that
-//     holds only to rounding, stops the run with the line.
-// What this does NOT remove is a block that is singular on the feasible set without
-// vanishing on a fixed direction.  One case is recognised: a diagonal entry that is zero
-// for every y next to an entry that is not, as in [[1, y1], [y1, 0]], which holds only
-// where y1 = 0.  That is an equality in disguise.  The entries of that row are imposed
-// as equalities: the file is read once more with them added to its E records (read()),
-// after which the row vanishes for every y and is removed as above.  A block made
-// singular by OTHER constraints cannot be seen here at all.
+// A block whose matrix S(y) = C + sum_k y_k M_k vanishes on a direction for every y has no interior.  It is kept on the
+// pivot indices I of an elimination on C and the M_k (Echelon; RatEchelon where in doubt): I and the common null space span
+// the space, so S(y) >= 0 exactly when its submatrix on I is.
 
-// the rows of the blocks once the equalities are substituted, each entry with the bound on its error
+// the rows of the blocks after the substitution, each entry with the bound on its error
 struct Rows {
   const HiProblem& P;
-  const std::vector<Mag>& cerr;     // bounds on the block constants P.c
+  const std::vector<Mag>& cerr;
   const std::vector<Mag>& pivmag;   // m x rank: |entry| of each row in the columns of the eliminated variables
   int rank;
   const Mp& at(long row, int f) const { return P.Q[(size_t)f * P.m + row]; }
@@ -1298,16 +976,15 @@ struct Rows {
   }
 };
 
-// Row space of the rows it is given, in reduced echelon form: each vector has a 1 in
-// its pivot column and zeros in the pivot columns of the others.
+// The row space of the rows it is given, in reduced echelon form (each vector: 1 in its pivot column, 0 in the others').
 struct Echelon {
   int d, rank = 0;
   std::vector<Mp> bv;
   std::vector<Mag> be;
   std::vector<int> pcol;
-  bool unsure = false;             // a row was left that is certainly not zero and has no entry with derived_bits above its bound
-  long unsure_bits = LONG_MAX;     // the fewest bits that the best known entry of such a row had
-  bool vague = false;              // a number that is not exactly zero was taken for zero on its bound
+  bool unsure = false;             // a row certainly not zero, with no entry derived_bits above its bound
+  long unsure_bits = LONG_MAX;     // the fewest bits of the best known entry of such a row
+  bool vague = false;              // a number not exactly zero was taken for zero on its bound
   Mp t;
   explicit Echelon(int d_) : d(d_), bv((size_t)d_ * d_), be((size_t)d_ * d_) {}
   // x: values and bounds of a row of length d; destroyed
@@ -1339,7 +1016,7 @@ struct Echelon {
       else vague = vague || noise;
       return;
     }
-    {   // (as in solve_equalities: what the bound does not tell from zero is set to zero before the row is used)
+    {   // as in solve_equalities: zeros are set before the row is used
       const Mp piv = xv[best];
       const Mag pe = xe[best], inv = inverse_bound(piv, pe);
       for (int k = 0; k < d; ++k) {
@@ -1365,18 +1042,12 @@ struct Echelon {
   }
 };
 
-inline Mag mag_div(const Mag& a, const Mag& b) { return mag_make(a.m / b.m * (1.0 + 0x1p-50), a.e - b.e); }   // a / b, b not zero
-// the bits of the fraction v that stand above the bound e, to within one (v not zero)
+inline Mag mag_div(const Mag& a, const Mag& b) { return mag_make(a.m / b.m * (1.0 + 0x1p-50), a.e - b.e); }   // b not zero
+// the bits of the fraction v above the bound e, to within one (v not zero)
 inline long bits_known(const Rat& v, const Mag& e) { return e.m == 0 ? LONG_MAX : mag_up(v).e - e.e; }
 
-// The same elimination on fractions.  Whether a number is zero is known here.  The bounds
-// are carried all the same, by the rules of the rounded arithmetic, as a yardstick: they
-// say how much of a number that is not zero the rounded numbers of the solve and of the
-// final check can show.  A row of which something is left, but less than derived_bits
-// above its bound, is "thin".  It is not used as a pivot: it is set aside, and if the
-// rows that follow do not account for it either, thin_bits() reports it.  (With
-// take_thin it is a pivot like any other, and no bounds are kept: that is for a block
-// without y, which is decided on its fractions alone.)
+// The same in fractions; the bounds measure what the rounded numbers will show.  A row left fewer than derived_bits above
+// its bound is set aside, for thin_bits().  take_thin: every remainder pivots and no bounds are kept (a block without y).
 struct RatEchelon {
   int d, rank = 0;
   bool take_thin;
@@ -1387,13 +1058,12 @@ struct RatEchelon {
   std::vector<std::vector<Mag>> thin_e;
   Rat t;
   RatEchelon(int d_, bool take_thin_) : d(d_), take_thin(take_thin_), bv((size_t)d_ * d_), be((size_t)d_ * d_) {}
-  // a <- a - f b with the bound that the rounded operation would have (see submul)
+  // a <- a - f b with the bound that the rounded operation would have (as submul)
   void submul(Rat& a, Mag& ae, const Rat& f, const Mag& fe, const Rat& b, const Mag& be_) {
     const Mag fa = mag_up(f), ba = mag_up(b);
     if (!zero(f) && !zero(b)) sub_mul(a, f, b, t);
     if (!take_thin) ae = ae + fa * be_ + fe * (ba + be_) + (fa * ba + mag_up(a)) * rounding_unit();
   }
-  // x minus its components along the vectors there are
   void reduce(Rat* xv, Mag* xe) {
     for (int s = 0; s < rank; ++s) {
       const int pc = pcol[s];
@@ -1418,7 +1088,7 @@ struct RatEchelon {
       const long kb = take_thin ? (long)mag_up(xv[k]).e : bits_known(xv[k], xe[k]);
       if (best < 0 || kb > bb) { best = k; bb = kb; }
     }
-    if (best < 0) return;   // nothing is left of it: it follows from the vectors there are
+    if (best < 0) return;
     if (!take_thin && bb < derived_bits()) {
       thin_v.emplace_back(xv, xv + d);
       thin_e.emplace_back(xe, xe + d);
@@ -1450,9 +1120,8 @@ struct RatEchelon {
     pcol.push_back(best);
     ++rank;
   }
-  // Once every row is in: of the rows that were set aside, those that the vectors do not
-  // account for.  LONG_MAX if there is none; otherwise the fewest bits by which the best
-  // known entry of such a row stands above its bound (negative: it lies below it).
+  // After the last row: the fewest bits by which the best known entry of a set-aside row that the vectors do not account
+  // for stands above its bound (negative: below it); LONG_MAX if there is none.
   long thin_bits() {
     long fewest = LONG_MAX;
     for (size_t i = 0; i < thin_v.size(); ++i) {
@@ -1466,14 +1135,8 @@ struct RatEchelon {
   }
 };
 
-// Is the symmetric matrix M (d x d, packed, in fractions; destroyed) positive semidefinite?
-//     +1 positive definite     0 positive semidefinite and singular     -1 neither
-// Elimination with pivots on the diagonal.  In fractions every diagonal entry that is
-// positive can be the pivot; a negative one decides; and when none is positive, what is
-// left is positive semidefinite only if it is zero.
-// *margin (if asked for; set when the answer is +1): the smallest ratio of a pivot to
-// size[k], the size of the terms that its diagonal entry k was made of (without `size`:
-// to that entry as it was given).  It says by how much the matrix is positive definite.
+// Is M (d x d, packed, in fractions; destroyed) positive semidefinite: +1 definite, 0 semidefinite and singular, -1 neither.
+// *margin (if +1): the smallest pivot / size[k], the size of the terms of diagonal entry k (without `size`, the entry).
 inline int exact_psd(int d, Rat* M, const Mag* size = nullptr, Mag* margin = nullptr) {
   std::vector<char> gone(d, 0);
   std::vector<Mag> first(d);
@@ -1491,7 +1154,7 @@ inline int exact_psd(int d, Rat* M, const Mag* size = nullptr, Mag* margin = nul
     if (k < 0) {
       for (int i = 0; i < d; ++i)
         for (int j = 0; j < i; ++j)
-          if (!gone[i] && !gone[j] && !zero(M[pk(i, j)])) return -1;   // a zero on the diagonal next to an entry that is not
+          if (!gone[i] && !gone[j] && !zero(M[pk(i, j)])) return -1;
       return 0;
     }
     if (margin) {
@@ -1514,10 +1177,8 @@ inline int exact_psd(int d, Rat* M, const Mag* size = nullptr, Mag* margin = nul
   return 1;
 }
 
-// The numbers of a record once more, in fractions, laid out as read_once() lays out the
-// rounded ones: the constants of its matrix (packed) and, if asked for, its rows (r x n,
-// row by row).  The record was read before, so its lines are well formed.
-// false if one of its numbers is beyond the reach of the fractions (rat_of).
+// A record's numbers in fractions, laid out as read_once lays out the rounded ones (fractions_off compares the two): the
+// constants (packed) and, with_rows, the rows r x n.  The record was read before.  false: a number that rat_of refuses.
 struct ExactBlock {
   std::vector<Rat> c, rows;
 };
@@ -1616,13 +1277,13 @@ inline bool exact_block(const File& F, const Rec& rec, int n, bool with_rows, Ex
 struct Exact {
   const File& F;
   const std::vector<long>& order;    // the record of each block
-  int n;                             // variables of the file
-  const std::vector<char>& rough;    // per block: a number of it was set to zero on its bound, the fractions not being to be had
-  bool by_fractions;                 // the equalities, if there are any, were solved in fractions: `form` is their solved form
+  int n;
+  const std::vector<char>& rough;    // per block: a number set to zero on its bound, without the fractions
+  bool by_fractions;                 // the equalities were solved in fractions: `form` is their solved form
   const ExactForm& form;
-  const std::string& why_rounded;    // if they were not: why
-  // The constants (packed) and the rows (r x P.n, over the free variables) of block j as they are once
-  // the equalities are substituted, in fractions.  false if they are not to be had.
+  const std::string& why_rounded;
+  // Block j once the equalities are substituted, in fractions: its constants (packed) and rows (r x P.n, over the free
+  // variables).  false if they are not to be had.
   bool block(const HiProblem& P, long j, bool by_eq, std::vector<Rat>& c, std::vector<Rat>& rows) const {
     if (rough[j] || (by_eq && !by_fractions)) return false;
     ExactBlock xb;
@@ -1655,7 +1316,7 @@ struct Exact {
   }
 };
 
-// what becomes of a block
+// what becomes of a block (examine)
 struct Fate {
   char what = 0;              // 0 kept as it is; 1 kept on the indices `keep` with the rows `rows`; 2 dropped: it holds for every y
   std::vector<int> keep, rows;
@@ -1677,8 +1338,8 @@ inline void examine_block(const Rows& V, const Exact& X, long j, bool by_eq, Fat
   char buf[1024];
   auto refuse = [&](int status) { F.status = status; F.msg = buf; };
   auto pkk = [](int i, int k) { return i >= k ? pk(i, k) : pk(k, i); };
-  std::vector<char> dead(r, 1);   // rows in which no variable is left
-  bool constant = true;           // nothing of the block depends on y
+  std::vector<char> dead(r, 1);
+  bool constant = true;
   for (int q = 0; q < r; ++q)
     for (int f = 0; f < nf; ++f)
       if (!mpfr_zero_p(V.at(row0 + q, f).v)) { dead[q] = 0; constant = false; break; }
@@ -1686,8 +1347,7 @@ inline void examine_block(const Rows& V, const Exact& X, long j, bool by_eq, Fat
   for (int a = 0; a < pdim(d); ++a)
     for (int q = 0; q < r; ++q)
       if (!dead[q] && !mpfr_zero_p(B[(size_t)a * r + q].v)) through[a].push_back(q);
-  // Indices whose row of the matrix is zero entry by entry: no arithmetic is needed to see those.
-  // (A number that is stored as zero is zero in the file, unless the block is marked X.rough.)
+  // indices whose row is zero entry by entry need no arithmetic (a stored zero is zero in the file, unless X.rough[j])
   std::vector<int> idx;
   for (int i = 0; i < d; ++i) {
     bool none = true;
@@ -1695,9 +1355,8 @@ inline void examine_block(const Rows& V, const Exact& X, long j, bool by_eq, Fat
     if (!none) idx.push_back(i);
   }
   const int left = (int)idx.size();
-  std::vector<int> pos(d, -1);   // per index of the block: its place in idx
+  std::vector<int> pos(d, -1);
   for (int a = 0; a < left; ++a) pos[idx[a]] = a;
-  // the fractions of the block, fetched when they are first needed
   std::vector<Rat> xc, xrows;
   int have = -1;
   auto fractions = [&]() {
@@ -1705,15 +1364,15 @@ inline void examine_block(const Rows& V, const Exact& X, long j, bool by_eq, Fat
     return have == 1;
   };
 
-  // ---- the others: elimination on the rows of C, then of M_1, M_2, ... until the rank is full (at once, for an ordinary block) ----
+  // elimination on the rows of C, then of M_1, M_2, ..., until the rank is full (at once, for an ordinary block)
   int rank = 0;
-  std::vector<int> pivots;   // the places in idx of the indices that are kept
+  std::vector<int> pivots;
   std::vector<Mp> vectors;   // rank x left: the echelon vectors, when the rank is not full
   {
     Echelon ech(left);
     std::vector<Mp> xv(left), mv(pdim(left));
     std::vector<Mag> xe(left), me(pdim(left));
-    auto feed = [&]() {   // the rows of the symmetric matrix mv
+    auto feed = [&]() {
       for (int a = 0; a < left && ech.rank < left; ++a) {
         bool any = false;
         for (int k = 0; k < left; ++k) { xv[k] = mv[pkk(a, k)]; xe[k] = me[pkk(a, k)]; any = any || !exact_zero(xv[k], xe[k]); }
@@ -1751,8 +1410,7 @@ inline void examine_block(const Rows& V, const Exact& X, long j, bool by_eq, Fat
       rank = left;
       for (int a = 0; a < left; ++a) pivots.push_back(a);
     } else if (fractions()) {
-      // The rounded numbers leave a direction in doubt: the same on the fractions.  (For a block
-      // without y every remainder is a pivot: the test below is on its fractions alone.)
+      // in doubt: the same in fractions (a block without y takes every remainder as a pivot, and is decided on them alone)
       RatEchelon xech(left, constant);
       std::vector<Rat> rv(left);
       std::vector<Mag> re(left);
@@ -1807,7 +1465,7 @@ inline void examine_block(const Rows& V, const Exact& X, long j, bool by_eq, Fat
       vectors.assign(ech.bv.begin(), ech.bv.begin() + (size_t)rank * left);
     }
   }
-  std::vector<int> keep, vector_of(d, -1);   // per index of the block: its echelon vector
+  std::vector<int> keep, vector_of(d, -1);
   for (int s = 0; s < rank; ++s) { keep.push_back(idx[pivots[s]]); vector_of[idx[pivots[s]]] = s; }
   std::sort(keep.begin(), keep.end());
   const int nk = (int)keep.size();
@@ -1819,7 +1477,7 @@ inline void examine_block(const Rows& V, const Exact& X, long j, bool by_eq, Fat
     }
   }
   F.keep = keep;
-  {   // the rows that still enter the matrix
+  {
     std::vector<char> enters(r, 0);
     for (int a = 0; a < nk; ++a)
       for (int k = 0; k <= a; ++k)
@@ -1827,22 +1485,22 @@ inline void examine_block(const Rows& V, const Exact& X, long j, bool by_eq, Fat
     for (int q = 0; q < r; ++q)
       if (enters[q]) F.rows.push_back(q);
   }
-  if (F.rows.empty()) {   // nothing of it depends on y
+  if (F.rows.empty()) {
     int holds = 1;        // +1 it holds, -1 it does not, 0 the rounded numbers do not decide
     if (nk > 0 && fractions()) {
-      // On the fractions.  (The indices that are kept carry a matrix that is not singular, so "holds" is "positive definite" here.)
+      // the kept indices carry a matrix that is not singular, so "holds" is "positive definite" here
       std::vector<Rat> M(pdim(nk));
       std::vector<Mag> size(nk);
       for (int a = 0; a < nk; ++a) {
         for (int k = 0; k <= a; ++k) M[pk(a, k)] = xc[pk(keep[a], keep[k])];
-        // what the diagonal entry was made of: its bound says it (a number as read is one rounding from the file)
+        // the size of the terms of the diagonal entry: its bound says it (a number as read is one rounding from the file)
         const Mag terms = mag_shift(ce[pk(keep[a], keep[a])], prec), own = mag_up(M[pk(a, a)]);
         size[a] = terms < own ? own : terms;
       }
       Mag margin;
       holds = exact_psd(nk, M.data(), size.data(), &margin) >= 0 ? 1 : -1;
-      // Through the equalities it holds at the y that is written only as well as that y satisfies them:
-      // a margin below the rounding is one that the final check cannot confirm.
+      // Through the equalities it holds at the written y only as well as y satisfies them: a margin below the rounding is
+      // one that the final check cannot confirm.
       if (holds > 0 && by_eq && prec + margin.e < derived_bits()) {
         snprintf(buf, sizeof buf, "this constraint does not depend on y once the equalities are imposed, and it holds, but by so little that "
                  "the final check cannot confirm it at --prec %ld: %ld bits of the margin stand above the rounding, and %ld are needed. "
@@ -1875,7 +1533,7 @@ inline void examine_block(const Rows& V, const Exact& X, long j, bool by_eq, Fat
     const int a = pk(i, i);
     if (!through[a].empty()) continue;
     if (mpfr_zero_p(c[a].v)) {
-      // The rest of its row must vanish with it.  An entry there that is a constant other than zero never does.
+      // the rest of its row must vanish with it, and an entry there that is a constant other than zero never does
       for (int k : keep) {
         const int e = pkk(i, k);
         if (!through[e].empty() || mpfr_zero_p(c[e].v)) continue;
@@ -1895,10 +1553,8 @@ inline void examine_block(const Rows& V, const Exact& X, long j, bool by_eq, Fat
   if (nk < d) F.what = 1;
 }
 
-// examine_block, and then the rule for a block of which a number was set to zero on its
-// bound because its fractions were not to be had: such a block must come out as an
-// ordinary one.  If it comes out as anything else (without y, singular on a direction, an
-// equality in disguise, infeasible), that rests on a zero that may not be one.
+// examine_block, then: a block with a number set to zero on its bound, without fractions, must come out ordinary or stop
+// the run: anything else (without y, singular, an equality in disguise, infeasible) rests on a zero that may not be one.
 inline void examine(const Rows& V, const Exact& X, long j, bool by_eq, Fate& F) {
   examine_block(V, X, j, by_eq, F);
   if (!X.rough[j] || F.status == 1) return;
@@ -1911,12 +1567,8 @@ inline void examine(const Rows& V, const Exact& X, long j, bool by_eq, Fate& F) 
           "the file, a higher --prec shows it.";
 }
 
-// A test of the reader on itself (the environment variable SCONE_CHECK_FRACTIONS asks for
-// it, and tests/run.py does, on a file of every kind of record): the numbers of every
-// block as the fractions give them, against the rounded numbers that are stored.  The
-// two are computed by different code from the same lines of the file, and each stored
-// number must lie within its bound of the exact one; one that is stored as zero must be
-// zero.  Returns how many do not; *seen: the blocks whose fractions were to be had.
+// The reader tested on itself (SCONE_CHECK_FRACTIONS; tests/run.py): each stored number of a block must lie within its bound
+// of its fraction, computed by other code from the same lines, and a stored zero must be zero.  Returns how many do not.
 inline long fractions_off(const Rows& V, const Exact& X, const std::vector<char>& by_eq, long* seen) {
   const HiProblem& P = V.P;
   long off = 0;
@@ -1941,92 +1593,11 @@ inline long fractions_off(const Rows& V, const Exact& X, const std::vector<char>
 }
 
 // ---- two opposite records: an equality -------------------------------------------------
-// SDPB has no equality.  Its input states c + a.y = 0 as two inequalities,
-//     c + a.y >= 0      and      -(c + a.y) >= 0,
-// and a native file that is made from such an input has the two as L records.  Between them
-// the feasible set has no interior, the centring cannot converge, and a run would end
-// "NOT converged" although the optimum is reached.  The reader therefore looks for such
-// pairs and reads each as the equality it states.
-//
-// What is a pair.  Two inequalities c + a.y >= 0 and c' + a'.y >= 0 with a not zero,
-//     a' = -lambda a,   lambda > 0,
-// so that for every y   c' + a'.y = -lambda (c + a.y) - delta   with   delta = -(c' + lambda c):
-//     delta = 0   the two say c + a.y = 0: the pair is read as that equality;
-//     delta > 0   they contradict each other: the file is infeasible (exit status 3, both lines);
-//     delta < 0   a strip of positive width between two parallel planes: an ordinary problem,
-//                 which is left as it is.
-// An inequality is an L record, or a matrix record of size one (P 1; H 1, whose one entry is
-// real): the same statement in another notation.  Two matrix records of the same kind and
-// size, P d or H d, of which one is -lambda times the other entry by entry, constants
-// included, say M >= 0 and -M >= 0, that is M = 0: every entry is read as an equality.
-// (C 1 is a disc and Q a cone: neither is half of such a pair.)
-//
-// The decision is exact.  "a' = -lambda a" is a statement about the decimal numbers of the
-// file, and it is tested on them as integers times powers of ten (Dec): never on rounded
-// numbers.  Two rows that are opposite only to the digits that were printed, because each
-// was divided by its own factor before it was written with 45 digits, are NOT a pair: the
-// file says that they differ, and what it says is taken as it is.
-//
-// The search is cheap, and no pair escapes it.  Three steps, each on fewer records:
-//   1. the signature of a record: the signs and the zeros of its numbers, in their order,
-//      relative to the sign of the first that is not zero (its "side").  The halves of a pair
-//      have the same signature and opposite sides, exactly: a number of the file is stored as
-//      zero only if it is zero.  It is read off the numbers as they are parsed and costs
-//      nothing; on an ordinary file no two records of opposite sides share one, and the
-//      search ends here.
-//   2. for the records that are left, a key made of the residues of their numbers modulo the
-//      prime 2^61 - 1, each divided by the residue of the first number that is not zero.  Two
-//      rows that are proportional have the same key, whatever their rounded values are, and
-//      rows that are equal to every digit that rounding keeps but differ in the file have
-//      different keys: one pass over their text, however many such rows there are.
-//   3. the records with the same signature and the same key, and of both sides, are compared
-//      exactly with the first of them, and the constants of those that are proportional to it
-//      are compared exactly: the tightest bound from below against the tightest from above.
-// What it costs.  Steps 1 and 2 are one pass over the numbers.  In step 3 the records of one
-// signature and one key are proportional to each other, unless the file was built against the
-// key: each is then compared once with the first, and the work is linear in the size of the
-// records, also when 20,000 rows share a signature or a key.  The key can fail in two ways.  A
-// row whose first number has the residue zero (a number of 19 digits or more that the prime
-// divides) has no key, and all the records of its signature are then taken together; and rows
-// that are not proportional can have the same key, if their numbers are congruent modulo the
-// prime.  Neither happens by chance (once in 2e18), but a file can be written that way.  The
-// records that the first comparison leaves over are therefore not compared two by two, which
-// took 200 million comparisons and half a minute for 20,000 such rows: they are sorted by an
-// exact order (the ratios of their numbers to their first number, one after the other, each
-// comparison on integers), and proportional rows end up next to each other.  That is about
-// R log2 R exact comparisons for R records, whatever the file: see proportional_classes.
-//
-// What becomes of a pair.  Its equality joins the equalities of the file, at the place of the
-// first of the two records, and is eliminated with them.  The two records then vanish for
-// every y that satisfies the equalities, like any inequality that repeats an equality: they
-// are dropped, the final check is told (OnBoundary) and judges them as an equality does, to
-// 2^-(prec/2) of their terms, and the report names their lines for tools/check_cone.py.  The
-// problem that the solver gets is the one of the same file with the equality written as an E
-// record in place of the pair.  A third record that repeats one of the two, or states a weaker
-// bound on the same a.y, is known to do so from the file, exactly, and is treated accordingly:
-// in fractions that is what happens to it next to the E record; when the equalities are
-// eliminated in rounded numbers it is still dropped, where next to an E record it would be
-// refused (rounded numbers do not show that it repeats the equality; the file does).
-//
-// Two opposite matrices.  M >= 0 and -lambda M >= 0 say M = 0, one equality per entry (two for
-// an entry of a Hermitian matrix that is not on the diagonal).  Many of them repeat each
-// other, as a rule: the entries of t (y) A, with A a matrix of numbers, are all multiples of
-// t.  Which do is decided on the file, exactly, by the same three steps (the entries of ONE
-// record among themselves: first_of_each_class): of the entries that are multiples of each
-// other, constants included, the first is handed to the elimination, and an entry that reads
-// 0 = 0 is not.  Each of those is then an equality like any other.  In fractions it is used,
-// or follows from the others, or contradicts them.  In rounded numbers there is a fourth
-// case, as for an E record: nothing of it stands above the rounding, and then the run stops
-// with its line (solve_equalities) instead of dropping it.  The two records are taken for
-// zero where the equalities hold only when each of their equalities was used or follows from
-// the others exactly; that is known when the elimination returns (its `fate`).
-//
-// What is not recognised: three or more inequalities of which a positive combination
-// vanishes; a pair that is opposite only after other equalities are used; opposite records of
-// other kinds or of different kinds (P next to H), or with their entries in another order.
+// Two inequalities (L, P 1, H 1) c + a.y >= 0 and c' + a'.y >= 0 with a' = -lambda a, lambda > 0, delta = -(c' + lambda c):
+// delta = 0 states c + a.y = 0, as SDPB writes an equality; delta > 0 is infeasible; delta < 0 a strip.  Two P d or two H d
+// records likewise state M = 0.  Decided exactly, on the decimal numbers.  Search: 1. signature, 2. key, 3. exact comparison.
 
-// A number of the file as an integer times a power of ten, m 10^e: no power of ten is ever
-// written out, so no exponent is too large for it.
+// A number of the file as m 10^e: no power of ten is written out, so no exponent is too large for it.
 struct Dec {
   mpz_t m;
   long e = 0;
@@ -2046,8 +1617,8 @@ inline int dec_cmp(const Dec& a, const Dec& b) {
   const int sa = mpz_sgn(a.m), sb = mpz_sgn(b.m);
   if (sa != sb) return sa > sb ? 1 : -1;
   if (sa == 0) return 0;
-  // The same sign: |a| against |b|.  With D digits, 10^(e + D - 1) <= |m 10^e| < 10^(e + D), and
-  // mpz_sizeinbase gives D or D + 1: when the two tops are three places or more apart they decide.
+  // With D digits 10^(e + D - 1) <= |m 10^e| < 10^(e + D), and mpz_sizeinbase gives D or D + 1: when the two tops are
+  // three places or more apart they decide.
   const long ta = a.e + (long)mpz_sizeinbase(a.m, 10), tb = b.e + (long)mpz_sizeinbase(b.m, 10);
   int c;
   if (ta >= tb + 3) c = 1;
@@ -2110,12 +1681,10 @@ inline unsigned long long key_of(const char* p, const char* q) {
   return neg ? KEY_PRIME - r : r;
 }
 
-// (Step 1, the signature of a record, is taken from its numbers as they are read: struct Signature, in src/pmp.hpp.)
-
 // A record that can be half of a pair.
 struct Half {
   long id = 0;                  // the caller's name for it
-  long place = 0;               // where it stands: the index of its line, or the number of its block.  The order of the file.
+  long place = 0;               // where it stands, in file order: the index of its line, or the number of its block
   unsigned long long sig = 0;   // its signature (step 1) ...
   int side = 0;                 // ... and its side, +1 or -1
   bool matrix = false;          // a matrix record of size 2 or more: all its numbers are compared, constants included
@@ -2124,22 +1693,20 @@ struct Half {
 };
 // What the search found.
 struct Opposites {
-  struct Pair { long first, second; bool matrix; long first_place, second_place; };   // the ids of the two records, and their places; `first` stands first in the file
+  struct Pair { long first, second; bool matrix; long first_place, second_place; };   // ids and places of the two records; `first` stands first in the file
   std::vector<Pair> pairs;                                                            // in the order of the file
-  // A record that is tied to a pair, `first` being the first record of that pair.
-  // how 2: it is a multiple of the equality of the pair, constant included: it vanishes where the equality holds.
-  // how 1: its row is, its constant is not: a weaker bound on the same a.y.  The two records of a pair are among the first.
+  // A record tied to a pair, `first` being the first record of the pair.  how 2: a multiple of the pair's equality,
+  // constant included (the two records of the pair among them); how 1: in its row only, a weaker bound on the same a.y.
   struct Tie { long id; char how; long first; };
   std::vector<Tie> tied;
   bool infeasible = false;        // two opposite inequalities that contradict each other: their ids, and for the message
   long bad_first = -1, bad_second = -1;
-  std::string factor, gap;        // lambda and delta of the header comment, with a few digits (empty: not to be had as fractions)
+  std::string factor, gap;        // lambda and delta (second = -lambda first - delta), a few digits; empty without fractions
   long shared = 0, compared = 0;  // records that reached step 2, and exact comparisons of two records in step 3
 };
 
-// Step 2.  The key of every record of `cand`, which is sorted by signature.  tokens(id, row, constant): the numbers of
-// record `id` as they stand in the file, the constant apart (for a matrix record every number is in `row`); false if
-// they are not plain decimal numbers.  Such a record is taken out of `cand`, and so is one whose row is all zeros.
+// Step 2: the key of every record of `cand` (sorted by signature).  tokens(id, row, constant): its numbers in the file, the
+// constant apart (a matrix record: all in `row`); false if not plain decimals.  Such records, and rows of zeros, leave `cand`.
 template <class Tokens> inline void pair_keys(std::vector<Half>& cand, Tokens&& tokens) {
   std::vector<char> gone(cand.size(), 0);
 #pragma omp parallel
@@ -2153,9 +1720,9 @@ template <class Tokens> inline void pair_keys(std::vector<Half>& cand, Tokens&& 
       unsigned long long lead = 0, acc = 0x243F6A8885A308D3ULL;
       size_t k = 0;
       bool nonzero = false;
-      for (; k < row.size() && !nonzero; ++k) decimal_p(row[k].p, row[k].e, &nonzero);   // the first number that is not zero ...
+      for (; k < row.size() && !nonzero; ++k) decimal_p(row[k].p, row[k].e, &nonzero);
       if (!nonzero) { gone[i] = 1; continue; }
-      lead = key_of(row[k - 1].p, row[k - 1].e);                                          // ... and its residue
+      lead = key_of(row[k - 1].p, row[k - 1].e);
       if (lead == 0) { h.keyless = true; continue; }
       const unsigned long long inv = key_pow(lead, KEY_PRIME - 2);
       for (size_t t = k; t < row.size(); ++t) {
@@ -2181,20 +1748,13 @@ template <class Tokens> inline void pair_keys(std::vector<Half>& cand, Tokens&& 
   }
 }
 
-// One record of a class of proportional ones: the first number of its row that is not zero, whose sign is its side,
-// and its constant (of an inequality; a matrix record has all its numbers in the row).
+// A member of a class of proportional records: the first number of its row that is not zero (its sign is the side),
+// and its constant (an inequality's; a matrix record has all its numbers in the row).
 struct Member { long id, place; int side; Dec lead, constant; };
 
-// Step 3.  The records of `group` (one signature and one key, in the order of the file, none with a row of zeros)
-// sorted into classes of proportional rows, exactly; visit(cls, matrix, k0) is called once per class, with its members
-// in the order of the file, whether they are matrix records, and the index of the first number of their rows that is
-// not zero.  compared: counts the exact comparisons of two records.
-//   (a) Every record is compared with the first: x_t r_k0 = r_t x_k0 for every number t, on integers.  With a key that
-//       has done its work all of them are proportional to it, and that is all: one comparison per record.
-//   (b) Those that are not are sorted, by the exact order of the tuples (x_t / x_k0) taken number by number, so that
-//       proportional rows stand next to each other: about R log2 R comparisons for R records, each of which ends at
-//       the first number in which the two rows differ.  (Comparing each with all the others, class after class, is
-//       R^2 / 2 comparisons when no two are proportional: the keys can be made to coincide, see above.)
+// Step 3: the records of `group` (one signature and key, file order, no row of zeros) in classes of proportional rows,
+// exactly; visit(cls, matrix, k0) once per class.  (a) Each against the first.  (b) The rest sorted exactly: R log2 R
+// comparisons, where comparing all pairs would be R^2 / 2 when keys are made to coincide.
 template <class Tokens, class Visit>
 inline void proportional_classes(const std::vector<Half>& group, Tokens&& tokens, long& compared, Visit&& visit) {
   if (group.empty()) return;
@@ -2246,9 +1806,8 @@ inline void proportional_classes(const std::vector<Half>& group, Tokens&& tokens
     }
   }
   if (rest.empty()) return;
-  // (b) Of each record that is left: where its first number that is not zero stands, that number and the one after
-  // it.  Two rows that are not proportional differ in the ratio of these two as a rule, and then two products of
-  // integers compare them; only when they agree there are the two rows read again where they stand in the file.
+  // (b) Of each record left: where its first number that is not zero stands, that number and the next.  Most pairs are
+  // ordered by these two; only a tie reads the two rows again.
   struct Item { size_t k0 = 0, len = 0; Dec lead, next; };
   std::vector<Item> item(rest.size());
   for (size_t i = 0; i < rest.size(); ++i) {
@@ -2316,10 +1875,8 @@ inline void proportional_classes(const std::vector<Half>& group, Tokens&& tokens
   }
 }
 
-// Of rows that are given by their numbers, the first of every class of proportional ones: their ids, increasing.  A
-// row of zeros is in no class.  For the entries of two opposite matrices (see the header comment): rows[i].id and
-// rows[i].place are both the place of entry i in the record, rows[i].matrix is set (every number counts), and the
-// signature and the side are not used.  compared: counts the exact comparisons of two rows.
+// The first of every class of proportional rows, ids increasing (a row of zeros is in none).  For the entries of two opposite
+// matrices: id = place = the place of the entry, matrix set (every number counts), signature and side unused.
 template <class Tokens> inline void first_of_each_class(std::vector<Half>& rows, Tokens&& tokens, std::vector<long>& firsts, long& compared) {
   pair_keys(rows, tokens);
   std::sort(rows.begin(), rows.end(), [](const Half& a, const Half& b) { return a.key != b.key ? a.key < b.key : a.place < b.place; });
@@ -2417,13 +1974,8 @@ template <class Tokens> inline void find_opposites(std::vector<Half>& halves, To
 }
 
 // ---- reader ----------------------------------------------------------------------
-// metric_all: every constraint row enters the metric of the change of variables
-// (in the units of the file); otherwise only the rows of the norm-bounded blocks
-// (U, D, C) do.
-// forced: entries of the matrices of some records, as (block in the order of the reader,
-// packed entry), that must vanish and are imposed as equalities (see "blocks that are
-// singular for every y").  One reading of the file; true if it found more such entries,
-// which are then added to `forced` and call for another reading.
+// metric_all: every row enters the metric of the change of variables (else only those of U, D, C).  forced: entries that must
+// vanish, imposed as equalities; true if more were found, which calls for another reading.
 inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bool verbose, std::vector<std::pair<long, int>>& forced,
                       KeptForm* keep = nullptr) {
   if (keep) *keep = KeptForm();
@@ -2452,9 +2004,8 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
   P.d.resize(nblk); P.r.resize(nblk); P.offR.resize(nblk); P.offS.resize(nblk); P.offB.resize(nblk); P.orig.resize(nblk);
   long m = 0, ptot = 0, btot = 0, nbound = 0, mbound = 0;
   long cnt[128] = {0};
-  // Per norm-bounded block, the square of the largest distance between two feasible values of
-  // its rows AS THEY ENTER THE METRIC of these blocks (see the end of this function):
-  // U: (u, w) lies in a disc of radius 1; D: s.y / eta as well; C k: |S1 - S2|_F <= 2 sqrt(k).
+  // Per norm-bounded block, the square of the largest distance between two feasible values of its rows as they enter
+  // the metric: U, (u, w) in a disc of radius 1; D, s.y / eta likewise; C k, |S1 - S2|_F <= 2 sqrt(k).
   std::vector<double> diam2(nblk, 0.0);
   std::vector<char> bounded(nblk, 0);
   std::vector<Mp> eta(nblk, Mp(1));   // the radius of a D record
@@ -2473,37 +2024,31 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
   P.Q.resize((size_t)m * n);
   P.b.assign(obj.begin(), obj.begin() + n);
   P.obj_const = obj[n];
-  // (numbers of the file: each within one rounding of what the file says; see HiProblem::b_err)
+  // numbers of the file: each within one rounding of it (HiProblem::b_err)
   P.b_err.assign(n, Mag());
   for (int k = 0; k < n; ++k) P.b_err[k] = mag_up(P.b[k]) * rounding_unit();
   P.obj_const_err = mag_up(P.obj_const) * rounding_unit();
 
-  // Every record is read before an error is reported, and the error that is reported
-  // is the one on the smallest line (with its own message): the same at every run,
-  // whatever the order in which the threads meet the bad lines.
+  // Every record is read before an error is reported, and the one reported is on the smallest line: the same at every
+  // run, whatever the order in which the threads meet the bad lines.
   long bad = F.bad_line;
   const char* bad_msg = F.bad_msg;
-  BadNumbers bad_numbers;   // of that line, if its numbers are what is wrong: for the message (malformed_text)
+  BadNumbers bad_numbers;
   auto err = [&](long line, const char* msg, const BadNumbers& numbers = BadNumbers()) {
 #pragma omp critical(cone_read_error)
     { if (bad < 0 || line < bad) { bad = line; bad_msg = msg; bad_numbers = numbers; } }
   };
-  // What is known of the numbers that are stored, for the decisions that follow the
-  // equalities (see "numbers with a bound on their error"):
-  //   - an entry of a row is within FILE_ROUNDINGS roundings of what the file says: one
-  //     for a number of the file, more for a sum of two of them (the rows of Q);
-  //   - a block constant is within cerr of it, and that is one rounding of itself: it is
-  //     a number of the file, or the exact sum of two of them rounded once (constant_sum).
-  //     A constant is therefore stored as zero only if it is zero in the file.
+  // cerr: the bound of each block constant, one rounding of itself (a number of the file, or constant_sum), so a constant
+  // is stored as zero only if it is zero in the file.  A row entry is within FILE_ROUNDINGS roundings of the file.
   std::vector<Mag> cerr((size_t)ptot);
-  // For the search of pairs of opposite records (see "two opposite records: an equality"): of every L, P and H
-  // record the signature of its numbers and its side (0: none of its numbers that count is other than zero).
+  // For the search of opposite records: the signature and side of every L, P and H record (side 0: no number that counts
+  // is other than zero).
   std::vector<unsigned long long> psig(nblk, 0);
   std::vector<signed char> pside(nblk, 0);
 #pragma omp parallel
   {
     std::vector<Mp> buf((size_t)3 * n + 3);
-    std::vector<Line> tok((size_t)3 * n + 3);   // where each number of a line stands
+    std::vector<Line> tok((size_t)3 * n + 3);
 #pragma omp for schedule(dynamic, 16)
     for (long j = 0; j < nblk; ++j) {
       const Rec& rec = F.recs[order[j]];
@@ -2514,15 +2059,14 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
       Mp* c = &P.c[P.offS[j]];
       Mag* ce = &cerr[P.offS[j]];
       auto put = [&](long row, int k, const Mp& v) { P.Q[(size_t)k * m + row] = v; };
-      // `count` numbers of the line [p, e) into buf (where: also their places); false, with the error noted, if the line does not hold them
       auto numbers = [&](long line, const char* p, const char* e, long count, Line* where) {
         bool range = false;
         if (parse_numbers(p, e, count, buf.data(), nullptr, where, &range)) return true;
         err(line, range ? OUT_OF_RANGE : MALFORMED, range ? BadNumbers() : BadNumbers{p, e, count});
         return false;
       };
-      auto single = [&](int a, const Mp& x) { c[a] = x; ce[a] = mag_up(x) * rounding_unit(); };   // constant a is the number x of the file
-      auto summed = [&](int a, const Ball& x) { c[a] = x.v; ce[a] = mag_up(x.e); };               // or the sum of two of them
+      auto single = [&](int a, const Mp& x) { c[a] = x; ce[a] = mag_up(x) * rounding_unit(); };
+      auto summed = [&](int a, const Ball& x) { c[a] = x.v; ce[a] = mag_up(x.e); };
       switch (rec.kind) {
         case 'U': {   // block (2 - u, w, u); rows u = Im g.y, w = Re g.y
           if (!numbers(rec.line, l.p + 2, l.e, 2L * n, nullptr)) break;
@@ -2555,9 +2099,8 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
           if (!numbers(rec.line, l.p + 2, l.e, 3L * n + 3, tok.data())) break;
           const Mp* t = buf.data();
           const Mp* z = buf.data() + n + 1;
-          // t_k + sign Re z_k.  When the two cancel, the sum of the rounded numbers is not
-          // within a few roundings of the true one (it can be all noise): the decimal
-          // numbers are then added exactly.
+          // t_k + sign Re z_k: where the two cancel, the sum of the rounded numbers can be all noise, so the decimal numbers
+          // are added exactly.
           auto side = [&](int k, int sign) {
             const Mp& a = t[k];
             const Mp& b = z[2 * k];
@@ -2658,9 +2201,8 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
     }
   }
   // ---- pairs of opposite records (see "two opposite records: an equality") ----
-  // paired[j]: block j is one of the two records of a pair.  tied[j]: it is a multiple of the equality of a pair, its
-  // constant included (2: the two records of the pair, and any record that repeats one of them), or in its row alone
-  // (1: a weaker bound on the same a.y).  tie_pair[j]: the pair that it is tied to, by the block of its first record.
+  // paired[j]: block j is one of the two records of a pair.  tied[j]: a multiple of a pair's equality, constant included
+  // (2), or in its row alone (1).  tie_pair[j]: the block of the first record of that pair.
   std::vector<char> paired(nblk, 0), tied(nblk, 0);
   std::vector<long> tie_pair(nblk, -1);
   Opposites opposite;
@@ -2671,8 +2213,8 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
       const Rec& rec = F.recs[order[j]];
       if (pside[j]) halves.push_back(Half{j, rec.line, psig[j], pside[j], rec.sz > 1});
     }
-    // the numbers of a record where they stand in the file: the constant and the row of an inequality (L; P 1; H 1,
-    // whose one entry is real), every number of a matrix record
+    // the numbers of a record in the file: constant and row of an inequality (L; P 1; H 1, whose entry is real), every
+    // number of a matrix record
     auto tokens = [&](long j, std::vector<Line>& row, Line& constant) {
       const Rec& rec = F.recs[order[j]];
       if (rec.kind == 'L') {
@@ -2710,7 +2252,7 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
     e.skip = 2;
     src.push_back(e);
   }
-  long entries_seen = 0, entries_compared = 0;   // of the matrices of pairs: their entries, and the exact comparisons of two of them
+  long entries_seen = 0, entries_compared = 0;
   for (const Opposites::Pair& pr : opposite.pairs) {
     const Rec& rec = F.recs[order[pr.first]];
     EqSource e;
@@ -2718,8 +2260,8 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
     e.partner = F.recs[order[pr.second]].line;
     e.pair = pr.first;
     if (!pr.matrix) {
-      // An inequality.  An L line has the layout of an E line and is read as one; the one entry line of a P 1 or H 1
-      // record holds the same numbers without the letter (H 1: the real parts, the imaginary ones being zero).
+      // An L line is read as an E line; the entry line of a P 1 or H 1 record holds the same numbers without the letter
+      // (H 1: the real parts, the imaginary ones being zero).
       e.kind = 'O';
       e.line = rec.kind == 'L' ? rec.line : rec.line + 1;
       e.skip = rec.kind == 'L' ? 2 : 0;
@@ -2727,11 +2269,8 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
       src.push_back(e);
       continue;
     }
-    // Two opposite matrices: one equality per entry of the first of them (P), or per real and per imaginary part of
-    // an entry (H, whose diagonal is real).  Of the entries that are multiples of each other, constants included,
-    // the first is an equality of the problem and the others say nothing more; an entry that reads 0 = 0 says
-    // nothing.  Which do is decided on the numbers of the file, exactly (first_of_each_class): the elimination, which
-    // may have to work in rounded numbers, is not asked whether 0.3 t and 0.7 t are the same equality.
+    // Two opposite matrices: one equality per entry (P), or per real and imaginary part (H).  Which entries repeat another, or
+    // read 0 = 0, is decided here, exactly (first_of_each_class), not by an elimination that may work in rounded numbers.
     e.kind = 'M';
     e.step = rec.kind == 'H' ? 2 : 1;
     struct Entry { long line; int first; };
@@ -2780,10 +2319,9 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
   }
   const int q = (int)src.size();
   std::vector<Mp> E((size_t)q * n), e0(q);
-  std::vector<Mag> Er((size_t)q * n), e0r(q);   // the rounding of each number of an equality when it was read
+  std::vector<Mag> Er((size_t)q * n), e0r(q);
   {
-    // An equality whose numbers stand on one line of the file (an E record; a pair of inequalities; an entry of two
-    // opposite matrices): read from that line, each number with the rounding of its own conversion.
+    // read from the one line of the file that holds the equality, each number with the rounding of its own conversion
     std::vector<Mp> row((size_t)2 * n + 2);
     std::vector<char> rounded((size_t)2 * n + 2);
     auto bound = [&](int k) { return rounded[k] ? mag_up(row[k]) * rounding_unit() : Mag(); };
@@ -2809,7 +2347,7 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
     msg += ". With zero for that constant the two would state an equality; as it is, no y satisfies both: the problem is infeasible";
     stop(path, first, msg, 3);
   }
-  if (!opposite.pairs.empty()) {   // one line of the report for the inequalities, one for the matrix records
+  if (!opposite.pairs.empty()) {
     for (int matrix = 0; matrix < 2; ++matrix) {
       long count = 0;
       std::string where;
@@ -2826,7 +2364,7 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
   }
   const long prec = (long)Mp::prec;
   char note[640];
-  for (int i = 0; i < q; ++i) {   // an entry that must vanish (kind F): entry a of block j, from the rows and the constant as they were read
+  for (int i = 0; i < q; ++i) {   // kind F: entry a of block j, from the rows and the constant as read
     if (src[i].block < 0) continue;
     const long j = src[i].block;
     const int a = src[i].entry, r = P.r[j];
@@ -2847,7 +2385,7 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
     }
   }
   {
-    std::vector<long> at;   // the records that hold an equality in disguise, for the report
+    std::vector<long> at;
     for (const EqSource& e : src)
       if (e.kind == 'F') at.push_back(e.at);
     std::sort(at.begin(), at.end());
@@ -2864,31 +2402,21 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
   int rank = 0;
   std::vector<Mag> pivmag;             // m x rank: |entry| of each row in the columns of the eliminated variables
   std::vector<char> by_eq(nblk, 0);    // the block holds an eliminated variable
-  // A number of the block was set to zero because it is not above the bound on its error, without
-  // the fractions to say that it is zero (see "numbers with a bound on their error").
+  // rough[j]: a number of the block was set to zero on its bound, without the fractions to say that it is zero
   std::vector<char> rough(nblk, 0);
   ExactForm form;                      // the solved form in fractions, if the equalities were solved that way
-  // For the certificate (HiProblem::err_row): of every entry of a row that the substitution of the equalities hands on,
-  // the bound on what it can differ by from what the file gives, as an exponent (m x nf, column by column; empty if
-  // there are no equalities: every entry is then a number of the file).
+  // eb, for the certificate (HiProblem::err_row): per row entry handed on, a bound on its difference from the file, as
+  // an exponent (m x nf, column by column; empty without equalities, when every entry is a number of the file).
   std::vector<int32_t> eb;
   bool by_fractions = true;
-  std::string why_rounded;             // if they were not: why, for the messages
-  std::vector<char> eq_fate;           // per equality: what the elimination made of it (see "equalities")
+  std::string why_rounded;
+  std::vector<char> eq_fate;           // per equality: what the elimination made of it (its fate)
   // per block that is the first record of a pair: every equality that the pair states was used, or follows from the others exactly
   std::vector<char> pair_settled(nblk, 1);
   if (q > 0) {
-    // The natural size of each variable, for the choice of the pivots: the inverse of the norm
-    // of its column over the inequality rows, a change of the variable by which moves those
-    // rows by about one.  Each row counts in units of the largest constant of its record: in
-    // 1e21 - y3 >= 0 the variable has the size 1e21, whatever its coefficient is, and an
-    // equality that defines y3 = 1e20 - y1 - y2 is to be solved for y3, not for a variable of
-    // size one that it would send 1e20 away from the origin.  (A record without constants has
-    // no unit of its own; its rows count as they are written.)  A variable that is in no
-    // inequality can be of any size: it gets one far above all the others, and is eliminated
-    // first.
-    // The two records of a pair are an equality, not inequality rows: they do not count here, as they would not if
-    // the file had the E record in their place.
+    // size[k], the natural size of variable k for the pivots: 1 / the norm of its column over the inequality rows, each in
+    // units of the largest constant of its record (in 1e21 - y3 >= 0, y3 has size 1e21); in no inequality, far above all.
+    // The two records of a pair do not count.
     std::vector<Mag> unit(m);
     std::vector<char> not_a_row(m, 0);
     for (long j = 0; j < nblk; ++j) {
@@ -2920,13 +2448,12 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
       for (int k = 0; k < n; ++k)
         if (size[k].m == 0) { size[k] = mag_shift(top, 4 * prec); loose[k] = 1; }
     }
-    // In fractions, if every number of the equalities is within their reach and the work within its allowance ...
     {
       std::vector<Rat> XE((size_t)q * n), xe0(q);
       std::vector<Line> tok;
       Rat t;
-      long far = -1;   // the line of a number beyond the reach of the fractions
-      for (int i = 0; i < q && far < 0; ++i) {   // the numbers of one line of the file
+      long far = -1;
+      for (int i = 0; i < q && far < 0; ++i) {
         const EqSource& s = src[i];
         if (s.line < 0) continue;
         const Line& l = lines[s.line];
@@ -2935,7 +2462,7 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
         for (int k = 0; k < n && ok; ++k) ok = rat_of(tok[s.first + s.step * (k + 1)], XE[(size_t)i * n + k]);
         if (!ok) far = s.line;
       }
-      for (int i = 0; i < q && far < 0; ++i) {   // an entry that must vanish: entry a of block j
+      for (int i = 0; i < q && far < 0; ++i) {
         if (src[i].block < 0) continue;
         const long j = src[i].block;
         const int a = src[i].entry, r = P.r[j];
@@ -2958,15 +2485,12 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
       }
       by_fractions = why_rounded.empty();
     }
-    // ... otherwise in rounded numbers with their bounds, and the report says so
     if (!by_fractions) {
       solve_equalities(path, E, Er, e0, e0r, src, n, size, loose, "(The equalities are eliminated in rounded numbers: " + why_rounded + ".)", P, &eq_fate);
       P.notes.push_back("the equalities are eliminated in rounded numbers, each with a bound on its error, not in fractions: " + why_rounded);
     }
-    // Has every equality that a pair states been used, or does it follow from the others exactly?  Only then do the
-    // two records of the pair, and the records that repeat them, vanish where the equalities that were eliminated
-    // hold, and only then are they taken for zero below.  (As things are both routines stop the run when an equality
-    // of a pair is neither; this is the condition all the same, written where it is relied upon.)
+    // The two records of a pair, and those tied to it, are taken for zero below only if every equality of the pair was
+    // used or follows exactly.  Both routines stop the run otherwise; the condition is kept where it is relied upon.
     for (int i = 0; i < q; ++i)
       if (src[i].pair >= 0 && !eq_fate[i]) pair_settled[src[i].pair] = 0;
     rank = (int)P.epiv.size();
@@ -2979,14 +2503,9 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
     }
     for (long j = 0; j < nblk; ++j)
       for (long i = P.offR[j] * rank; i < (P.offR[j] + P.r[j]) * rank && !by_eq[j]; ++i) by_eq[j] = pivmag[i].m != 0;
-    // The substitution, in rounded numbers.  Each new number is compared with the bound on its
-    // error (P.eHw, P.eh0w, see HiProblem).  One that stands derived_bits above it is kept.  Any
-    // other is in doubt: it may be the rounding noise of a row that the equalities reduce to
-    // nothing, and left in place that noise is later rescaled to unit size and becomes a
-    // constraint of its own.  With the solved form in fractions such a number is computed again
-    // exactly, below; without it, it is set to zero if it is not above its bound, and the block is
-    // marked `rough`.
-    // First the shift of every row from the constant parts of the eliminated variables...
+    // A substituted number not derived_bits above its bound may be the noise of a row that the equalities reduce to nothing,
+    // which rescaling would make a constraint: it is computed again in fractions, or, without them, zeroed within its bound
+    // (the block is then `rough`).  First the shift of every row from the constant parts of the eliminated variables.
     std::vector<Mp> sh(m);
     std::vector<Mag> she(m);
 #pragma omp parallel for schedule(static)
@@ -2997,18 +2516,15 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
       for (long i = i0; i < i0 + len; ++i)
         for (int p = 0; p < rank; ++p) she[i] = she[i] + pivmag[(size_t)i * rank + p] * P.eh0w[p];
     }
-    // ... then the new columns.  known[i]: the bits that are left of the best known entry of
-    // row i, among the entries that the substitution changed (LONG_MAX: it left one as it was).
+    // known[i]: the bits left of the best known changed entry of row i (LONG_MAX: a non-zero entry left as it was)
     struct Doubt { long row; int f; Mag bound; };
-    std::vector<Doubt> doubts;           // with the fractions: the entries that are in doubt
-    std::vector<char> rough_row(m, 0);   // without: the rows with an entry that was set to zero on its bound
+    std::vector<Doubt> doubts;           // with the fractions: the entries in doubt
+    std::vector<char> rough_row(m, 0);   // without: rows with an entry set to zero on its bound
     std::vector<long> known(m, LONG_MIN);
     const Mag w = rounding_unit() * (1.05 * (rank + 1 + FILE_ROUNDINGS));
-    // The bound of every entry is kept (eb): of one that the substitution left as it was, the roundings of a number
-    // of the file; of one that it changed, the bound of that computation, g + w |entry|, however far the entry stands
-    // above it.  68 bits above is enough for the entry to be kept as computed, and it is not enough for the
-    // certificate to take it for the number of the file: an example is a coefficient 1 + 5e-23 that is what two terms
-    // of 1e209 leave.
+    // eb keeps the bound of every entry: the roundings of the file where the substitution left it, else g + w |entry|,
+    // however far above: derived_bits above (68 from --prec 200 on) suffice to keep the entry, not for the certificate
+    // to take it for the file's.
     eb.assign((size_t)m * nf, HiProblem::ERR_EXACT);
     const Mag file_unit = rounding_unit() * (double)FILE_ROUNDINGS;
 #pragma omp parallel
@@ -3059,10 +2575,9 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
     for (long j = 0; j < nblk; ++j)
       for (long i = P.offR[j]; i < P.offR[j] + P.r[j]; ++i) rough[j] = rough[j] || rough_row[i];
     if (!doubts.empty()) {
-      // The entries in doubt, from the decimal numbers of their record and the solved form: zero, or
-      // the exact number rounded once, and then its bound says how much of it the rounded rows show.
+      // the entries in doubt, from the decimal numbers and the solved form: zero, or the exact number rounded once
       std::sort(doubts.begin(), doubts.end(), [](const Doubt& a, const Doubt& b) { return a.row != b.row ? a.row < b.row : a.f < b.f; });
-      std::vector<std::pair<long, size_t>> first;   // per block that has some: the block, and its first doubt
+      std::vector<std::pair<long, size_t>> first;
       for (size_t i = 0; i < doubts.size(); ++i) {
         const long j = (long)(std::upper_bound(P.offR.begin(), P.offR.end(), doubts[i].row) - P.offR.begin()) - 1;
         if (first.empty() || first.back().first != j) first.push_back({j, i});
@@ -3084,7 +2599,7 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
             x = a[P.efree[dt.f]];
             for (int p = 0; p < rank; ++p)
               if (!zero(a[P.epiv[p]]) && !zero(form.H[(size_t)p * nf + dt.f])) add_mul(x, a[P.epiv[p]], form.H[(size_t)p * nf + dt.f], t);
-            const int rounded = round_to(v, x);   // (the number of the file, rounded once)
+            const int rounded = round_to(v, x);
             ebv = rounded ? err_exp(mag_up(v) * rounding_unit()) : HiProblem::ERR_EXACT;
           } else if (is_zero(v, dt.bound)) {
             ebv = err_exp(dt.bound + mag_up(v));
@@ -3094,10 +2609,8 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
         }
       }
     }
-    // A record that is a multiple of the equality of a pair: its rows vanish where the equalities hold.  That is what
-    // the file says, exactly (find_opposites), whatever the rounding of the substitution has left of them.  It rests on
-    // the equalities of the pair having been eliminated, each of them: used, or a consequence of the others exactly
-    // (pair_settled).  A record of a pair of which that is not known goes the way of any other record, guards included.
+    // A record tied to a pair vanishes where the equalities hold, by what the file says (find_opposites), whatever the
+    // rounding has left; only once the pair's equalities are settled (pair_settled), else it goes the way of any record.
     for (long j = 0; j < nblk; ++j) {
       if (!tied[j] || !pair_settled[tie_pair[j]]) continue;
       for (long i = P.offR[j]; i < P.offR[j] + P.r[j]; ++i) {
@@ -3127,7 +2640,7 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
       if (!by_eq[j]) continue;
       const int p = pdim(P.d[j]), r = P.r[j];
       const Mag ku = rounding_unit() * (2.1 * (r + 1));
-      std::vector<int> doubt;   // the constants in doubt
+      std::vector<int> doubt;
       for (int a = 0; a < p; ++a) {
         Mp& c = P.c[P.offS[j] + a];
         Mag& ce = cerr[P.offS[j] + a];
@@ -3147,8 +2660,8 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
       if (doubt.empty()) continue;
       ExactBlock xb;
       if (by_fractions && !rough[j] && exact_block(F, F.recs[order[j]], n, true, xb)) {
-        // c + sum_q B[a][q] (the row q at the constant parts of the eliminated variables), exactly.  The bound
-        // stays as it is: it measures what the rounded numbers show of the constant.
+        // c + sum_q B[a][q] (row q at the constant parts of the eliminated variables), exactly.  The bound stays: it measures
+        // what the rounded numbers show of the constant.
         std::vector<Rat> shift(r);
         Rat x, t;
         for (int qq = 0; qq < r; ++qq)
@@ -3204,7 +2717,7 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
   P.nz = (P.n_full ? P.n_full : P.n) + 1;   // an objective is n numbers in the variables of the file, plus a constant
   P.inorm = P.nz - 1;
 
-  // ---- blocks that are singular for every y, or do not depend on y (see above) ----
+  // ---- blocks that are singular for every y, or do not depend on y ----
   std::vector<Fate> fate(nblk);
   {
     const Rows V{P, cerr, pivmag, rank};
@@ -3220,11 +2733,10 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
   }
   F.close_();
   {
-    long worst = -1;   // the first line that stops the run
+    long worst = -1;
     for (long j = 0; j < nblk; ++j)
       if (fate[j].status && (worst < 0 || P.orig[j] < P.orig[worst])) worst = j;
     if (worst >= 0) {
-      // (when the equalities fix every variable, "does not depend on y" is said in other words)
       if (P.n == 0 && fate[worst].status == 3)
         stop(path, P.orig[worst] + 3, "the equalities fix every variable, and at that point this constraint does not hold: the problem is infeasible", 3);
       stop(path, P.orig[worst] + 3, fate[worst].msg, fate[worst].status);
@@ -3247,7 +2759,7 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
   }
   long kept = 0, n_dropped = 0, n_thinned = 0;
   {
-    std::vector<long> dropped, thinned;   // lines, for the notes
+    std::vector<long> dropped, thinned;
     for (long j = 0; j < nblk; ++j) {
       const Fate& f = fate[j];
       if (f.what == 2) { ++n_dropped; if (!paired[j]) dropped.push_back(P.orig[j] + 4); }   // (the note of a pair has named its two records)
@@ -3263,7 +2775,7 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
     }
     std::sort(P.boundary.begin(), P.boundary.end(), [](const OnBoundary& a, const OnBoundary& b) { return a.line < b.line; });
     n_thinned = (long)thinned.size();
-    auto listed = [&](std::vector<long>& v) {   // "line 5" or "lines 5, 9, 12, ..."
+    auto listed = [&](std::vector<long>& v) {
       std::sort(v.begin(), v.end());
       std::string out = v.size() == 1 ? "line " : "lines ";
       for (size_t i = 0; i < v.size() && i < 8; ++i) out += (i ? ", " : "") + std::to_string(v[i]);
@@ -3282,7 +2794,6 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
     }
   }
   if (n_dropped || n_thinned) {
-    // the blocks that are kept, on the indices and with the rows that are kept
     std::vector<int> nd, nr;
     std::vector<long> noffR, noffS, noffB, norig, from;   // from: the old place of each new row
     std::vector<double> ndiam2;
@@ -3322,7 +2833,7 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
     for (int f = 0; f < P.n; ++f)
       for (long i = 0; i < nm; ++i) Qn[(size_t)f * nm + i] = std::move(P.Q[(size_t)f * m + from[i]]);
     P.Q.swap(Qn);
-    if (!eb.empty()) {   // (the bounds of the rows that are kept, in their new places)
+    if (!eb.empty()) {
       std::vector<int32_t> ebn((size_t)nm * P.n);
 #pragma omp parallel for schedule(static)
       for (int f = 0; f < P.n; ++f)
@@ -3346,18 +2857,10 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
   // rows that define the metric come first: those of the norm-bounded blocks, or all rows
   P.nblk_metric = metric_all ? P.nblk : nbound;
   P.m_metric = metric_all ? P.m : mbound;
-  // The metric of the norm-bounded blocks.  It is there to bound the feasible set: in the new
-  // variables two feasible points are at most native_diam apart, which turns the residual of
-  // the multiplier equation into a rigorous term of the gap.  A disc enters it by s.y / eta,
-  // the amplitude in units of its own radius, as U does by construction (eta = 1) and as the
-  // reader of matrix files does (constant trace in the metric frame).  With the rows as
-  // written, s.y, the bound would be 2 eta per disc: one loose disc, or one disc written in
-  // large units, made the diameter useless, however tight the others.  The block itself keeps
-  // its rows: P.Ginv maps the metric rows back to them (pmp::precondition).
-  // (With the metric of all rows nothing is divided: there the units of the file are the metric.)
+  // native_diam: two feasible points are at most this far apart in the metric of the norm-bounded blocks, a rigorous term
+  // of the gap.  A disc enters by s.y / eta, its share 2, not 2 eta; P.Ginv maps the metric rows back.  metric_all: no division.
   P.native_diam = 0;
-  // What the certificate is told of the numbers that are handed on (HiProblem::err_row, c_err): the bounds of the
-  // substitution of the equalities where there was one, and otherwise the roundings of a number of the file.
+  // what the certificate is told (HiProblem::err_row, c_err): the bounds of the substitution, else the roundings of the file
   const double t_err0 = omp_get_wtime();
   P.err_ent.clear();
   P.err_row.assign((size_t)P.m * P.n, HiProblem::ERR_EXACT);
@@ -3382,8 +2885,8 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
         if (mpfr_cmp_ui(eta[j].v, 1) == 0) continue;
         Mp* row = &P.Q[(size_t)k * P.m + P.offR[j]];
         int32_t* erow = &P.err_row[(size_t)k * P.m + P.offR[j]];
-        // (the metric row is the row over the radius as it is held, and G gives the row back as that radius times it:
-        // against the row of the file that product is off by the bound of the row and one rounding)
+        // the metric row is the row over the radius as held, and G gives it back times the radius: against the row of the
+        // file that product is off by the bound of the row and one rounding
         const Mag inv = inverse_bound(eta[j], Mag());
         for (int q = 0; q < P.r[j]; ++q) {
           const Mag before = err_mag(erow[q]) + mag_up(row[q]) * rounding_unit();
@@ -3418,90 +2921,29 @@ inline void read(const std::string& path, HiProblem& P, bool metric_all, bool ve
 }
 
 // ---- independent check of a solution ------------------------------------------------
-// The file is read again and every constraint is evaluated from its own numbers at
-// the current precision, with y in the variables of the file.  Nothing the solver
-// derived (elimination, change of variables, scaling) is used.
-//
-// Every value carries a bound on its error (Ball): the rounding of the arithmetic, and
-// the rounding of each number of the file when it was read.  A verdict is a statement
-// about the file as it is written, and it is given only when the bound allows it:
-//     satisfied   the constraint certainly holds (equality with zero included)
-//     violated    it certainly does not
-//     undecided   the slack is smaller than what this precision resolves.  A higher
-//                 --prec decides, unless the slack is zero whatever the precision.
-// D, Q and C are evaluated with their constants grouped as the reader groups them
-// (eta -+ Re s_0 and so on, see the top of this file), and those sums come from the
-// routine the reader takes them from (constant_sum): exact, rounded once.  Formed the
-// other way round, "1 + tiny" rounds to 1, the slack of an amplitude near threshold is
-// lost, and the check fails, or passes, on rounding alone.  Matrix blocks are decided on
-// their own scale by sm::psd_sign.  An equality holds when its residual is below
-// 2^-(prec/2) of the size of its terms: y is a rounded number and cannot do better than
-// that.
-//
-// A record that says nothing about y (every coefficient of a variable is zero) is a
-// statement about decimal numbers alone.  If the bounds leave it undecided, it is decided
-// in fractions (exact_psd), as the reader decides it: it holds, with equality or by
-// however little, or it fails by however little.
-//
-// Records on the boundary for every y.  A record whose matrix vanishes on some direction
-// for every y that satisfies the equalities (an inequality that repeats an equality, a
-// disc that the equalities pin to its edge) is an equality in disguise: at a rounded y
-// its value there is rounding, of either sign, and the test above can only call it
-// undecided or violated.  The reader, which removed those directions, hands over what
-// it found (OnBoundary), and this is verified at y instead of being taken on trust:
-//   - on each direction that was removed, the matrix of the record at y must vanish to
-//     the tolerance of the equalities, 2^-(prec/2) of the size of the terms;
-//   - on the indices that were kept, it must be positive semidefinite, with no tolerance.
-// Together the two say that the record holds as well as an equality can.  They decide
-// only a record that the plain test does not find satisfied, and they overrule
-// "violated" only when the directions come from the equalities: a record that is on the
-// boundary through its own numbers alone (a singular block of decimal fractions) is
-// evaluated from the file, and a violation there is one of the file.  (The reader hands
-// over a direction only when the fractions show it, or the rounded numbers show it with
-// bounds that are zero: the tolerance above is for the rounding of y, not of the file.)
-//
-// The report names the records that hold in this way (Verdict::on_boundary), for whoever
-// checks the written y independently: tools/check_cone.py takes the list after
-// --boundary.  The y that is written is a decimal rounding of the y that is tested here,
-// so the list also holds every record that the plain test DOES find satisfied only
-// because its terms cancel exactly at this y: y1 - y2 >= 0 next to the equality
-// y1 = y2 is an exact zero when the two components are the same binary number, and
-// rounding of either sign once they are read back as decimals.  A direction on which the
-// matrix has no terms at all (a block padded with zeros, a closed channel) vanishes at
-// every y, rounded or not, and is not listed; nor is a record that says nothing about y,
-// which is decided on the file alone.
-//
-// A file that cannot be read is reported as the reader reports it: the same message, the
-// same line, the same exit status, whichever of the two meets the file first (with
-// --eval-y it is this routine).
+// The final check: the file read again, every constraint evaluated from its own numbers at y (variables of the file), each
+// value a Ball, the constants of D, Q, C from constant_sum as in the reader; an equality holds to 2^-(prec/2) of its terms.
+// A record that the reader found on the boundary for every y (OnBoundary) is tested at y by holds_on_boundary.
 struct Verdict {
   long n_disc = 0, n_lin = 0, n_soc = 0, n_mat = 0, n_eq = 0;   // U and D; L; Q; P, H, C; E
   long n_violated = 0, n_undecided = 0, n_saturated = 0, n_eq_violated = 0;
   std::vector<long> violated, undecided;   // the lines of these records, in increasing order
-  std::vector<long> on_boundary;           // the lines of the records on the boundary that a check of the written y must be told of (see above)
-  // Smallest slack relative to the size of its constraint, and the line where it is:
-  //   U  (2 Im f - |f|^2) / |Im f|      D  1 - |S|^2 / eta^2      L  value / size of its terms
-  //   Q  (t - |z|) / (|t| + |z|)        P, H, C  smallest pivot / largest diagonal entry
-  // Near threshold it is far below the range of a double (1e-340 is common): worst_rel is
-  // then 0, and worst_text has the number with its true exponent, for the report.
+  std::vector<long> on_boundary;           // lines of the records on the boundary, for a check of the written y
+  // Smallest slack relative to the size of its constraint, and its line.  worst_text keeps the true exponent where
+  // worst_rel, a double, underflows (1e-340 is common near threshold).
   double worst_rel = 1e300;
   std::string worst_text = "none";
   long worst_line = -1;
-  // Largest residual of an equality relative to its terms.  Above --prec 2046 the tolerance
-  // 2^-(prec/2) is below the range of a double, and so is the residual of an equality that
-  // misses it: worst_eq is then 0, and worst_eq_text has the number, for the report.
+  // Largest residual of an equality relative to its terms; worst_eq_text keeps it where the double underflows (above
+  // --prec 2046 the tolerance 2^-(prec/2) is below the range of a double).
   double worst_eq = 0;
   std::string worst_eq_text = "0.0e+00";
-  // The objective of the file at y, and a bound on what the rounding of this evaluation can have changed in it: n
-  // products and n sums at the bits of --prec, on terms that can cancel.
+  // The objective of the file at y, and a bound on what the rounding of this evaluation can have changed in it.
   Mp objective, objective_err;
 };
 
-// A list of records for the report: the numbers of their first lines, counted from 1, in the
-// form that tools/check_cone.py takes after --boundary.  Numbers are separated by commas, and
-// a run of consecutive lines is written first-last.  The list is given whole, however long it
-// is: a checker that is not told of one of these records calls it undecided.
-// lines: indices of lines, increasing.
+// Lines counted from 1, separated by commas, a run of consecutive lines as first-last: the form tools/check_cone.py takes
+// after --boundary.  Never cut short: a checker not told of one of these records calls it undecided.  lines: increasing.
 inline std::string lines_text(const std::vector<long>& lines) {
   std::string out;
   for (size_t i = 0; i < lines.size();) {
@@ -3515,8 +2957,7 @@ inline std::string lines_text(const std::vector<long>& lines) {
   return out;
 }
 
-// Does the record say nothing about y: is every coefficient of a variable zero in the
-// file?  (The record was read before, so its lines are well formed.)
+// Is every coefficient of a variable zero in the file?  (The record was read before: its lines are well formed.)
 inline bool without_y(const File& F, const Rec& rec, int n) {
   std::vector<Line> tok;
   // the numbers of the line from number `from` on, without number `skip` and the one after it, are zeros
@@ -3545,9 +2986,8 @@ inline bool without_y(const File& F, const Rec& rec, int n) {
   }
 }
 
-// y_rounded (for a y that was read from a text file): the components that were rounded
-// on conversion; their rounding then enters the bounds like that of the file's numbers.
-// boundary: what the reader found of the records on the boundary for every y, by line.
+// y_rounded (a y read from a text file): the components rounded on conversion, whose rounding enters the bounds like
+// that of the numbers of the file.  boundary: the reader's records on the boundary for every y, by line.
 inline Verdict verify(const std::string& path, const std::vector<Mp>& y_given, const std::vector<char>* y_rounded = nullptr,
                       const std::vector<OnBoundary>* boundary = nullptr) {
   Verdict V;
@@ -3561,8 +3001,7 @@ inline Verdict verify(const std::string& path, const std::vector<Mp>& y_given, c
     if (!parse_numbers(lines[2].p + 10, lines[2].e, n + 1, obj.data(), nullptr, nullptr, &range))
       fail(path, 2, range ? OUT_OF_RANGE : ("the objective needs n + 1 numbers: " + malformed_text(BadNumbers{lines[2].p + 10, lines[2].e, (long)n + 1})).c_str());
   }
-  // A y of another length cannot be evaluated.  The records are read all the same, at a y of
-  // zeros: an error of the file comes before this one, as it would for the reader.
+  // A y of another length is refused after the records are read at a y of zeros: an error of the file comes first.
   const bool fits = (int)y_given.size() == n;
   const std::vector<Mp> zeros(fits ? 0 : n);
   const std::vector<Mp>& y = fits ? y_given : zeros;
@@ -3581,11 +3020,10 @@ inline Verdict verify(const std::string& path, const std::vector<Mp>& y_given, c
     mpfr_mul_2si(V.objective_err.v, V.objective_err.v, 1 - (long)Mp::prec, MPFR_RNDU);
   }
   const long nrec = (long)F.recs.size();
-  // The error that is reported is the one on the smallest line, once every record was read: the
-  // same at every run, whatever the order in which the threads meet the bad lines (see read_once).
+  // The error reported is the one on the smallest line, once every record was read: the same whatever the threads do.
   long bad_line = F.bad_line;
   const char* bad_msg = F.bad_msg;
-  BadNumbers bad_numbers;   // (as in read_once)
+  BadNumbers bad_numbers;
   auto err = [&](long line, const char* msg, const BadNumbers& numbers = BadNumbers()) {
 #pragma omp critical(cone_read_error)
     { if (bad_line < 0 || line < bad_line) { bad_line = line; bad_msg = msg; bad_numbers = numbers; } }
@@ -3597,8 +3035,8 @@ inline Verdict verify(const std::string& path, const std::vector<Mp>& y_given, c
   {
     const size_t width = (size_t)3 * n + 3;   // the longest line (Q) has this many numbers
     std::vector<Mp> buf(width), coef;
-    std::vector<char> was_rounded(width);     // number k of the line was rounded when it was read
-    std::vector<Line> token(width);           // where number k stands in the file
+    std::vector<char> was_rounded(width);
+    std::vector<Line> token(width);
     std::vector<Ball> mat;
     Mp t, mag, worst, weq_mp;
     const Ball zero;
@@ -3607,8 +3045,7 @@ inline Verdict verify(const std::string& path, const std::vector<Mp>& y_given, c
     std::vector<long> bad, unsure, edge;   // lines of the violated, of the undecided and of the on-the-boundary records
     long nd = 0, nl = 0, nq = 0, nm = 0, ne = 0, ns = 0, nev = 0, wl = -1;
     double weq = 0;
-    // For a record that the reader found on the boundary: its matrix as the reader builds
-    // it (packed), and the size of the terms of each entry.
+    // a record that the reader found on the boundary: its matrix as the reader builds it (packed), and the size of its terms
     std::vector<Ball> blk;
     std::vector<Mp> blkmag;
     auto found_by_reader = [&](long line) -> const OnBoundary* {
@@ -3616,9 +3053,8 @@ inline Verdict verify(const std::string& path, const std::vector<Mp>& y_given, c
       const auto it = std::lower_bound(boundary->begin(), boundary->end(), line, [](const OnBoundary& b, long ln) { return b.line < ln; });
       return it != boundary->end() && it->line == line ? &*it : nullptr;
     };
-    // The two tests of the header comment, for a d x d matrix M with terms of size mg.
-    // *cancels: on a direction that was removed the matrix has terms at this y (they cancel
-    // there); without any, it vanishes there whatever y is.
+    // The two tests for a record on the boundary, for a d x d matrix M with terms of size mg.  *cancels: a removed
+    // direction has terms at this y, which cancel there (without any it vanishes whatever y is).
     auto holds_on_boundary = [&](const OnBoundary& b, int d, const Ball* M, const Mp* mg, bool* cancels) {
       *cancels = false;
       const int nk = (int)b.keep.size();
@@ -3657,19 +3093,16 @@ inline Verdict verify(const std::string& path, const std::vector<Mp>& y_given, c
       Mp piv;
       return sm::psd_sign(nk, sub.data(), &piv) == 1;
     };
-    // `count` numbers of a line of the file; false, with the error noted, if the line does not hold them
     auto parse = [&](long line, const Line& ln, long count) {
       bool range = false;
       if (parse_numbers(ln.p, ln.e, count, buf.data(), was_rounded.data(), token.data(), &range)) return true;
       err(line, range ? OUT_OF_RANGE : MALFORMED, range ? BadNumbers() : BadNumbers{ln.p, ln.e, count});
       return false;
     };
-    // number k of the line, with the error of its conversion
     auto num = [&](long k) { Ball b(buf[k]); ball_rounded(b, was_rounded[k]); return b; };
     // token a (the number av) + sign * number k of the line, as the reader has it
     auto sum = [&](const Line& a, const Mp& av, long k, int sign) { return constant_sum(a, av, token[k], buf[k], sign); };
-    // c0 + p.y for real coefficients stored with a stride (px: which of them were rounded
-    // when read), with the bound on its error; mag receives the size of its terms.
+    // c0 + p.y, coefficients at a stride (px: which were rounded when read), with its bound; mag: the size of its terms
     auto affine = [&](const Ball& c0, const Mp* p, const char* px, int stride, int rounded) {
       Ball out;
       out.v = c0.v;
@@ -3681,9 +3114,8 @@ inline Verdict verify(const std::string& path, const std::vector<Mp>& y_given, c
         mpfr_abs(t.v, t.v, MPFR_RNDU);
         mpfr_add(mag.v, mag.v, t.v, MPFR_RNDU);
       }
-      // A term is rounded at most once in its coefficient, once in its component of y, once
-      // as a product and n times in the running sum: the result is off by less than
-      // (n + 4) 2^-prec times the terms.
+      // A term is rounded at most once in its coefficient, once in y, once as a product and n times in the sum: the result
+      // is off by less than (n + 4) 2^-prec times the terms.
       if (rounded) {
         mpfr_mul_ui(out.e.v, mag.v, (unsigned long)n + 4, MPFR_RNDU);
         mpfr_mul_2si(out.e.v, out.e.v, -(long)mpfr_get_prec(out.v.v), MPFR_RNDU);
@@ -3714,9 +3146,9 @@ inline Verdict verify(const std::string& path, const std::vector<Mp>& y_given, c
         case 'D': {
           if (!parse(rec.line, Line{l.p + 2, l.e}, 2L * n + 3)) continue;
           if (!(buf[0] > Mp(0))) { err(rec.line, "the radius of a disc must be positive"); continue; }
-          const Ball re = affine(zero, &buf[3], &was_rounded[3], 2, 0);     // Re s.y
+          const Ball re = affine(zero, &buf[3], &was_rounded[3], 2, 0);
           const Mp mre = mag;
-          const Ball im = affine(num(2), &buf[4], &was_rounded[4], 2, 0);   // Im s_0 + Im s.y
+          const Ball im = affine(num(2), &buf[4], &was_rounded[4], 2, 0);
           const Ball ka = sum(token[0], buf[0], 1, +1), kc = sum(token[0], buf[0], 1, -1);
           const Ball a = ka + re;                                           // (eta + Re s_0) + Re s.y
           const Ball c = kc - re;                                           // (eta - Re s_0) - Re s.y
@@ -3733,9 +3165,7 @@ inline Verdict verify(const std::string& path, const std::vector<Mp>& y_given, c
           if (!mpfr_zero_p(mag.v)) rel = v.v / mag;
           if (edge_of) { blk = {v}; blkmag = {mag}; }
           if (rec.kind == 'L') { state = sign_nonneg(v); ++nl; break; }
-          // An equality is judged in MPFR as well: as doubles, the terms of a row written in
-          // small units are all zero and the row would always pass.  (The rounding error of the
-          // residual, at most (n + 4) 2^-prec of the terms, is far inside the tolerance.)
+          // Judged in MPFR: as doubles the terms of a row written in small units are all zero, and the row would always pass.
           ++ne;
           if (abs(v.v) > eq_tol * mag) ++nev;
           weq = std::max(weq, std::fabs(to_double(rel)));
@@ -3744,11 +3174,11 @@ inline Verdict verify(const std::string& path, const std::vector<Mp>& y_given, c
         }
         case 'Q': {
           if (!parse(rec.line, Line{l.p + 2, l.e}, 3L * n + 3)) continue;
-          // number k is t_k (k <= n); numbers n + 1 + 2 k and n + 2 + 2 k are Re z_k and Im z_k.
-          // a = t + Re z and c = t - Re z, from the exact sums and differences of the coefficients
+          // number k is t_k (k <= n); n + 1 + 2 k and n + 2 + 2 k are Re z_k and Im z_k.  a = t + Re z and c = t - Re z, from
+          // the exact sums and differences of the coefficients
           coef.resize((size_t)2 * n);
           Ball a, c;
-          Mp ma, mc;   // the size of the terms of a and of c
+          Mp ma, mc;
           bool exact = true;
           int rounded = 0;
           for (int k = 1; k <= n && exact; ++k)
@@ -3841,16 +3271,15 @@ inline Verdict verify(const std::string& path, const std::vector<Mp>& y_given, c
         }
       }
       if (state == 0 && without_y(F, rec, n)) {
-        // a statement about the numbers of the file alone: in fractions (see the header comment)
+        // a statement about the numbers of the file alone: decided in fractions
         ExactBlock xb;
         if (exact_block(F, rec, n, false, xb)) {
           state = exact_psd(block_d(rec), xb.c.data()) >= 0 ? 1 : -1;
           if (state > 0 && rel < Mp(0)) rel = Mp(0);   // (the rounded slack of a record that holds may have come out below zero)
         }
       }
-      // A record that the reader found on the boundary.  The rule decides it when the plain test
-      // leaves it open, or calls it violated and the directions come from the equalities.  One that
-      // the plain test finds satisfied is only looked at for the list of the report (header comment).
+      // On the boundary: the two tests decide when the plain test leaves it open, or calls it violated and the directions
+      // come from the equalities; one found satisfied is only listed, if its terms cancel at this y (the written y may not).
       if (edge_of && (state == 0 || (state < 0 && edge_of->by_equalities) || (state > 0 && !without_y(F, rec, n)))) {
         bool cancels = false;
         if (holds_on_boundary(*edge_of, block_d(rec), blk.data(), blkmag.data(), &cancels) && (state != 1 || cancels)) {
@@ -3893,43 +3322,13 @@ inline Verdict verify(const std::string& path, const std::vector<Mp>& y_given, c
 }  // namespace cone
 
 // ---- matrix files: two opposite 1 x 1 blocks ---------------------------------------------
-// A matrix file (--pmp) states an equality v.z = 0 in the only way SDPB has: two 1 x 1 blocks
-// with opposite entries, v.z >= 0 and -v.z >= 0.  A physicist who tries the solver on an SDPB
-// input meets that first; the feasible set has no interior, and the run ended "NOT converged".
-// The reader of matrix files therefore does what the native reader does with two opposite
-// inequalities ("two opposite records: an equality"), with the same code where the code can
-// be the same:
-//   - the search: cone::find_opposites on the 1 x 1 blocks, with their signatures taken when
-//     the blocks are first read (pmp::reduce_block) and the exact comparisons on the decimal
-//     strings of the file.  With a normalisation that is a unit vector, as every file of this
-//     project has, the number of the variable it fixes is the constant of the inequality and
-//     the other numbers are its row: an equality, a contradiction (exit status 3) or a strip
-//     are told apart as in a native file.
-//   - the equalities: solved in fractions by cone::solve_equalities_exact, with the rule for
-//     the pivots that the native reader has.
-//   - the substitution: the file is read a second time, and in every block the equalities are
-//     substituted in the entries as functions of the variables, before the block is reduced
-//     (PairEqualities::substitute).  A number that the substitution leaves in doubt is formed
-//     again from the decimal strings, in fractions: an entry that the equalities reduce to
-//     nothing is zero, not rounding noise.  A block of which nothing depends on the variables
-//     any more is decided on its fractions.
-//   - y is written, and checked, in the variables of the file (cone::expand in the driver),
-//     and the final check judges the 1 x 1 blocks that vanish where the equalities hold as an
-//     equality: zero to 2^-(prec/2) of their terms (pmp::verify).
-// What is not done for matrix files.  Pairs are read as equalities only when the
-// normalisation is a unit vector; with another one they are recognised when every number of
-// one block is minus a positive multiple of the same number of the other, and the report says
-// which blocks they are and that they are left as they stand.  The same holds when a number of
-// a pair is beyond the reach of the fractions, or the equalities are too many for the
-// allowance of exact work (SCONE_EXACT_WORK): there is no elimination in rounded numbers
-// here.  Opposite blocks of size 2 or more are not looked for.  And a block that the
-// equalities leave singular on a direction, without making it constant, is left to the
-// iteration, as every such block of a matrix file is.
+// A matrix file writes an equality v.z = 0 as SDPB does, as two 1 x 1 blocks v.z >= 0 and -v.z >= 0, found as in a native
+// file.  With a unit normalisation they are solved, in fractions only, and substituted in every block in a second reading.
 namespace pmp {
 
 struct PairEqualities : BlockHook {
   int nf = 0, rank = 0;
-  std::vector<int> epiv, efree;       // among the free variables of the file (those but the one that the normalisation fixes)
+  std::vector<int> epiv, efree;       // among the free variables of the file (all but the one that the normalisation fixes)
   cone::ExactForm X;                  // y[epiv[q]] = h0[q] + sum_f H[q*nf + f] y[efree[f]], in fractions ...
   std::vector<Mp> eh0, eH;            // ... and rounded once, with the weights of HiProblem
   std::vector<Mag> eh0w, eHw;
@@ -3950,13 +3349,13 @@ struct PairEqualities : BlockHook {
                               "computed with in fractions: it is not written as a plain decimal number, or its decimal exponent is beyond 20000 "
                               "in size. Write the equalities of this problem as E records of the native format (README, \"Input format\")";
     std::vector<Mp> An((size_t)p * nf), cn(p);
-    std::vector<Mag> Aen((size_t)p * nf), cen(p);   // the bounds of the new numbers against the file (HiProblem::err_ent)
+    std::vector<Mag> Aen((size_t)p * nf), cen(p);   // bounds of the new numbers against the file (HiProblem::err_ent)
     const Mag unit = cone::rounding_unit();
-    std::vector<cone::Rat> xc(p);      // the constants in fractions, where they were formed
+    std::vector<cone::Rat> xc(p);
     std::vector<char> have(p, 0);
     const Mag w = cone::rounding_unit() * (1.05 * (rank + 1 + cone::FILE_ROUNDINGS));
     bool reached = false, depends = false;
-    long thin = LONG_MAX;              // the fewest bits that are left of an entry that the substitution has changed
+    long thin = LONG_MAX;
     cone::Rat x, coef, t;
     std::vector<Mag> pm(rank);
     for (int a = 0; a < p; ++a) {
@@ -3966,7 +3365,7 @@ struct PairEqualities : BlockHook {
         pm[q] = mag_up(row[epiv[q]]);
         in = in || pm[q].m != 0;
       }
-      if (!in) {   // none of the eliminated variables is in this entry
+      if (!in) {
         cn[a] = c[a];
         cen[a] = cerr[a];
         for (int f = 0; f < nf; ++f) {
@@ -3987,7 +3386,7 @@ struct PairEqualities : BlockHook {
       cen[a] = cone::round_to(cn[a], x) ? mag_up(cn[a]) * unit : Mag();
       xc[a] = x;
       have[a] = 1;
-      // the coefficients: rounded, and in fractions where the rounded number is in doubt (see cone::read_once)
+      // the coefficients: rounded, and in fractions where the rounded number is in doubt (as in cone::read_once)
       long known = LONG_MIN;
       for (int f = 0; f < nf; ++f) {
         Mp& v = An[(size_t)a * nf + f];
@@ -4012,7 +3411,7 @@ struct PairEqualities : BlockHook {
             if (!fraction(a, epiv[q], coef)) { out.refused = no_fraction; return; }
             cone::add_mul(x, coef, X.H[(size_t)q * nf + f], t);
           }
-          Aen[(size_t)a * nf + f] = cone::round_to(v, x) ? mag_up(v) * unit : Mag();   // (the number of the file, rounded once)
+          Aen[(size_t)a * nf + f] = cone::round_to(v, x) ? mag_up(v) * unit : Mag();
         }
         if (!mpfr_zero_p(v.v)) known = std::max(known, cone::bits_known(v, bound));
       }
@@ -4046,11 +3445,8 @@ struct PairEqualities : BlockHook {
   }
 };
 
-// The reader of matrix files, as the driver calls it: one pass (read_blocks), the search for pairs of opposite 1 x 1
-// blocks, and a second pass with their equalities substituted, if there are any.  See the comment above.
-// keep (if asked for): the solved form of the equalities of such pairs in fractions, for the objectives of --objectives
-// may_bound: false if no block may be taken for bounding (pmp::reduce_block), in either pass: the file is then read as a
-// matrix file without bounding blocks is.  (Only the second attempt of the driver reads that way: src/main.cpp.)
+// The reader of matrix files as the driver calls it: read_blocks, the search for opposite 1 x 1 blocks and, if any, a second
+// pass with their equalities substituted.  may_bound: false if no block may be taken for bounding (pmp::reduce_block).
 inline void read(const std::string& path, HiProblem& P, long tolbits, bool verbose, std::vector<Mp>* nrm_out = nullptr, bool again = false,
                  cone::KeptForm* keep = nullptr, bool may_bound = true) {
   if (keep) *keep = cone::KeptForm();
@@ -4070,8 +3466,8 @@ inline void read(const std::string& path, HiProblem& P, long tolbits, bool verbo
   const size_t size = (size_t)st.st_size;
   const char* data = (const char*)mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
   if (data == MAP_FAILED) { perror("mmap"); exit(1); }
-  // The numbers of a 1 x 1 block: with a unit normalisation the constant (the number of the variable that it fixes) and
-  // the row; otherwise all of them as the row, without a constant.  false if one is not a plain decimal number.
+  // The numbers of a 1 x 1 block: with a unit normalisation the constant (the number of the variable it fixes) and the
+  // row; otherwise all as the row, with no constant.  false if one is not a plain decimal number.
   static const char zero_text[] = "0";
   auto tokens = [&](long id, std::vector<cone::Line>& row, cone::Line& constant) {
     RawBlock rb;
@@ -4104,7 +3500,6 @@ inline void read(const std::string& path, HiProblem& P, long tolbits, bool verbo
     cone::stop_at(path, "block " + std::to_string(first) + " (counting from 0)", msg, 3);
   }
   if (opposite.pairs.empty()) { done(); return; }
-  // which blocks, for the report
   std::string where;
   const long count = (long)opposite.pairs.size();
   for (long i = 0; i < count && i < 6; ++i)
@@ -4143,8 +3538,7 @@ inline void read(const std::string& path, HiProblem& P, long tolbits, bool verbo
     }
   }
   std::sort(in_pair.begin(), in_pair.end());
-  // The natural size of each variable, for the choice of the pivots, from the rows of the blocks as they were read: see
-  // cone::read_once.  The two blocks of a pair are an equality and do not count.
+  // the natural size of each variable for the pivots, as in cone::read_once; the two blocks of a pair do not count
   std::vector<Mag> size_of(n_full);
   {
     const long m = P.m;
@@ -4219,7 +3613,6 @@ inline void read(const std::string& path, HiProblem& P, long tolbits, bool verbo
     }
   }
   done();
-  // the second pass
   HiProblem R;
   read_blocks(path, R, tolbits, false, nullptr, true, &hook, nullptr, may_bound);
   R.n_full = n_full;
@@ -4231,9 +3624,8 @@ inline void read(const std::string& path, HiProblem& P, long tolbits, bool verbo
   R.eHw = S.eHw;
   R.n_eq = q;
   R.n_eq_dependent = S.n_eq_dependent;
-  // [sdpb-out] (the two blocks of each pair, for the multipliers that the output folder in SDPB's layout gives them)
+  // (the two blocks of each pair, for the multipliers that the output folder in SDPB's layout gives them)
   for (const cone::Opposites::Pair& pr : opposite.pairs) R.eq_pairs.push_back({pr.first_place, pr.second_place});
-  // [sdpb-out]
   std::sort(R.boundary.begin(), R.boundary.end(), [](const OnBoundary& a, const OnBoundary& b) { return a.line < b.line; });
   R.notes.push_back(std::to_string(count) + (count == 1 ? " pair of opposite 1 x 1 blocks is read as an equality" : " pairs of opposite 1 x 1 blocks are read as equalities") +
                     ", v.z >= 0 and -v.z >= 0 as v.z = 0: blocks " + where + ", counting from 0");

@@ -34,14 +34,16 @@ values, its default and an example. In short:
 
 - `--gap-rule distance` replaces the certificate by a stopping test without one: what
   the multipliers miss of their equation times a distance to the optimum, which is an
-  estimate unless the constraints themselves bound the feasible set. Such a run can end
-  with exit status 0 at a point that is not optimal; its result line says "by the
-  ESTIMATE of --gap-rule distance", and its `out.txt` does not have SDPB's words for an
-  optimum. It exists so that the two rules can be compared. Under it no larger start
-  and no second attempt is made (`docs/HOW_IT_WORKS.md`, sections 2 and 3), so that
-  neither can be what leads to an exit status 0 on an estimate. The
-  default is `--gap-rule metric`, the certificate, of which `certificate` is a second
-  name.
+  estimate unless the constraints themselves bound the feasible set (and always on a
+  matrix file with blocks of both kinds under `--metric all`). Such a run can end with
+  exit status 0 at a point that is not optimal; its result line says "by the ESTIMATE of
+  --gap-rule distance", and its `out.txt` does not have SDPB's words for an optimum. It
+  exists so that the two rules can be compared. Under it no larger start, no second
+  attempt and no run under `--metric unitarity` behind a run of the default is made
+  (`docs/HOW_IT_WORKS.md`, sections 2 and 3; `docs/SDPB.md`, "A second attempt on a
+  matrix file"), so that none of them can be what leads to an exit status 0 on an
+  estimate. The default is `--gap-rule metric`, the certificate, of which `certificate`
+  is a second name.
 - `--feas X` is the tolerance of that rule on the residual of the multiplier equation;
   under the default rule it has no effect.
 - `--schur dot` forms the Schur complement by one dot product for each entry instead of
@@ -66,7 +68,7 @@ a second attempt, "NOTE: the developer setting SCONE_ONE_ATTEMPT is in force
 
 | variable | what it does |
 |---|---|
-| `SCONE_EXACT_WORK` | native files: how much exact arithmetic the elimination of the equalities may spend, in the reader's units of work (default 1e10; 0: never in fractions). Beyond it the equalities are eliminated in rounded numbers, each carried with a bound on its error, and the report says so |
+| `SCONE_EXACT_WORK` | native files, and the pairs of opposite 1 x 1 blocks of a matrix file: how much exact arithmetic the elimination of the equalities may spend, in the reader's units of work (default 1e10; 0: never in fractions). Each step of the elimination counts (equalities that it changes) x (entries of its pivot row) x (bits of the longest fraction among them): 7 dense equalities in 131 unknowns with numbers of 135 digits take 2e7 units, 20 in 800 unknowns 3e9, 40 in 400 unknowns 1.1e10. Beyond the allowance the equalities are eliminated in rounded numbers, each carried with a bound on its error, and the report says so; a matrix file leaves its pairs as they stand |
 | `SCONE_DEBUG=1` | more lines on the standard error, each starting with `[debug]`: the scales of the file, the times of the parts of the preconditioning, the steps of the certificate, the peak memory at each part of a run, and one line for every factorisation through QR |
 | `SCONE_ORTHO_HASH=1` | one line on the standard error with a hash of the triangular matrix and of the new rows of the change of variables; the same on every machine for the same file |
 | `SCONE_CHECK_FRACTIONS=1` | native files: the reader tested on itself, its exact numbers against its rounded ones, with one line on the standard error |
@@ -74,8 +76,9 @@ a second attempt, "NOTE: the developer setting SCONE_ONE_ATTEMPT is in force
 | `SCONE_RANKBITS` | matrix files: the number of bits below which an entry of a block counts as dependent on the others (default: the smaller of 256 and three quarters of `--prec`) |
 | `SCONE_INIT_S` | the starting slack of the generic start, 1 without it. With this variable in the environment, whatever its value, scone makes one start with that starting slack: nothing is recorded on its path and no larger start is made (`docs/HOW_IT_WORKS.md`, section 3). A second attempt inherits the variable: it means one start in each attempt |
 | `SCONE_SINGLE=1`, `SCONE_STALL` | one step length for y and the multipliers, and the number of iterations without progress after which an entry of `--work` gives up (40): they change the path of the iteration |
-| `SCONE_ONE_ATTEMPT` | with any value that is not empty: nothing is tried a second time. A matrix file whose run ends without a certificate is not solved a second time, a generic start whose path does not arrive is not made again with larger starting slacks, and no limit beyond 2^40 is measured for the exact products of the change of variables; `SCONE_NO_BOUNDING` and `SCONE_ORTHO_LIMIT40` are not read. The report says so in its third line |
-| `SCONE_NO_BOUNDING` | matrix files: no block is taken for bounding, so that the inner product of the change of variables is over all rows; the run is one attempt, and its report says so in its third line. It is the setting for a file whose false bounding block stands next to true ones, which the second attempt does not reach, and for a file with unitarity blocks and positivity blocks, whose change of variables it lets the exact products compute (`docs/LIMITS.md`, "Matrix files"). The program sets this variable itself when it starts its second attempt on a matrix file, to a value that begins with the number of its own process (`docs/SDPB.md`); a value of that form is not for a user to write |
+| `SCONE_ONE_ATTEMPT` | with any value that is not empty: nothing is tried a second time. A matrix file whose run ends without a certificate is not solved a second time, neither with no block taken for bounding nor, under the default `--metric all`, as under `--metric unitarity`; a generic start whose path does not arrive is not made again with larger starting slacks, and no limit beyond 2^40 is measured for the exact products of the change of variables; `SCONE_NO_BOUNDING`, `SCONE_ORTHO_LIMIT40` and `SCONE_METRIC_NET` are not read. The report says so in its third line |
+| `SCONE_NO_BOUNDING` | matrix files: no block is taken for bounding, so that the inner product of the change of variables is over all rows, every block with its own rows; the run is one attempt, and its report says so in its third line. It is a setting for a file whose false bounding block stands next to true ones, which the second attempt under `--metric unitarity` does not reach (`docs/LIMITS.md`, "Matrix files"). A file with unitarity blocks and positivity blocks needs it no longer for the exact products: under the default, `--metric all`, its inner product is over all rows already, its bounding blocks in the frame in which they bound the unknowns. The program sets this variable itself when it starts the second attempt of `--metric unitarity` on a matrix file, to a value that begins with the number of its own process (`docs/SDPB.md`); a value of that form is not for a user to write |
+| `SCONE_METRIC_NET` | set by the program itself, never by a user: when a run under the default on a matrix file with blocks of both kinds ends with exit status 1 after its change of variables, as a run without a certificate within the gap asked ends, or stops in its change of variables, the program starts the same command line again with this variable, read as under `--metric unitarity` (`docs/SDPB.md`, "A second attempt on a matrix file", which also says where it does not). Its value is a record of nine fields separated by colons: the number of the process, `c` (the run stopped in its change of variables) or `e` (it ended otherwise), the blocks that the reader took for bounding, their rows, all rows, the unknowns, the blocks that it did not take for bounding, the objectives of the run, and those of them that ended without a certificate within the gap asked. The run that finds a record of this form with the number of its own process prints the NOTE of that run and reads the file as under `--metric unitarity`; a value of that form is not for a user to write. Any other value is ignored and is handed on to no run that the program starts. Under `SCONE_ONE_ATTEMPT`, `SCONE_NO_BOUNDING` and `SCONE_ORTHO_LIMIT40` it is not read |
 | `SCONE_ORTHO_LIMIT40` | the exact products of the change of variables are kept only within 2^40, and no second attempt of any kind is made; the report says so in its third line. The program sets this variable itself when it starts its second attempt after exact products that were kept beyond 2^40, to a value that begins with the number of its own process; a value of that form is not for a user to write. To compute the change of variables as that second attempt does and keep the second attempt on a matrix file, use `--ortho gs` |
 | `SCONE_KEEP_FAULT` | for the tests of the exact products kept beyond 2^40, read only in a run that can keep them. `1`: an attempt that kept them ends with exit status 1 where it would end with 0, so that the second attempt runs on a file that is solved. `count`, `measure`, `count2`, `measure2`: the check of the zeros, or the measure, of the first or of the second computation ends as it does without memory. `giveup2`: the second computation counts as one that could not certify its result. `exit2`: the run ends with exit status 1 right after the second computation. This variable is checked: any other word ends the run with exit status 2 |
 | `SCONE_GAP_RHO`, `SCONE_GAP_FACTOR` | which points an entry of `--work` offers to the certificate, and how the certificate factorises. They never change what is certified: the limit on eta is a constant of the source |
@@ -144,6 +147,18 @@ were made wrong on purpose, and compares one hash for each test matrix with
 after a change of `src/qr_precond.hpp` or of the rule of `src/qr_check.hpp`. Both
 self-tests take `--quick` for a shorter run, which compares the hashes of the cases
 that it runs; `--update` needs a full run.
+
+Both write the program that they build, and the hashes of the run, into `build/tests/`.
+Without `--update`, each ends with exit status 0 only when every case passes and every
+hash is the expected one. Besides `CXX` and `ARCH` they read `EXTRA`, more flags for the
+compiler (in `tests/syrk_selftest.sh`, `-DSYRK_VL=4` or `-DSYRK_VL=8` must not change a
+hash, while `-DSYRK_BIAS=0`, `-DSYRK_NB=...` or `-DSYRK_TAME_MIN=...` change the
+arithmetic, and the hashes with it), and `OMP_NUM_THREADS`, the threads that really
+run: the blocked product is checked on its tilings for up to 80 threads whatever that
+number, and the QR routine is run on all the threads and on 1, 2, 3 and 4 of them.
+`tests/syrk_selftest.sh` also reads `PARMIN`, the `SYRK_PAR_MIN` of its build: 0 by
+default, so that tiny products run on several threads too; 1000000, the solver's value,
+runs them on one.
 
 **`tests/writers.py [path/to/scone]`** is not part of `make check`: `python3
 tests/writers.py` runs it, after `make`. It holds the cases of the two Python tools that

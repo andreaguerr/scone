@@ -1,72 +1,10 @@
 // Self-test of the QR route of scone: the fast routine for the triangular factor (src/qr_precond.hpp) and the
-// check that the solver puts behind it (src/qr_check.hpp).
+// check that the solver puts behind it (src/qr_check.hpp), on matrices made here.  tests/qr_selftest.sh builds and
+// runs it and compares the hashes it prints with tests/qr_selftest.expected (docs/DEVELOPING.md, "The tests").
 //
-//   tests/qr_selftest.sh [--quick]              builds and runs it, and compares the hashes it prints
-//                                               with tests/qr_selftest.expected
-//
-// The solver needs, for a tall matrix A of double-double numbers (m rows, n columns) and a number rho >= 0, the
-// upper triangular R with R^T R = A^T A + rho I, and stores L = R^T.  The fast routine is quicker than the
-// Gram-Schmidt loop of the solver (src/ipm.hpp, Ipm::schur()), and the solver does not take its word:
-// it asks the routine only for rows that are many and tall enough (qr_check::asked: MIN_N unknowns, MIN_ROWS
-// rows for each), checks the factor (src/qr_check.hpp) and takes the loop when the routine gives no factor or
-// the check refuses it.  This program tests the two together, on matrices made here.
-//
-// What is checked, for every matrix:
-//   * the routine is run on 1, 2, 3, 4 and all the threads that OpenMP gives: it must return the same answer
-//     and, when it returns a factor, the same bits of it every time;
-//   * every entry of the factor against a factor computed at 640 bits (MPFR): the error is the largest entry
-//     of E = R Rref^-1 - I, a measure which does not depend on the scale of the
-//     columns and is what the solver feels.  The factor must be finite, with a positive diagonal and zeros
-//     above it;
-//   * the number of the solver's check for that factor (with the vectors of the first factorisation of a
-//     stage), and whether the rule accepts it; the number and the condition estimate must have the same bits
-//     on one thread and on all;
-//   * the same two things for the factor of the Gram-Schmidt loop on the same matrix (a copy of the loop of
-//     src/ipm.hpp, Ipm::schur(), is in this file), for comparison;
-//   * one hash, printed, to compare builds: of the answer of the routine and of the bits of its factor.  (Not
-//     of the number of the check: it is computed with the double-double arithmetic of src/dd.hpp, whose last
-//     bits depend on whether the compiler fuses a product with a sum.)
-//
-// Two kinds of matrix, and what each must show:
-//   "taken"   matrices of the kind the solver sends: tall, rows of very different sizes, columns that nearly
-//             depend on each other.  The routine answers with a factor or with "not here: use the loop" (it
-//             declines a matrix on which it cannot tie its error to that of the loop: src/qr_precond.hpp lists
-//             the reasons; on the matrices made here it declines those whose columns lean on each other by
-//             more than about 2^-12, for the structure of their error).  Where it gives a factor: the error is
-//             at most 16 times that of the loop, or 2^-88, and the check must accept the factor.  Where it
-//             declines, the line says so and the loop's factor is the one the solver uses.  In both cases the
-//             check must accept the factor of the loop, and must refuse it when it is spoilt by 16 times what
-//             the rule allows (one row multiplied by 1 + 16 t; one entry off by 16 t of its diagonal entry; t
-//             the largest number the rule accepts for that matrix), and when it is made wrong at order one
-//             along a direction with two entries: eight such directions, the first of them the one that the
-//             a check with two fixed vectors of signs cannot see, each with the vectors of
-//             eight factorisations.  And the routine must give a factor for at least ANSWERED_MIN of these
-//             matrices (ANSWERED_MIN_QUICK with --quick): a routine that declines everything would pass every
-//             other test of this program and would have been tested on nothing.
-//   "safe"    matrices that a routine of this kind can get wrong, and that one without the tests of this
-//             routine does get wrong: few rows and a tiny rho (a wrong factor), rows 2^62 above the rest (no
-//             factor where the loop gives one), square matrices (an error that is not tied to that of the loop),
-//             columns that are zero or equal, numbers that are not finite.  The routine declines
-//             them.  Whatever a routine returns, the solver must not end with a wrong factor: a factor that
-//             the check accepts must have an error of at most 8 times the largest number that the rule
-//             accepts for that matrix, and no factor may be accepted where the matrix has none.  The line
-//             says what happened: the hashes of these cases are the ones that change with the routine.
-// Then three families of small matrices of the second kind are run, with one combined hash per family
-// (--verbose: one line for every matrix of a family).  Their tallies are given twice: for the matrices for
-// which the solver asks the routine, and for the others, which the solver leaves to the loop and on which the
-// routine and the check are run here all the same.  The check does NOT refuse every factor that is worse than
-// the loop's (its rule allows 2^12 times a unit that the loop itself can stand below: src/qr_check.hpp), so
-// the tallies count the factors that pass although they are more than 4 times less accurate than the loop's,
-// and give the largest ratio.  For the matrices that the solver asks the routine for, that ratio is a test:
-// at most 64.
-//
-// Last, what the check sees of an error along a single direction, as a function of its size (the paragraph
-// "the vectors" of src/qr_check.hpp states a bound; here it is counted).
-//
-// The data are made from raw 64-bit random draws with exact or correctly rounded operations only, in the
-// manner of tests/syrk_selftest.cpp: a product is never added to anything unless it is exact (a factor that
-// is a power of two), and no expression holds two draws.  The matrices are then the same with every
-// compiler, library and contraction setting.
+// The data are made from raw 64-bit random draws with exact or correctly rounded operations only; no expression
+// adds a rounded product to anything, and none holds two draws (C++ leaves their order to the compiler), so that
+// the matrices are the same with every compiler, as in tests/syrk_selftest.cpp.
 #include <omp.h>
 #include <algorithm>
 #include <cmath>
@@ -156,7 +94,7 @@ static std::uint64_t hash_lower(const std::vector<dd>& L, const int n) {
   return h;
 }
 
-// ---- the Gram-Schmidt loop of the solver (src/ipm.hpp, Ipm::schur(), route (b)), copied ---------------------
+// ---- the Gram-Schmidt loop of Ipm::schur() (src/ipm.hpp), with rho as given: keep the two in step ----------
 static bool loop_qr(dd* Ah, const long m, const int n, const double rho, dd* Sc) {
   typedef dd RF;
   std::vector<RF> reg;
@@ -195,7 +133,7 @@ static bool loop_qr(dd* Ah, const long m, const int n, const double rho, dd* Sc)
 
 // ---- the reference factor at 640 bits -------------------------------------------------------------------
 static const int REF_BITS = 640;
-// a double-double as an exact MPFR number, with as few bits as hold it exactly
+// a double-double as an MPFR number of the first of 128, 256, ..., 2048 bits that holds it exactly; else rounded at 2048
 static Mp exact_mp(const dd& x) {
   for (mpfr_prec_t p = 128; p <= 2048; p *= 2) {
     Mp r;
@@ -349,8 +287,8 @@ struct Outcome {
   bool loop_got = false;
   Checked fast, loop;
   bool check_same = true;      // the number of the check and its estimate have the same bits on 1 thread and on all
-  bool spoilt_refused = true;  // (only where asked) the check refuses the factor of the loop spoilt by 16 times its rule
-  long pair_trials = 0, pair_accepted = 0;   // (only where asked) ... and made wrong at order one along a direction with two entries
+  bool spoilt_refused = true;  // (with spoil only) the check refuses the factor of the loop spoilt by 16 times its rule
+  long pair_trials = 0, pair_accepted = 0;   // (with spoil only) that factor made wrong along a pair: trials, and those accepted
   std::uint64_t hash = 0;
   bool taken() const { return got && fast.accepted; }   // the solver would use the factor of the routine
 };
@@ -409,6 +347,8 @@ static Outcome examine(const std::vector<dd>& A, const long m, const int n, cons
       }
     }
   }
+  // the hash: the answer of the routine and the bits of its factor; not the number of the check, whose last bits
+  // depend on whether the compiler fuses a product with a sum
   std::uint64_t h = 1469598103934665603ull;
   h = mix(h, o.got ? 1 : 0);
   if (o.got) h = mix(h, h0);
@@ -416,13 +356,10 @@ static Outcome examine(const std::vector<dd>& A, const long m, const int n, cons
   return o;
 }
 
-// What is said of a matrix of the second kind, and whether the solver is safe on it.  Not safe: a factor that the
-// check accepts has an error of more than 8 times the largest number that the rule accepts for it, or is accepted
-// where the matrix has no factor, or is not a factor in shape.  (Whether the solver asks the routine for a matrix
-// of this shape or leaves it to the loop: the check is tested on all of them.)
+// safe(): a factor that the check accepts must be a factor in shape of a matrix that has one, with an error of at
+// most 2^SAFE_BITS times the largest number that the rule accepts (tested also where the solver does not ask the
+// routine); where the solver asks, also at most 2^WORSE_BITS times the error of the loop's factor, or 2^-88.
 static const double SAFE_BITS = 3.0;
-// ... and, for a matrix that the solver asks the routine for: a factor that is taken is more than 64 times less
-// accurate than the loop's, and above 2^-88.
 static const double WORSE_BITS = 6.0;
 static bool as_good_as_the_loop(const Outcome& o) { return o.shape && o.ref && o.e_fast <= std::max(o.e_loop + 2.0, -88.0); }
 // log2 of the error of the routine's factor over that of the loop's; -999 where there is nothing to compare
@@ -461,7 +398,8 @@ static bool safe(const Outcome& o, const bool asked, std::string& what) {
   return true;
 }
 
-// the fewest matrices of the first kind for which the routine must give a factor, in a full run and with --quick
+// the fewest matrices of the first kind for which the routine must give a factor, in a full run and with --quick:
+// a routine that declined them all would pass every other test
 static const int ANSWERED_MIN = 12, ANSWERED_MIN_QUICK = 9;
 
 struct Case {
@@ -469,7 +407,7 @@ struct Case {
   long m;
   int n;
   double rho;
-  bool taken;      // the first kind: a factor of the routine must be good and must be taken; without one the loop's is tested
+  bool taken;      // the first kind: the loop's factor is tested, also spoilt; a factor of the routine must be good and accepted
   bool medium;     // left out with --quick
   std::function<std::vector<dd>()> make;
 };
@@ -500,7 +438,6 @@ static std::vector<Case> make_cases() {
   taken("rows 2^+-20, columns leaning to 2^-37, 2500 x 259", 2500, 259, 0, true, [] { return graded(2500, 259, 20, 37, 20); });
   taken("rows 2^+-15, columns leaning to 2^-23, 4099 x 131", 4099, 131, 0, true, [] { return graded(4099, 131, 15, 23, 21); });
   taken("rows 2^+-10, columns leaning to 2^-42, 3000 x 180", 3000, 180, 0, true, [] { return graded(3000, 180, 10, 42, 22); });
-  // (the smallest that the solver asks the routine for: 32 unknowns, 4 rows for each)
   taken("rows 2^+-10, columns leaning to 2^-12, 128 x 32", 128, 32, 0, false, [] { return graded(128, 32, 10, 12, 23); });
   taken("rows 2^+-12, columns leaning to 2^-16, 1000 x 250", 1000, 250, 0, false, [] { return graded(1000, 250, 12, 16, 24); });
   // ---- the same kind with columns that lean less: the routine gives a factor for each of these ----
@@ -752,7 +689,7 @@ int main(int argc, char** argv) {
     for (int q = 0; q < NSEEN; ++q) {
       const double b = SEEN_BITS[q];
       const double bound = b < 0 ? 0.0 : std::min(1.0, std::ldexp(1.0, 4 - 2 * (int)b));
-      // (the test: within the bound where the bound allows 20 trials or more to pass; none from 2^12 on)
+      // tested where the bound allows 20 or more of the trials to pass; none may pass at order one or from 2^12 on
       const bool within = (b < 0 || b >= 12) ? seen[q].accepted == 0 : (bound * (double)seen[q].trials < 20.0 || (double)seen[q].accepted <= bound * (double)seen[q].trials);
       if (!within) curve_ok = false;
       char label[32];
@@ -819,7 +756,6 @@ int main(int argc, char** argv) {
     all_asked.add(t.asked); all_other.add(t.other);
     if (t.unsafe) ++nfail;
   }
-  // (what the rule of the check does and does not do, in one place: for the README and for whoever replaces the routine)
   printf("the three families together: for the %ld matrices that the solver asks the routine for: %s.\n"
          "    For the %ld that it leaves to the loop, had it asked: %s.\n", all_asked.n, all_asked.text().c_str(), all_other.n, all_other.text().c_str());
   if (hf) fclose(hf);

@@ -97,7 +97,7 @@ def build(seed, n=10):
                 R[i][d + j] = -im
         return R
 
-    # boundedness: every pair of variables in a disc of radius 3
+    # boundedness: |y_k + i y_(k+1 mod n)| <= 3 for every even k
     for k in range(0, n, 2):
         j = (k + 1) % n
         s = [(Fr(0), Fr(0))] * n
@@ -229,7 +229,7 @@ def substitute(n, obj, blocks, eqs):
 def write_pmp(path, nf, obj_r, blocks_r):
     """SDPB matrix file: variables z = (y_free..., 1); maximise obj.z; sum_k z_k M_k >= 0"""
     def s(x):
-        # exact decimal expansion is not available for general rationals: 60 digits are ample here
+        # the substitution makes rationals without a decimal expansion that ends: format_fr cuts them at 90 places
         return format_fr(x)
 
     out = {"objective": [s(x) for x in obj_r[1:]] + [s(obj_r[0])],
@@ -261,7 +261,6 @@ def main():
                     help="the directory of pmp2sdp and sdpb (default: the environment variable SCONE_SDPB_DIR, or else the search path)")
     ap.add_argument("--keep", action="store_true")
     a = ap.parse_args()
-    # SDPB's programs: in the directory that was named, or on the search path
     where = (lambda name: shutil.which(name, path=a.sdpb_dir)) if a.sdpb_dir else shutil.which
     pmp2sdp, sdpb = where("pmp2sdp"), where("sdpb")
     if not pmp2sdp or not sdpb:
@@ -281,13 +280,11 @@ def main():
         nf, obj_r, blocks_r = substitute(n, obj, blocks, eqs)
         jpath = os.path.join(out, f"seed{seed}.json")
         write_pmp(jpath, nf, obj_r, blocks_r)
-        # scone on the native file
         r1 = subprocess.run([a.scone, "--cone", cpath, "--out", os.path.join(out, f"seed{seed}_scone"), "--quiet", "--threads", "2",
                              "--gap", "1e-14"], capture_output=True, text=True)
         m = re.search(r"bound: b\.y\s+=\s+(\S+)", r1.stdout)
         v_scone = float(m.group(1)) if m else float("nan")
         feas = re.search(r"(\d+) of (\d+) constraints violated", r1.stdout)
-        # SDPB on the matrix file
         sdp, ck, so = (os.path.join(out, f"seed{seed}_{x}") for x in ("sdp", "ck", "sdpb"))
         for d in (sdp, ck, so):
             shutil.rmtree(d, ignore_errors=True)

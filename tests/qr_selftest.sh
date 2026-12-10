@@ -1,21 +1,6 @@
 #!/bin/bash
-# Build and run the self-test of the QR route (tests/qr_selftest.cpp): the fast routine for the triangular
-# factor (src/qr_precond.hpp) and the solver's check of it (src/qr_check.hpp), and compare the hashes it
-# prints with tests/qr_selftest.expected.
-#
-#   tests/qr_selftest.sh [--quick]         Apple clang on macOS, g++ on Linux (flags as in the Makefile)
-#   CXX=g++-15 tests/qr_selftest.sh        another compiler; GCC gets -ffp-contract=off
-#   tests/qr_selftest.sh --update          rewrite tests/qr_selftest.expected from this run (full run only):
-#                                          needed after a change of src/qr_precond.hpp, whose factors then
-#                                          have other last bits, or of the rule of src/qr_check.hpp
-#
-# Environment:
-#   CXX, ARCH        compiler and CPU flag (default: the native CPU)
-#   EXTRA            more compiler flags
-#   OMP_NUM_THREADS  threads that really run; the routine is run on 1, 2, 3, 4 and all of them
-#
-# The binary and the hashes of the run go to build/tests/.  Exit status 0: every case passes and every
-# hash is the expected one, i.e. this build computes, bit for bit, what the reference build computed.
+# Build and run the self-test of the QR route (tests/qr_selftest.cpp) and compare the hashes it prints with
+# tests/qr_selftest.expected.  tests/qr_selftest.sh [--quick] [--update]; docs/DEVELOPING.md, "The tests".
 set -e
 dir=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$dir")
@@ -53,7 +38,7 @@ tag=$(basename "$CXX")
 out="$root/build/tests/qr_selftest_$tag"
 hashes="$out.hashes"
 expected="$dir/qr_selftest.expected"
-# (the command as an array of words: the folder of the tree may have a blank in its path)
+# (an array of words: the path of the tree may hold a blank)
 cmd=("$CXX" -std=c++17 -O3 $ARCH -Wall -Wno-unknown-pragmas $OMP $EXTRA -o "$out" "$dir/qr_selftest.cpp" $LIBS)
 echo "${cmd[*]}"
 "${cmd[@]}"

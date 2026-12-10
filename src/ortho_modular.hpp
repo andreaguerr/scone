@@ -1,80 +1,5 @@
-// The one-time change of variables of scone through exact integer matrix products modulo 24-bit
-// primes (double-precision kernels).
-//
-//   bool ortho_modular::orthonormalise(std::vector<Mp>& A, long m, int n, std::vector<Mp>& T,
-//                                      const Call& call, Result& res);
-//
-//   A: m x n, column-major, MPFR numbers of any precisions (the constraint rows).
-//   T: n x n, row-major, all zeros on entry.
-//
-// It returns true, and then A holds Q = A T and T is upper triangular with a positive diagonal, the
-// columns of Q being orthonormal; or it returns false, and then NOTHING has been written to A or to
-// T and res.why says in a few words why the result could not be certified.  The caller keeps its
-// own orthogonalisation for that case (pmp::precondition in src/pmp.hpp: modified Gram-Schmidt,
-// which has the rank test and the messages that name the offending variable).
-//
-// What a true return certifies (ROW_BITS, ORTH_BITS below):
-//   - every entry of row i of Q is within 2^-261 |q_i| of the exact product of the A that was given
-//     with the T that is returned, |q_i| being the norm of that row of Q;
-//   - Q^T Q = 1 to 2^-41 entry by entry, as far as a product in double precision shows (it comes
-//     out at 2^-50 to 2^-52 there, and at 2^-70 when measured at high precision);
-//   - diag(T) > 0, T upper triangular, and max_k log2(|a_k| T_kk) <= call.max_depth.
-// T has 72 bits after the binary point of its largest entries (relative to the column scales):
-// it is the inverse Cholesky factor of A^T A to 2^-44 or so, not to the precision of the data.
-// That is what the solver needs: any well-conditioned basis will do, as long as Q is the product
-// of the rows with the T that is kept.
-//
-// Outline (all quantities are fixed-point integers, base 2^24):
-//   0. scan      column scales 2^cs[k] (norms in (1/2, 1]) and row sizes 2^rs[i].
-//   1. sketch    B = S A, S a sparse sign matrix with 2n+64 rows; Gram matrix of B exactly;
-//                T1 = inverse Cholesky factor of it in fixed point, with as many bits as the
-//                size of T1 turns out to need (found by trying: this is where the depth of
-//                the cancellation is measured).  A T1 is well conditioned.
-//   2. refine    Y = A T1 to 72 bits absolute (exact product, leading digits only), its Gram
-//                matrix exactly, T2 = inverse Cholesky factor, T = T1 T2 rounded to 72 bits.
-//   3. product   Q = A T: exact integer product row block by row block, each row scaled by
-//                its own power of two, reconstruction of the leading digits only.
-//   4. checks    every row of Q against a random combination of the columns computed with
-//                more primes (wrap-around of the reconstruction), and Q^T Q = 1 in double
-//                precision.  Only then are T and Q written.
-//
-// docs/HOW_IT_WORKS.md, in its section on the change of variables, says where this routine stands
-// in the solver.  How it behaves as a part of it:
-//   - it has no fallback of its own: where it cannot certify its result it returns false, and
-//     the caller's Gram-Schmidt does the work;
-//   - the reason for giving up goes to res.why (with ORTHO_VERBOSE it is printed on stderr as
-//     well); no case gives up without one;
-//   - every call starts from the default options, with an empty buffer pool and cleared profile
-//     counters: the routine may be called any number of times in a process, one call at a time;
-//   - m < n is refused at once;
-//   - the cancellation depth max_k log2(|a_k| T_kk) is computed from the scan and from T before
-//     anything is written, reported in res.depth, and the routine gives up if it exceeds
-//     call.max_depth (the caller's rank test: what the precision of the data can resolve);
-//   - ORTHO_FAIL_LATE is a testing knob (see below).
-//
-// Limits.  Entries of T up to about 2^490 relative to the column scales for matrices of the
-// size of the solver's problems (128 primes; a 4 x 3 matrix went to 2^565, one at 2^648 did
-// not); beyond that it returns false after having tried.  Memory: about 52 bytes per entry of
-// A until the checks have passed, 8 bytes x primes x n^2 for the Gram matrix of the sketch
-// (about 50 primes) and for the packed T, 50 MB of buffers per thread: the peak of a
-// 14,987 x 815 problem was 4.2 GB on 4 threads, its input included.  An internal inconsistency (none was ever seen) or an
-// allocation that fails ends the process with a message that starts with "ortho_modular:".
-// The code reads MPFR mantissas through _mpfr_d and builds results with mpz_roinit_n.
-//
-// Environment variables, for testing (read at each call; none is needed in normal use):
-//   ORTHO_VERBOSE=1   stage times (wall and CPU), sizes, primes, kernel throughput on stderr
-//                     (the solver's --verbose sets this)
-//   ORTHO_MB          rows per block of the products with A  [96 on aarch64, 192 elsewhere;
-//                     lowered to m / (4 threads)]
-//   ORTHO_R0          small rows are assumed to cancel down to 2^R0 times their size  [40]
-//   ORTHO_ZETA        non-zeros of the sketch per row of A  [4]
-//   ORTHO_FY          digits (24 bits) of A T1 after the point in the refinement  [3]
-//   ORTHO_B1, ORTHO_SROWS   force the redo path of the refinement, a poor sketch
-//   ORTHO_FALLBACK=1  give up at once
-//   ORTHO_FAIL_LATE=1 give up at the last moment, after all the work and all the checks, just
-//                     before T and Q would be written: shows that a failed call leaves its input
-//                     untouched
-// Compile-time: MM_MR, MM_NR, MM_NB (src/modmat.hpp).
+// The one-time change of variables of scone, Q = A T with orthonormal columns, through exact integer products modulo
+// 24-bit primes (src/modmat.hpp).  The entry point is orthonormalise(), at the end of this file.
 #pragma once
 #include <omp.h>
 #include <time.h>
@@ -84,7 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <new>   // [keep-beyond] std::bad_alloc, for the count (structural_zeros)
+#include <new>   // std::bad_alloc (structural_zeros)
 #include <string>
 #include <vector>
 #include "mp.hpp"
@@ -93,22 +18,16 @@
 namespace ortho_modular {
 using namespace modmat;
 
-// What this file takes for granted about the machine, as src/modmat.hpp does, checked when it is
-// compiled: scan() reads the leading limb of an MPFR mantissa as a number of 64 bits; make_sketch()
-// sums digits in longs to more than 32 bits; the carries of the balanced digits shift negative
-// numbers to the right, in long and in int64_t, and expect the sign to be kept.  (These assertions
-// add no code.)
+// What this file takes for granted about the machine, checked when it is compiled.  It also reads MPFR mantissas
+// through _mpfr_d, laid out as src/modmat.hpp says.
 static_assert(GMP_NUMB_BITS == 64 && sizeof(mp_limb_t) == 8,
               "ortho_modular.hpp reads the leading limb of an MPFR mantissa as 64 bits (scan): it needs a GMP with 64-bit limbs and no nail bits");
 static_assert(sizeof(long) == 8, "ortho_modular.hpp uses long as a 64-bit integer (make_sketch, the bit counts): it needs a target where long has 64 bits");
 static_assert((-1L >> 1) == -1L && (int64_t(-1) >> 1) == int64_t(-1),
               "ortho_modular.hpp takes the carries of balanced digits by shifting negative numbers to the right: the shift must keep the sign (an arithmetic shift)");
 
-// What a successful call certifies.  In the product (stage 3) row i of A is cut to an integer of
-// BA = LT + GUARD_BITS bits, 2^LT being twice the largest column 1-norm of the integer T.  The
-// cut costs less than 2^LT units of the product, the digits that are dropped at most 2^(LT+1)
-// (and 2^-17 of that for the carries not formed), while the row of Q has a norm of at least
-// 2^(BA + 71) units: 3 x 2^LT / 2^(LT + GUARD_BITS + 71) < 2^-(GUARD_BITS + 69).
+// Stage 3 cuts row i of A to BA = LT + GUARD_BITS bits, 2^LT >= twice the largest column 1-norm of the integer T: the
+// cut and the dropped digits cost < 3 x 2^LT units, and the row has a norm >= 2^(BA + 24 fT - 1) units, fT >= 3.
 enum {
   GUARD_BITS = 192,
   ROW_BITS = GUARD_BITS + 69,   // 261: each entry of row i of Q is within 2^-ROW_BITS |q_i| of (A T)_i
@@ -118,21 +37,12 @@ enum {
 struct Call {
   bool verbose = false;       // stage times and sizes on stderr (as ORTHO_VERBOSE=1)
   double max_depth = 1e300;   // give up, writing nothing, if max_k log2(|a_k| T_kk) exceeds this
-  // [keep-beyond]
-  // Two things that a caller can ask for; with neither, every statement that runs is one that the routine always had.
-  // zeros: count the entries of T that must be zero and are not (structural_zeros below).  The count reads the zeros of
-  // A and the digits of T and writes nothing but Result::zeros_must, zeros_lost and zeros_seconds: T and Q are, bit
-  // for bit, what they are without it.  zeros_fail (a test): the count ends as it does when it finds no memory.
-  // t_digits: the digits of 24 bits that T keeps after the binary point (relative to the column scales).  3, the 72
-  // bits of the header, is what the routine always did.  A caller that needs columns closer to orthonormal than 2^-70
-  // asks for more (4 to 6): the refinement then carries A T1 with as many digits (ORTHO_FY, unless the environment sets
-  // it), T is rounded there, and the product A T takes the primes that the longer T needs.  What a true return
-  // certifies does not change: the bound on the rows is 3 x 2^LT / 2^(LT + GUARD_BITS + 24 t_digits - 1), which is
-  // below 2^-ROW_BITS for every t_digits >= 3, and the checks of stage 4 are made on the T and the Q of that call.
+  // zeros: count the entries of T that must be zero and are not (structural_zeros); T and Q stay the same bit for bit.
+  // zeros_fail, a test: the count fails as it does without memory.  t_digits: the 24-bit digits of T after the point
+  // (3 by default, at most 6); more give columns closer to orthonormal, with the same certified bounds.
   bool zeros = false;
   bool zeros_fail = false;
   int t_digits = 3;
-  // [keep-beyond]
 };
 struct Result {
   bool ok = false;
@@ -140,12 +50,11 @@ struct Result {
   double depth = 0;           // max_k log2(|a_k| T_kk), |a_k| the norm of column k of A (set when T was found)
   double seconds = 0;         // wall-clock time of the call
   int rows_per_block = 0;     // the block size that was used (ORTHO_MB or its default)
-  // [keep-beyond] (set only where Call::zeros or Call::t_digits asks: see there)
+  // set only where Call::zeros or Call::t_digits asks
   long zeros_must = 0;        // entries of T above its diagonal that must be zero (-1: there was no memory for the count)
   long zeros_lost = 0;        // of them, those that are not zero in the T of this call (-1: there was no memory for the count)
   double zeros_seconds = 0;   // the time of that count
   int t_digits = 3;           // the digits after the binary point that T was given
-  // [keep-beyond]
 };
 
 // ---- tunables (environment variables override) ------------------------------------------------
@@ -159,7 +68,7 @@ struct Opt {
   int zeta = 4;       // ORTHO_ZETA: non-zeros of the sketch per row of A
   int R0 = 40;        // ORTHO_R0: rows are assumed to cancel down to 2^R0 times their size (checked)
   int fY = 3;         // ORTHO_FY: digits (24 bits) after the point of A T1 in the refinement
-  int fT = 3;         // [keep-beyond] digits (24 bits) after the point of T (Call::t_digits)
+  int fT = 3;         // digits (24 bits) after the point of T (Call::t_digits)
   int force_fallback = 0;   // ORTHO_FALLBACK=1: give up at once (testing)
   int fail_late = 0;        // ORTHO_FAIL_LATE=1: give up just before the outputs are written (testing)
   int B1 = 3;         // ORTHO_B1: |A T1| < 2^B1 assumed in the refinement (testing: negative values force the redo path)
@@ -186,8 +95,7 @@ static void why(const char* fmt, ...) {
   g_why = buf;
   ORTHO_VLOG("  gives up: %s\n", buf);
 }
-// wall-clock and process CPU time: on a busy machine only the second one says how much work a
-// stage is
+// wall-clock and process CPU time (on a busy machine only the second says how much work a stage is)
 struct Tick {
   double w, c;
 };
@@ -564,7 +472,7 @@ static long run_blocks(Prod& pr, std::vector<Blk>& blks) {
   pr.t_conv += tc; pr.t_kern += tk; pr.t_crt += tr; pr.t_sink += ts; pr.flops += fl;
   return nbad_total;
 }
-// Rows grouped by (P, Pchk) into blocks of at most MB rows; `order` lists the rows class by class.
+// Rows grouped by (P, Pchk) into blocks of at most MB rows.
 static void make_blocks(const std::vector<long>& rows, const std::vector<int>& P, const std::vector<int>& Pchk, int MB, std::vector<Blk>& blks) {
   std::vector<long> ord(rows.size());
   for (size_t q = 0; q < ord.size(); ++q) ord[q] = (long)q;
@@ -585,7 +493,7 @@ static void make_blocks(const std::vector<long>& rows, const std::vector<int>& P
   }
 }
 
-// [T | w]: w = T v with the integer multipliers v (exact).  Returns ceil(log2(sum_k |w_k|)).
+// [T | w]: w = T v with the integer multipliers v (exact).  Returns ceil(log2(sum_k |w_k|)) + 1, 0 if w = 0.
 static long append_check_column(const DM& T, const std::vector<int64_t>& v, DM& Tw) {
   const long n = T.r;
   const int nd = T.nd + 4;
@@ -625,7 +533,6 @@ static void check_multipliers(int n, uint64_t seed, std::vector<int64_t>& v, int
   uint64_t st = seed;
   for (int l = 0; l < n; ++l) v[l] = 1 + (int64_t)(splitmix(st) % ((1ull << vbits) - 1));
 }
-// Blocks for the rows flagged bad, with the primes that need no assumption.
 static long collect_bad(const std::vector<Blk>& blks, std::vector<long>& rr) {
   long nb = 0;
   for (const Blk& b : blks)
@@ -639,20 +546,17 @@ struct Stats {
   double t1bits = 0, t2bits = 0, t_sketch = 0;
   Tick t_stage1{0, 0}, t_stage2{0, 0};
 };
-// Stages 1 and 2: the triangular matrix T (72 bits after the point, columns of A scaled by
-// 2^cs) such that A T has orthonormal columns to about 2^-45.
-// Returns 0: found;  1: not with this sketch (a larger one is tried once);  2: dependent
-// columns, or beyond the limits of the routine.
+// Stages 1 and 2: T (24 fT bits after the point, 72 by default, for the columns of A scaled by 2^cs) such that A T
+// has orthonormal columns to 2^-44.  Returns 0: found; 1: not with this sketch (a larger one is tried once);
+// 2: dependent columns, or beyond the limits of the routine.
 static int find_T(const Mp* A, long m, int n, const Scan& sc, long srows, uint64_t seed, DM& T, Stats& stt) {
   const double lg2n = std::log2((double)std::max(n, 2));
   const int lgn = ceil_log2((unsigned long)n);
   const Tick Ta = tick();
 
   // ---- 1. sketch and its inverse Cholesky factor ----
-  // Precisions tried for the factorisation (digits of 24 bits after the point): T1 with entries
-  // up to 2^u needs about 2u + 2 log2(n) + 18 bits.  The sketch and its Gram matrix are formed
-  // for a whole tier at once.  An attempt that runs out of precision stops at the first block
-  // where T1 outgrows its digits: early when the first columns already carry the full depth.
+  // Precisions tried (digits of 24 bits after the point): T1 with entries up to 2^u needs about 2u + 2 log2(n) + 18
+  // bits.  The sketch and its Gram matrix are formed once for a whole tier.
   DM T1;
   {
     const int ladder[] = {12, 16, 20, 24, 28, 32, 37, 42, 46, 50};   // beyond 46 digits or so the products need more than NPMAX primes
@@ -811,19 +715,16 @@ static int find_T(const Mp* A, long m, int n, const Scan& sc, long srows, uint64
     ORTHO_VLOG("  Gram of A T1 %.3f s (cpu %.3f); its factor %.3f s (cpu %.3f); |T2|_1 = 2^%.1f, largest entry of G2 2^%.1f; orthonormality bound 2^%.1f\n", (tc - tb).w, (tc - tb).c,
          (td - tc).w, (td - tc).c, stt.t2bits, ymax2, cert);
     if (cert > -44) { why("refinement not accurate enough (bound 2^%.1f; poor sketch)", cert); return 1; }
-    // T = T1r T2 rounded to 72 bits after the point (T1r: exactly the matrix used for Y)
-    // [keep-beyond] (Or to 24 fT bits, where the caller asked for more than the 72 with Call::t_digits: the product has
-    // 1 + f2 digits after the point, and fT is never above that.  Without such a call g_opt.fT is 3, and the two
-    // statements of the else branch are the two that always stood here.)
+    // T = T1r T2 (T1r: exactly the matrix used for Y), rounded to fT digits after the point, 3 (72 bits) by default;
+    // the product has 1 + f2 digits after the point, and fT is never above that.
     if (g_opt.fT > 3) {
       const int fT = std::min(g_opt.fT, 1 + f2);
       if (!dm_mul(T1r, T2, true, 1 + f2 - fT, T, true)) { why("too many primes in the refinement (T = T1 T2)"); return 2; }
       dm_set_frac(T, fT);
     } else {
-    // [keep-beyond]
     if (!dm_mul(T1r, T2, true, 1 + f2 - 3, T, true)) { why("too many primes in the refinement (T = T1 T2)"); return 2; }
     dm_set_frac(T, 3);
-    }   // [keep-beyond]
+    }
 #pragma omp parallel for schedule(dynamic, 16)
     for (long l = 0; l < n; ++l)   // exact zeros below the diagonal
       for (long k = l + 1; k < n; ++k) memset(T.e(k, l), 0, sizeof(dig) * T.nd);
@@ -835,20 +736,10 @@ static int find_T(const Mp* A, long m, int n, const Scan& sc, long srows, uint64
   return 0;
 }
 
-// [keep-beyond]
-// The zeros that the triangular matrix must have, counted (Call::zeros).  Which entries of A are exactly zero is all
-// that is read of A.  Gram-Schmidt on the columns of A, in exact arithmetic, takes column k out of a later column j
-// only if the two have a row in common at that moment, and column j then gains the rows of column k.  Followed on the
-// patterns alone (one bit per row and column) this gives, for every column k, the first later column that it reaches,
-// parent[k]; and the entry (k, l) of the inverse triangular factor T, k < l, can differ from zero only if l is
-// reached from k along parent, parent of parent, and so on.  Every other entry of the exact T is zero whatever the
-// numbers of A are: such an entry "must be zero".  The T of this routine is the exact one to the bits that it keeps
-// only, and has there what its rounding leaves, +-2^-72 of the column (or zero, where the rounding took it): every such
-// entry puts a number of that size where the rows Q = A T, formed in exact arithmetic, have an exact zero.
-// The function reads the zeros of A and the digits of T, and writes its own arrays and its results: neither A nor T is
-// changed.  Returns the number of entries of T above the diagonal that must be zero; *lost: how many of them are not
-// zero in T.  Without memory for its arrays (n m / 8 + n^2 bytes), or with `fail` (a test of that case), it returns
-// -1 and *lost is -1: the caller then knows nothing of these zeros, and takes that for a count that is not zero.
+// The entries of T above its diagonal that must be zero, from the zeros of A alone: Gram-Schmidt in exact arithmetic
+// takes column k out of a later column only if the two share a row, and the later one then gains the rows of k;
+// (k, l) can be non-zero only if l is reached from k along parent[].  Returns their number and *lost, how many are
+// not zero in T; -1 and -1 without memory (n m / 8 + n^2 bytes) or with `fail`.  Reads A and T and changes neither.
 static long structural_zeros(const Mp* A, const long m, const int n, const DM& T, const bool fail, long* lost, double* seconds) {
   const double t0 = omp_get_wtime();
   const long W = (m + 63) / 64;
@@ -903,7 +794,6 @@ static long structural_zeros(const Mp* A, const long m, const int n, const DM& T
   *seconds = omp_get_wtime() - t0;
   return must;
 }
-// [keep-beyond]
 
 // Returns false (leaving A and T untouched) if something could not be certified.
 static bool attempt(std::vector<Mp>& Av, long m, int n, std::vector<Mp>& Tv, const Call& call, Result& res) {
@@ -931,8 +821,6 @@ static bool attempt(std::vector<Mp>& Av, long m, int n, std::vector<Mp>& Tv, con
     }
     if (status != 0) return false;
   }
-  // [keep-beyond] (the count, where the caller asks for it: T is found and nothing is computed from it yet.  It reads
-  // A and T and writes three members of the result.)
   if (call.zeros) res.zeros_must = structural_zeros(A, m, n, T, call.zeros_fail, &res.zeros_lost, &res.zeros_seconds);
   // The cancellation depth max_k log2(|a_k| T_kk), from the three leading digits of the diagonal:
   // T_kk = (digits of T) 2^(24 T.lo + cs[k]).  (A diagonal entry that is not positive is left to
@@ -957,13 +845,7 @@ static bool attempt(std::vector<Mp>& Av, long m, int n, std::vector<Mp>& Tv, con
   const Tick T3s = tick();
 
   // ---- 3. Q = A T ----
-  // Integers: T 2^72 (digits of T), rows trunc(A_i 2^(cs + E_i)) with BA bits, product
-  // Q_i 2^(E_i + 72).  The truncation of A costs sum_k |T_kl| < 2^LT units, the digits dropped
-  // below 2^(24 cut) at most 2^(LT+1); the row has norm at least 2^(rs_i - 1), that is
-  // 2^(BA + 71) units: BA = LT + 192 leaves 2^-261.
-  // [keep-beyond] (With fT digits of T after the point in the place of 3 (Call::t_digits) the integers are T 2^(24 fT),
-  // the product is Q_i 2^(E_i + 24 fT) and the row has a norm of 2^(BA + 24 fT - 1) units at least: the same bound with
-  // 24 (fT - 3) bits to spare.  No statement below names the 72: each reads T.lo.)
+  // Integers: T 2^(24 fT), rows trunc(A_i 2^(cs + E_i)) of BA bits, product Q_i 2^(E_i + 24 fT): see GUARD_BITS.
   const long LT = (long)std::ceil(dm_col1_log2(T) + 1e-9) + 1;
   const int fT = -T.lo;
   const long BA = LT + GUARD_BITS;
@@ -1042,7 +924,6 @@ static bool attempt(std::vector<Mp>& Av, long m, int n, std::vector<Mp>& Tv, con
   long nbad = run_blocks(pr, blks_a);
   bool distrust = false;
   if (!rows_b.empty()) {
-    // failures among the sample
     long ns = 0, nf = 0;
     for (const Blk& b : blks_a)
       for (size_t r = 0; r < b.rows.size(); ++r)
@@ -1085,7 +966,7 @@ static bool attempt(std::vector<Mp>& Av, long m, int n, std::vector<Mp>& Tv, con
     }
   ORTHO_VLOG("  |Q^T Q - 1| = 2^%.1f (double precision)\n", worst > 0 ? std::log2(worst) : -999.0);
   if (!(worst <= std::ldexp(1.0, -41))) { why("orthonormality check failed (2^%.1f)", std::log2(worst)); return false; }
-  for (long k = 0; k < n; ++k) {   // diagonal of T
+  for (long k = 0; k < n; ++k) {
     const dig* x = T.e(k, k);
     int q = T.nd - 1;
     while (q >= 0 && x[q] == 0) --q;
@@ -1127,9 +1008,10 @@ static bool attempt(std::vector<Mp>& Av, long m, int n, std::vector<Mp>& Tv, con
   return true;
 }
 
-// A (m x n, column-major) -> Q = A T in place, T (n x n, row-major, zeros on entry) upper
-// triangular with a positive diagonal.  Returns false, with A and T untouched and res.why set, if
-// the result cannot be certified.  One call at a time; any number of calls in a process.
+// A (m x n, column-major) -> Q = A T in place, T (n x n, row-major, zeros on entry) upper triangular with a positive
+// diagonal.  Returns false, with A and T untouched and res.why set, if the result cannot be certified.  T is the
+// inverse Cholesky factor of A^T A to 2^-44, not to the precision of the data: any well-conditioned T will do, as Q
+// is the product of the rows with the T that is kept.  One call at a time; any number of calls in a process.
 inline bool orthonormalise(std::vector<Mp>& A, long m, int n, std::vector<Mp>& T, const Call& call, Result& res) {
   const double t0 = omp_get_wtime();
   res = Result();
@@ -1155,17 +1037,15 @@ inline bool orthonormalise(std::vector<Mp>& A, long m, int n, std::vector<Mp>& T
   if (g_opt.MB < MR) g_opt.MB = MR;
   g_opt.MB = (int)roundup(g_opt.MB, MR);
   if (g_opt.zeta < 1) g_opt.zeta = 1;
-  // [keep-beyond] (the digits of T that the caller asks for, where it asks for more than the 3 that the routine always
-  // kept: Call::t_digits.  The refinement follows them unless ORTHO_FY sets its own digits.)
+  // Call::t_digits: more digits of T (at most 6); the refinement follows them unless ORTHO_FY sets its own.
   if (call.t_digits > 3) {
     g_opt.fT = call.t_digits > 6 ? 6 : call.t_digits;
     if (!getenv("ORTHO_FY")) g_opt.fY = g_opt.fT;
   }
-  // [keep-beyond]
   if (g_opt.fY < 2) g_opt.fY = 2;
   if (g_opt.fY > 6) g_opt.fY = 6;
   res.rows_per_block = g_opt.MB;
-  if (g_opt.fT > 3) res.t_digits = std::min(g_opt.fT, 1 + std::max(2 * g_opt.fY - 1, 4));   // [keep-beyond] (as find_T rounds T)
+  if (g_opt.fT > 3) res.t_digits = std::min(g_opt.fT, 1 + std::max(2 * g_opt.fY - 1, 4));   // as find_T rounds T
   bool ok = false;
   if (m <= 0 || n <= 0) why("an empty matrix");
   else if ((size_t)m * (size_t)n != A.size() || (size_t)n * (size_t)n != T.size()) why("the sizes of the arguments do not fit");

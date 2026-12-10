@@ -57,20 +57,29 @@ without a distance), "certificate" (what decides that a run ends as solved), "fi
 to the numbers of the file), "sdpb folder" (the output folder in SDPB's layout), "the QR route", "command line",
 "bounds" (the two printed bounds against optima that are known exactly) and "second attempt" (a matrix file whose
 first run ends without a certificate after its reader took blocks for bounding that leave directions of the variables
-unseen: the file is solved a second time, with no block taken for bounding).
+unseen: the file is solved a second time, with no block taken for bounding).  That group reads every matrix file with
+--metric unitarity, the inner product over the rows of the bounding blocks, behind which this second attempt comes.
 Then comes "larger starts" (a path from the generic start that ends without a solved result after it has
 shown the sign of a solution far from the start: the generic start is made again with a larger starting slack).
 The group "several threads" follows (threads that end the program at the same moment inside the first change of
-variables on a matrix file: the second attempt begins all the same).
-The last group is "kept beyond" (the exact products of the change of variables kept beyond their first limit, with 72
+variables on a matrix file: the second attempt begins all the same; also under --metric unitarity).
+Then "kept beyond" (the exact products of the change of variables kept beyond their first limit, with 72
 bits or with 120, and the second attempt behind them).
+The last group is "metric all" (the default reading of a matrix file whose reader takes some of its blocks for bounding
+and not all: the inner product over all rows, the bounding blocks in the frame in which they bound the unknowns; and
+behind a run on such a file that does not end with a certificate, the net: the same command line as --metric unitarity
+runs it, with the second attempt of the group "second attempt" where that run makes one).
 
-Three groups have cases on large files that are not part of the tests.  They run when an environment variable says
+A run on a matrix file can print more than one report, and its result is the last one ("the reports of one run",
+below).
+
+Four groups have cases on large files that are not part of the tests.  They run when an environment variable says
 where the files are; otherwise the summary says in one line how many cases were not run:
 
     SCONE_TEST_PAIR_PROBLEM   the folder of a large problem with a pair of opposite inequalities (opposite_records)
     SCONE_SDPB_REF_PMP        the directories of three large matrix files (the comment above SDPB_REF)
-    SCONE_TEST_MIXED9         the mixed-correlator matrix file on a grid of 9 points (the comment above several_threads)
+    SCONE_TEST_MIXED9         the mixed-correlator matrix file on a grid of 9 points (the comment above several_threads;
+                              the group "metric all" runs it in full under both values of --metric)
 
 The group "larger starts" has 15 cases on one file of 4.5 MB, tests/data/larger_starts/far_solution.cone.  They
 run when that file is there, or when SCONE_TEST_FAR_SOLUTION names the file in another place; otherwise the summary
@@ -90,7 +99,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCONE = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "build", "scone")
 CHECKER = os.path.join(ROOT, "tools", "check_cone.py")
 OUT = os.path.join(ROOT, "build", "tests")
-TEST_ARGS = shlex.split(os.environ.get("SCONE_TEST_ARGS", ""))   # added to every solver command line
+TEST_ARGS = shlex.split(os.environ.get("SCONE_TEST_ARGS", ""))
 
 S2 = math.sqrt(2.0)
 HEAD2 = "scone-cone-problem 2\nn 2\nobjective 1 -1 0\n"
@@ -118,7 +127,7 @@ def many_rows_problem(n=40, rows=1300):
 
 MANY_ROWS = many_rows_problem()
 
-# ---- solved: name, exact optimum, text of the problem ---------------------------------------
+# ---- solved: name, exact optimum, text of the problem (None: both from EXACT), options, a text the output must contain ----
 TOYS = [
     ("disc_shifted", 0.8,
      # max y1 on the disc |(y1 + i y2) - 0.3| <= 0.5
@@ -141,8 +150,7 @@ TOYS = [
      "scone-cone-problem 2\nn 2\nobjective 1 0 0\n"
      "Q 1 -1 0 0 0 1 0 0 1\n"),
     ("second_order_cone_slanted", 1.0 / 3.0 + 0.0,
-     # 1 - y1 - y2 >= |y1 + i y2| and y2 >= 0... max y1 + 0 y2 with y2 >= 1/3 fixed by a linear row from below:
-     # at y2 = 1/3: 2/3 - y1 >= sqrt(y1^2 + 1/9)  ->  y1 <= 1/4.  (see EXACT below)
+     # 1 - y1 - y2 >= |y1 + i y2| and y2 >= 1/3, max y1: at y2 = 1/3, 2/3 - y1 >= sqrt(y1^2 + 1/9), y1 <= 1/4 (EXACT)
      None),
     ("symmetric_3x3", 1.0 / S2,
      # [[1, y, 0], [y, 1, y], [0, y, 1]] >= 0: eigenvalues 1, 1 +- sqrt(2) y
@@ -165,7 +173,7 @@ TOYS = [
      "scone-cone-problem 2\nn 2\nobjective 1 0 0\n"
      "C 2\n0.5 0 0 0 0 0\n0 0 1 0 0 1\n0.5 0 0 0 0 0\n"),
     ("coupled_1_is_disc", 0.8,
-     # C 1 is the unit disc: |(y1 - 0.2) + i y2| <= 1 ... max y1 = 1.2; here centre 0.2: S = -0.2 + y1 + i y2
+     # C 1 is a disc: |S| <= 1 with S = -0.2 + y1 + i y2, max y1 = 1.2 (EXACT)
      None),
     ("equality", 0.8,
      # unit disc, y2 = 0.6 imposed as an equality: max y1 = 0.8
@@ -180,13 +188,11 @@ TOYS = [
      "scone-cone-problem 2\nn 3\nobjective 1 0 1 0\n"
      "D 1 0 0 1 0 0 1 0 0\nE 0 0 1 -1\nE -0.6 0 1 0\n"),
     ("linear_only", 3.0,
-     # a small linear program: max y1 + y2, y1 <= 2, y2 <= 1 + ... : y1 <= 2, y2 <= 1, y1 >= 0, y2 >= 0
+     # a small linear program: max y1 + y2 with 0 <= y1 <= 2 and 0 <= y2 <= 1
      "scone-cone-problem 2\nn 2\nobjective 1 1 0\n"
      "L 2 -1 0\nL 1 0 -1\nL 0 1 0\nL 0 0 1\n"),
-    # An amplitude near threshold, S = 1 + i T with Re T = 1e-170 y1 and Im T = 1e-340 y2 (the sizes
-    # of a spin-26 wave): unitarity is y1^2 <= 2 y2 to all the digits there are, so max y1 - y2 = 1/2.
-    # Written as D, C or Q, a final check that formed "1 + tiny" would lose the slack
-    # and report a solution that is right as violated.
+    # An amplitude near threshold, S = 1 + i T with Re T = 1e-170 y1 and Im T = 1e-340 y2, as D, C 1 and Q: unitarity is
+    # y1^2 <= 2 y2 to all the digits there are, so max y1 - y2 = 1/2 (a final check that formed 1 + tiny would lose the slack).
     ("threshold_disc", 0.5, HEAD2 + "D 1 1 0 0 1e-170 -1e-340 0\n" + BOX3),
     ("threshold_coupled_1", 0.5, HEAD2 + "C 1\n1 0 0 1e-170 -1e-340 0\n" + BOX3),
     ("threshold_cone", 0.5, HEAD2 + "Q 1 0 0 1 0 0 1e-170 -1e-340 0\n" + BOX3),
@@ -198,7 +204,6 @@ TOYS = [
      "C 2\n1 0 0 1 -1 0 0 0 0 0\n0 0 0 0 0 0 0 0 0 0\n1 0 0 0 0 0 0 1e-170 -1e-340 0\n"
      "D 3 0 0 0 0 0 0 1 0 0 1\n"),
     ("crlf_comments_blanks", 0.8,
-     # CR LF line ends, comments, an empty line and a line of blanks between the records
      "scone-cone-problem 2\r\nn 2\r\nobjective 1 0 0\r\n# the disc\r\n\r\nD 0.5 -0.3 0 1 0 0 1\r\n \t \r\n# a row that is not active\r\nL 5 -1\t0\r\n"),
 
     # ---- the elimination of the equalities ----
@@ -214,12 +219,11 @@ TOYS = [
      "scone-cone-problem 2\nn 4\nobjective 0 0 1 0 0\nD 1 0 0 0 0 0 0 1 0 0 1\n"
      "E -1" + "0" * 40 + " 3 0 0 0\nE -1" + "0" * 39 + "3 3 3 0 0\nE -1 0 1 0 0\n"),
     ("equality_residue_in_a_used_row", math.sqrt(851.0) / 30.0 + 1.0 / S2,
-     # as the first, with the residue in an equality that is itself used later: it passed the noise on
+     # as the first, with the residue in an equality that is itself used later
      "scone-cone-problem 2\nn 6\nobjective 0 0 0 1 0 1 0\nD 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0\nD 1 0 0 0 0 0 0 0 0 0 0 0 1 1 0\n"
      "E 0 1 -3 0 0 0 0\nE 0 0 3 -7 0 0 0\nE -0.7 0 0 7 0 0 0\nE 0 1 0 -7 0 1 -1\nE 0 0 0 0 0 1 -1\n"),
-    # The residue of a redundant equality taken for a pivot: an invented constraint (y3 = 0 here) and a wrong optimum,
-    # 0.8901 instead of 0.9652, with exit status 0.  The second equality is the first plus 1e-40 (y2 - y3), the third half
-    # their difference: after a cancellation of 40 digits its residue stood far above the row's own rounding.
+    # The residue of a redundant equality is no pivot: the second equality is the first plus 1e-40 (y2 - y3), the third
+    # half their difference.
     ("equality_residue_is_no_pivot", 3.0 / 14.0 + math.sqrt(113.0) / 35.0 + 1.0 / math.sqrt(5.0),
      "scone-cone-problem 2\nn 6\nobjective 3e-1 -2e-1 7e-1 5e-1 1e-1 2e-1 0\n"
      "D 2 0 0 1 0 0 1 0 0 0 0 0 0 0 0\nD 2 0 0 0 0 0 0 1 0 0 1 0 0 0 0\nD 2 0 0 0 0 0 0 0 0 0 0 1 0 0 1\n"
@@ -235,13 +239,12 @@ TOYS = [
      "E -5e-1 7e-1 3" + "0" * 39 + "1e-40 10" + "9" * 39 + "e-40 9e-1 0 0\n"
      "E 0 0 5e-41 -5e-41 0 0 0\n"),
     ("equality_residue_exact_data", 1.0,
-     # the same with numbers that are all binary: the third equality is, exactly, what rounding leaves of the second
+     # the same with numbers that are all binary: the third equality is a tiny multiple of 3 y3 + 7 y4, which the first two leave
      "scone-cone-problem 2\nn 4\nobjective 0 0 1 0 0\nD 1 0 0 0 0 0 1 1 0 0 0\nE 0 3 7 5 11\n"
      "E 0 3" + "0" * 40 + " 7" + "0" * 40 + " 5" + "0" * 39 + "3 11" + "0" * 39 + "7\n"
      "E 0 0 0 320731765211063477536864376058177825457823625612605843755432499059247836918455643040459790427121333777904510498046875e-166"
      " 748374118825814780919350210802414926068255126429413635429342497804911619476396500427739510996616445481777191162109375e-166\n"),
-    # Equalities in very different units.  A coefficient that is 2^-668 of the largest entry of its column is no noise:
-    # calling it noise would drop an independent equality, or refuse a consistent system.
+    # Equalities in very different units: a coefficient far below the largest entry of its column is no noise.
     ("equality_units_chain", 1.5,
      # y1 = 0.5; y1 + 1e-60 y2 = 1; 1e60 y2 + 1e-60 y3 = 0; 1e60 (y3 + y4) = 0: y = (1/2, 5e59, -5e179, 5e179)
      "scone-cone-problem 2\nn 6\nobjective 1 0 0 0 1 0 0\nD 1 0 0 0 0 0 0 0 0 0 0 1 0 0 1\n"
@@ -253,8 +256,8 @@ TOYS = [
     ("equality_units_row_1e202", math.sqrt(3.0) / 2.0,
      # y1 = 0.5, y1 + y2 = 1, 1e202 (y2 - y3) = 0: the "1" of the second line is no noise next to 1e202
      "scone-cone-problem 2\nn 4\nobjective 0 0 0 1 0\nD 1 0 0 0 0 0 0 1 0 0 1\nE -0.5 1 0 0 0\nE -1 1 1 0 0\nE 0 0 1e202 -1e202 0\n"),
-    # Which variable an equality is solved for.  Solving y1 + y2 + y3 = 1e20 for y1, the first one of the line,
-    # would put the feasible set 1e20 away from the origin, and the run would fail or not with the order of the variables.
+    # Which variable an equality is solved for: solved for y1, the first one of its line, y1 + y2 + y3 = 1e20 would put
+    # the feasible set 1e20 away from the origin.
     ("equality_defines_a_variable", S2,
      "scone-cone-problem 2\nn 3\nobjective 1 1 0 0\nD 1 0 0 1 0 0 1 0 0\nE -1e20 1 1 1\n"),
     ("equality_weak_coefficient", S2,
@@ -268,8 +271,7 @@ TOYS = [
      "L 1 -415e-3 -483e-3 106e-3 -186e-3 -67e-3 -112e-3\nL 1 42e-3 -134e-3 -367e-3 243e-3 -304e-3 -227e-3\n"
      "L 1 -45e-3 -486e-3 -274e-3 135e-3 -35e-3 423e-3\n"
      "E -1259773313e-16 889e-13 0 0 773e-9 -901e-13 0\nE 4411699999999623250100156e-15 0 686e-12 281e8 0 685e-5 0\n"),
-    # Two equalities that differ in the 100th digit are two equalities: y2 = y3 = 0.  (So are two that differ in the 202nd
-    # digit: optimum 1, certified at the default 768 bits; eliminated in rounded numbers, SCONE_EXACT_WORK=0, the file is refused.  See below.)
+    # Two equalities that differ in the 100th digit are two equalities: y2 = y3 = 0.
     ("equalities_differ_in_100th_digit", 1.0,
      "scone-cone-problem 2\nn 3\nobjective 1 0 1 0\nD 1 0 0 1 0 0 0 0 1\nE 0 0 1 1\nE 0 0 1 1." + "0" * 99 + "1\n"),
     ("equalities_differ_in_9th_digit_128_bits", 1.0,
@@ -286,23 +288,20 @@ TOYS = [
      "scone-cone-problem 2\nn 2\nobjective 0 1 0\nE -1 1 0\nE -2 0 1\n"),
 
     # ---- records that the equalities, or their own numbers, put on the boundary for every y ----
-    # An inequality that repeats an equality.  The substitution left 6e-232 (1 - y3) >= 0, the change of variables
-    # rescaled that to unit size, and the invented constraint y3 <= 1 gave 0.9191 for 1: exit status 0, "certified".
     ("inequality_repeats_an_equality", 1.0,
      "scone-cone-problem 2\nn 3\nobjective 1 0 0 0\nD 1 0 0 1 0 0 1 0 0\nE -0.8 -0.3 -0.7 0.8\nL -0.8 -0.3 -0.7 0.8\n",
      ["--metric", "unitarity"], "certified at high precision"),
     ("inequality_is_three_times_an_equality", (math.sqrt(1.1172) - 0.06) / 1.16,
      "scone-cone-problem 2\nn 2\nobjective 1 0 0\nD 1 0 0 1 0 0 1\nE 0.1 0.3 0.7\nL 0.3 0.9 2.1\n"),
     ("inequality_nearly_repeats_an_equality", 1.0,
-     # the inequality differs from the equality in the 225th digit of one coefficient: what the equality leaves of it is
-     # -1e-224 y2 >= 0, a half-plane.  At 1024 bits it is seen and kept (the optimum of y1 + y2 is 1, not sqrt 2); at
-     # 768 bits it is known to 16 bits and the file is refused, see below.
+     # the inequality is the equality minus 1e-225 y2: with it, the half-plane y2 <= 0, which 1024 bits see (the optimum
+     # of y1 + y2 is 1, not sqrt 2)
      "scone-cone-problem 2\nn 3\nobjective 1 1 0 0\nD 1 0 0 1 0 0 1 0 0\nE -0.8 -0.3 -0.7 0.8\nL -0.8 -0.3 -0.7" + "0" * 223 + "1 0.8\n",
      ["--prec", "1024"]),
     ("matrix_entry_repeats_an_equality", 1.0,
      # [[E, 0], [0, 1 - y2]] with E the left-hand side of the equality: the first index goes, 1 - y2 >= 0 stays
      "scone-cone-problem 2\nn 3\nobjective 1 0 0 0\nD 1 0 0 1 0 0 1 0 0\nE -0.8 -0.3 -0.7 0.8\nP 2\n-0.8 -0.3 -0.7 0.8\n0 0 0 0\n1 0 -1 0\n"),
-    # A block that the equalities make constant, on the boundary of its cone: NOT converged
+    # A block that the equalities make constant, on the boundary of its cone
     ("unitarity_pinned_to_the_circle", 2.0,
      # the equalities fix the first amplitude at 1 + i, that is S = i
      "scone-cone-problem 2\nn 4\nobjective 0 0 0 1 0\nU 1 0 0 1 0.5 0 0 0\nU 0 0 0 0 1 0 0 1\nE -1 1 0 0.5 0\nE -1 0 1 0 0\n"),
@@ -312,9 +311,9 @@ TOYS = [
     ("linear_row_pinned_to_zero", 0.8,
      "scone-cone-problem 2\nn 2\nobjective 1 0 0\nD 1 0 0 1 0 0 1\nL 0.6 0 -1\nE -0.6 0 1\n"),
     ("unitarity_fixed_to_zero", 121.0 / 425.0,
-     # two equalities say that the amplitude of the second record vanishes; this ended NOT converged at some precisions
+     # two equalities say that the amplitude of the second record vanishes
      "scone-cone-problem 2\nn 3\nobjective 0 1 0 0\nU 1 0 0 1 0 0\nU 0.3 0.2 0.1 -0.4 0.5 0.7\nE 0 0.3 0.1 0.5\nE 0 0.2 -0.4 0.7\n"),
-    # Records that do not depend on y and hold with equality: 0 >= 0, |1| <= 1, |i| <= 1, a zero matrix.  NOT converged.
+    # Records that do not depend on y and hold with equality: 0 >= 0, |1| <= 1, |i| <= 1, a zero matrix
     ("constant_linear_zero", S2, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1 0 0 1 0 0 1\nL 0 0 0\n"),
     ("constant_unitarity_zero", S2, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1 0 0 1 0 0 1\nU 0 0 0 0\n"),
     ("constant_disc_on_its_edge", S2, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1 0 0 1 0 0 1\nD 1 1 0 0 0 0 0\n"),
@@ -325,7 +324,7 @@ TOYS = [
      # [[1, 0.3], [0.3, 0.09]]: rank one in the file, and of either sign once 0.3 and 0.09 are rounded
      "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1 0 0 1 0 0 1\nP 2\n1 0 0\n0.3 0 0\n0.09 0 0\n"),
     ("unitarity_zero_version_1", 1.0, "scone-cone-problem 1\nn 1\nobjective 1 0\nL 1 -1\nU 0 0\n"),
-    # Blocks that vanish on a direction for every y and still depend on y: NOT converged, with the optimum printed
+    # Blocks that vanish on a direction for every y and still depend on y
     ("closed_channel", 1.0 + S2,
      # C 2 with S = diag(1 + i (y1 + i y2), 1): the second channel is closed
      "scone-cone-problem 2\nn 2\nobjective 1 1 0\nC 2\n1 0 0 1 -1 0\n0 0 0 0 0 0\n1 0 0 0 0 0\n"),
@@ -353,9 +352,8 @@ TOYS = [
      "scone-cone-problem 2\nn 2\nobjective 0 1 0\nD 1 0 0 1 0 0 1\nE -1 1 0\n"),
 
     # ---- the stopping test ----
-    # A residual of the multiplier equation that enters the test only multiplied by an estimated distance counts for
-    # nothing where the path starts.  With rows written at a large scale the complementarity is tiny in units of the
-    # objective, and the starting point would be reported as the optimum.
+    # With rows written at a large scale the complementarity is tiny in units of the objective: the starting point must
+    # not be reported as the optimum.
     ("rows_at_1e20_next_to_unitarity", 2.0 + 2.0 * S2,
      # the disc of radius 2 around (0, 2), y1 >= 0 and y2 >= y1 written at 1e20
      "scone-cone-problem 1\nn 2\nobjective 1 1 0\nU 0.5 0 0 0.5\nL 0 1e20 0\nL 0 -1e20 1e20\n"),
@@ -370,32 +368,23 @@ TOYS = [
     ("generic_start_is_not_the_optimum", 1.5,
      # 0 <= y <= 1.5 with the second row at 1e13, from the generic start
      "scone-cone-problem 1\nn 1\nobjective 1 0\nL 0 1\nL 1.5e13 -1e13\n", ["--no-center"]),
-    # --feas is the tolerance of that residual, and the report says what was reached
-    # (--feas is a tolerance of the rule "distance" alone; the default rule, the certificate, does not use it,
-    # so the case names the rule whose tolerance it tests)
+    # --feas, the tolerance of the residual of the multiplier equation under the rule "distance", which the case names: the
+    # report says what was reached
     ("residual_tolerance_asked", S2,
      "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1 0 0 1 0 0 1\n", ["--gap-rule", "distance", "--feas", "1e-25"], "within --feas 1.0e-25"),
     # a centring that fails is tried at the next entry of --work before the generic start
     ("centring_at_the_next_precision", 1.5,
      "scone-cone-problem 2\nn 2\nobjective 0 1 0\nU 1 0 0 1\nL 1.5e40 0 -1e40\n", [], "[mp192/dd] centred on the path"),
-    # One row at 1e30 among rows of order one: the feasible set is 1e30 long in the solver's variables, and the gap
-    # asks for a residual of 1e-43.  A mixed rung that solves its Newton systems to 24 digits whatever the residual is
-    # feeds the residual with what the solves leave undone, and would stop as exhausted at 1e-33 (NOT converged).
+    # One row at 1e30 among rows of order one: the feasible set is 1e30 long in the solver's variables
     ("one_row_at_1e30", 3.0,
      "scone-cone-problem 2\nn 2\nobjective 1 1 0\nL 2e30 -1e30 0\nL 1 0 -1\nL 0 1 0\nL 0 0 1\n"),
-    # At 1e50 the residual needed is below the last digit of 192 bits.  The mixed rung then sees a residual of zero and
-    # reports its target reached, or sees that it makes no progress and says so: which of the two depends on the last
-    # bits of its iterates (the compiler, the route of the change of variables, --schur).  Either way the gap is
-    # evaluated at high precision before the ladder is left, and a higher entry takes over: here the file is solved
-    # with such a ladder.  That the default ladder does not solve it, and that its report names a ladder which does,
-    # is tested where the report is read (ladder_and_checker below: "the ladder that the report names").
+    # At 1e50 the residual needed is below the last digit of 192 bits: whether the mixed rung reports its target reached
+    # or no progress depends on the last bits of its iterates; either way a higher entry takes over and solves the file.
     ("one_row_at_1e50_longer_ladder", 3.0,
      "scone-cone-problem 2\nn 2\nobjective 1 1 0\nL 2e50 -1e50 0\nL 1 0 -1\nL 0 1 0\nL 0 0 1\n", ["--work", "dd,mp192/dd,mp320"]),
 
     # ---- the precision ladder ----
-    # A rung that continues from the one before it and keeps that rung's s keeps its rounding, a residual at the new precision;
-    # with a tight gap the slacks would shrink faster than the residual and c + A y not come back into the cone: NOT
-    # converged with all 40 digits right.  (A linear program hidden in a coupled-channel block: optimum -2399/5960.)
+    # A linear program hidden in a coupled-channel block: optimum -2399/5960
     ("ladder_rung_becomes_feasible", -2399.0 / 5960.0,
      "scone-cone-problem 2\nn 3\nobjective -2 1.5 1 0\nC 4\n"
      "-0.558315625 0.0421546875 -0.0671609375 0.1979 0.7696078125 0.55051875 0.67070625 -0.1779125\n"
@@ -409,11 +398,8 @@ TOYS = [
      "0.4227578125 -0.17825 0.3236875 0.4550859375 0.37846875 0.8325546875 -0.414125 -0.06284375\n"
      "-0.693096875 -0.1503140625 0.8849640625 -0.3701 -1.2148921875 -0.56735625 -0.45716875 0.2359625\n",
      ["--work", "dd,mp512", "--gap", "1e-60"]),
-    # A double-double rung that does not notice that it is exhausted goes on until the multiplier leaves the
-    # cone, and the next rung cannot start from such an iterate.  Whether double-double
-    # stops in time, or goes on and gives back an earlier iterate, depends on the last bits of its iterates; here the
-    # file is solved to a gap of 1e-25 either way.  Which iterate the next rung starts from is tested on the
-    # iteration log (ladder_and_checker below: "the iterate that a rung hands on").
+    # Whether double-double stops in time, or goes on and gives back an earlier iterate, depends on the last bits of its
+    # iterates; here the file is solved to a gap of 1e-25 either way.
     ("ladder_keeps_the_best_iterate", -0.58637357086766226668984189697195829346,
      # (the optimum: a log-barrier Newton solve at 60 digits)
      "scone-cone-problem 2\nn 5\nobjective 0.798 0.211 -0.286 0.189 0.619 -0.778\n"
@@ -426,9 +412,6 @@ TOYS = [
      ["--gap", "1e-25"]),
 
     # ---- the metric of the norm-bounded blocks ----
-    # A disc that entered it by its rows as written would give a diameter of 2 eta per disc: one loose disc (never
-    # active here) would make the residual term unreachable, NOT converged with the bound right to 32 digits; from eta = 7e153
-    # the diameter, computed in double, would be infinite.  A tight disc written in large units would do the same.
     ("loose_disc_is_certified", 2.0,
      "scone-cone-problem 2\nn 2\nobjective 0 1 0\nU 1 0 0 1\nD 1e60 0 0 1 0 0 1\n", ["--metric", "unitarity"], "certified at high precision"),
     ("loose_disc_1e155_is_certified", 2.0,
@@ -441,8 +424,7 @@ TOYS = [
 
     # ---- files written at a very large or a very small scale ----
     # The unit disc as D, Q, P 2 and H 2, and a linear program, every number multiplied by 1e155 or 1e-300: the
-    # constraints do not change; with the solver's variables y times that scale the Schur complement of the
-    # rows would leave the range of a double.
+    # constraints do not change.
     ("disc_at_1e155", S2, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1e155 0e155 0e155 1e155 0e155 0e155 1e155\n",
      [], "a scale common to all constraints is removed"),
     ("cone_at_1e155", S2, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nQ 1e155 0 0 0 0 1e155 0 0 1e155\n"),
@@ -453,10 +435,10 @@ TOYS = [
     ("linear_program_at_1e300", 3.0, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nL 2e300 -1e300 0\nL 1e300 0 -1e300\nL 0 1e300 0\nL 0 0 1e300\n"),
     ("disc_at_1e155_mixed_rung", S2, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1e155 0 0 1e155 0 0 1e155\n", ["--work", "mp192/dd"]),
     ("tight_disc_in_large_units", 1.0,
-     # a unitarity record of order one next to the unit disc written at 1e60 (default metric): exit status 0 with 5e-121
+     # a unitarity record of order one next to the unit disc written at 1e60 (default metric)
      "scone-cone-problem 2\nn 2\nobjective 0 1 0\nU 1 0 0 1\nD 1e60 0 0 1e60 0 0 1e60\n"),
     ("records_each_at_their_own_scale", S2,
-     # every record multiplied by 1e300 or by 1e-300, two left as they are: the solver's variables are y at 1e300
+     # every record multiplied by 1e300 or by 1e-300, two left as they are
      "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1e300 0 0 1e300 0 0 1e300\nU 0.5 0 0 0.5\nL 2e300 -1e300 0\n"
      "Q 3e-300 0 0 0 0 1e-300 0 0 1e-300\nP 2\n3e300 1e300 0\n0 0 1e300\n3e300 -1e300 0\n"
      "H 2\n3e-300 0 0 0 0 0\n0 0 1e-300 0 0 1e-300\n3e-300 0 0 0 0 0\n"
@@ -468,7 +450,7 @@ TOYS = [
     ("schur_dot_products", 20.0 * S2, MANY_ROWS, ["--schur", "dot"], "--schur dot: the Schur complement in double-double is formed by one dot product per entry"),
 ]
 
-# problems whose text is easier to build here
+# the optimum and the text of the TOYS entries whose text is None
 EXACT = {
     "second_order_cone_slanted": (0.25,
         "scone-cone-problem 2\nn 2\nobjective 1 0 0\n"
@@ -481,8 +463,7 @@ EXACT = {
 # ---- verdicts: name, problem, y, (violated, undecided, equalities not satisfied), extra options --
 P1 = "scone-cone-problem 2\nn 1\nobjective 1 0\n"
 VERDICTS = [
-    # Matrix blocks whose entries differ by more than the working precision.  The eigenvalue sweep
-    # stopped relative to the largest entry and returned the diagonal: all four passed as feasible.
+    # Matrix blocks whose entries differ by more than the working precision
     ("graded_P2_violated", P1 + "P 2\n1 0\n1e-232 0\n0 1\n", ["1e-470"], (1, 0, 0), []),        # det = 1e-470 - 1e-464
     ("graded_P2_scales", P1 + "P 2\n1e300 0\n2 0\n1e-300 0\n", ["1"], (1, 0, 0), []),            # det = 1 - 4
     ("graded_P2_definite", P1 + "P 2\n1e300 0\n0.5 0\n1e-300 0\n", ["1"], (0, 0, 0), []),        # det = 1 - 1/4: the control
@@ -492,9 +473,8 @@ VERDICTS = [
     ("singular_P2_exact", P1 + "P 2\n1 0\n1 0\n1 0\n", ["0.3"], (0, 0, 0), []),
     ("zero_padded_P2", P1 + "P 2\n1 1\n0 0\n0 0\n", ["0.3"], (0, 0, 0), []),
     ("zero_diagonal_P2", P1 + "P 2\n0 0\n1 0\n0 1\n", ["0"], (1, 0, 0), []),                     # [[0, 1], [1, 0]]
-    # [[1, 0.1], [0.1, 0.01]] is singular in the file, but 0.1 and 0.01 are rounded when they are read: whether the
-    # rounded matrix has a negative eigenvalue is an accident.  The record says nothing about y, so the check decides
-    # it on the decimal numbers, in fractions: it holds, with equality.
+    # [[1, 0.1], [0.1, 0.01]] is singular in the file, but 0.1 and 0.01 are rounded when they are read.  The record says
+    # nothing about y, so the check decides it on the decimal numbers, in fractions: it holds, with equality.
     ("singular_P2_decimal", P1 + "P 2\n1 0\n0.1 0\n0.01 0\n", ["0.3"], (0, 0, 0), []),
     # On the boundary of |1 + i (y1 + i y2)| <= 1.  At (1, 1) every number is exact and the constraint holds, with
     # equality.  At (0.6, 0.2) it holds as well, but 0.6 and 0.2 are rounded when y is read: undecided.
@@ -505,9 +485,8 @@ VERDICTS = [
     ("threshold_coupled_outside", HEAD2 + "C 1\n1 0 0 1e-240 -1e-480 0\n" + BOX3, ["1", "0.4"], (1, 0, 0), []),
     ("threshold_cone_outside", HEAD2 + "Q 1 0 0 1 0 0 1e-170 -1e-340 0\n" + BOX3, ["1", "0.4"], (1, 0, 0), []),
     ("threshold_cone_inside", HEAD2 + "Q 1 0 0 1 0 0 1e-170 -1e-340 0\n" + BOX3, ["1", "0.6"], (0, 0, 0), []),
-    # A slack that 768 bits cannot see: S = y1 + 1e-170 i y2 - 1e-340 y3 at (1, 1, 0.6) has |S|^2 = 1 - 0.2e-340,
-    # but the 1 comes from y, not from the constants, and 1 - 0.6e-340 rounds to 1.  Neither violated
-    # nor satisfied: undecided, and decided at a higher precision.
+    # A slack that 768 bits cannot see: S = y1 + 1e-170 i y2 - 1e-340 y3 at (1, 1, 0.6) has |S|^2 = 1 - 0.2e-340, but
+    # 1 - 0.6e-340 rounds to 1: undecided, and decided at a higher precision.
     ("undecided_at_768_bits", "scone-cone-problem 2\nn 3\nobjective 1 0 0 0\nD 1 0 0 1 0 0 1e-170 -1e-340 0\n",
      ["1", "1", "0.6"], (0, 1, 0), []),
     ("decided_at_1536_bits", "scone-cone-problem 2\nn 3\nobjective 1 0 0 0\nD 1 0 0 1 0 0 1e-170 -1e-340 0\n",
@@ -528,7 +507,7 @@ VERDICTS = [
 DISC = b"scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1 0 0 1 0 0 1\n"
 P2 = b"3 1 0\n0 0 1\n3 -1 0\n"   # the entries of [[3 + y1, y2], [y2, 3 - y1]]
 REFUSED = [
-    # the version, n and the matrix sizes are whole numbers, digits alone (atoi would read 2.9 as 2)
+    # the version, n and the matrix sizes are whole numbers, digits alone
     ("size_fraction", DISC + b"P 2.9\n" + P2, 1, "line 5: matrix size must be between 1 and 64"),
     ("size_then_junk", DISC + b"P 2 junk 7\n" + P2, 1, "line 5: matrix size must be between 1 and 64"),
     ("size_exponent", DISC + b"P 1e1\n" + P2, 1, "line 5: matrix size must be between 1 and 64"),
@@ -545,9 +524,7 @@ REFUSED = [
     ("comment_in_matrix", DISC + b"P 2\n3 1 0\n# no\n0 0 1\n3 -1 0\n", 1, "line 7: blank or comment line inside a matrix record"),
     ("comment_before_header", b"# no\n" + DISC, 1, 'line 1: not a scone cone problem: line 1 must be "scone-cone-problem 2"; comments, lines that begin with #, can stand after the three header lines'),
     ("comment_in_header", DISC.replace(b"n 2\n", b"# no\nn 2\n"), 1, "line 2: expected: n <number of variables>"),
-    # tokens that MPFR takes and that are not decimal numbers.  (The message quotes the word that is no number, a byte
-    # that cannot be printed as \x and its code, and gives the counts where the count is wrong: each of these has
-    # a message of its own.)
+    # tokens that MPFR takes and that are not decimal numbers
     ("nul_in_number", DISC + b"L 0.5\x00999 -1 0\n", 1, r"line 5: '0.5\x00999' is not a number (a number is written in decimal, as in -1.5 or 2.5e-7)"),
     ("at_exponent", DISC + b"L 1@1 -100 0\n", 1, "line 5: '1@1' is not a number"),
     ("exponent_underflows", DISC + b"L 1e-99999999999999999999 -1 0\n", 1, "line 5: a number outside the range of this program"),
@@ -556,16 +533,14 @@ REFUSED = [
      r"line 5: '-1\x0d0' is not a number (a number is written in decimal, as in -1.5 or 2.5e-7); and the line holds 2 entries where 3 numbers are expected"),
     ("form_feed_before_number", DISC + b"L \x0c3 -1 0\n", 1, r"line 5: '\x0c3' is not a number"),
     ("infinity", DISC + b"L inf -1 0\n", 1, "line 5: 'inf' is not a number"),
-    # error reports
     ("empty_file", b"", 1, "the file is empty"),
     ("no_final_newline", DISC[:-1], 1, "the file must end with a newline"),
     ("radius_not_positive", DISC + b"D 0 0 0 1 0 0 1\n", 1, "line 5: the radius of a disc must be positive"),
-    # with equalities the message named the position among the free variables: here "variable 1"
     ("unused_variable_after_equality", b"scone-cone-problem 2\nn 3\nobjective 1 1 0 0\nD 1 0 0 1 0 0 1 0 0\nE -0.6 0 1 0\n", 1,
      "variable 3 of the file (counting from 1): no inequality constraint depends on it once the equalities are imposed"),
     ("unused_variable", b"scone-cone-problem 2\nn 3\nobjective 1 1 0 0\nD 1 0 0 1 0 0 1 0 0\n", 1,
      "variable 3 of the file (counting from 1): no inequality constraint depends on it."),
-    # Infeasible, and seen when the file is read (exit status 3).  These ended "NOT converged" or "nothing to optimise".
+    # Infeasible, and seen when the file is read (exit status 3)
     ("infeasible_constant_disc", DISC + b"D 1 1.5 0 0 0 0 0\n", 3,
      "line 5: this constraint does not depend on y, and it does not hold: the problem is infeasible"),
     ("infeasible_constant_matrix", DISC + b"P 2\n1 0 0\n2 0 0\n1 0 0\n", 3,
@@ -580,7 +555,6 @@ REFUSED = [
      b"E 0 0 0.1 0.3\nE 1e-45 0 0.2 0.6\n", 3, "line 6: this equality contradicts the others"),
     ("equality_without_variable", DISC + b"E 1 0 0\n", 3, "line 5: this equality has no variable and a non-zero constant: the problem is infeasible"),
     # What 768 bits do not decide is refused, with the line and the precision that would do
-    # (two equalities that differ in the 202nd digit are not among them: fractions solve them, see READER_SOLVED and READER_ROUNDED)
     ("inequality_nearly_repeats_an_equality", b"scone-cone-problem 2\nn 3\nobjective 1 1 0 0\nD 1 0 0 1 0 0 1 0 0\n"
      b"E -0.8 -0.3 -0.7 0.8\nL -0.8 -0.3 -0.7" + b"0" * 223 + b"1 0.8\n", 1,
      "line 6: once the equalities are substituted, the coefficients of this record cancel to within"),
@@ -593,18 +567,15 @@ REFUSED = [
     ("scales_too_far_apart", b"scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1 0 0 1 0 0 0\nD 1e160 0 0 0 0 1e160 0\n", 1,
      "line 5: in the variables of the solver the rows of this constraint are 2^-532 times the size of its constants"),
 ]
-# Under --gap-rule distance the report says what the default ladder cannot reach, with the ladder that can: one
-# row at 1e50 makes the feasible set 1e50 long in the solver's variables, and the residual term of that rule's
-# estimate, the residual times a distance, then asks for more digits than 192 bits have.  The default rule is the
-# certificate, which has no residual term; the file is solved by the default ladder (main(), "one_row_at_1e50"),
-# and the advice is tested where it applies, under --gap-rule distance.
+# The advice of the report on ONE_ROW_1E50 under --gap-rule distance; under the default rule, the certificate, the
+# default ladder solves that file (main(), "one_row_at_1e50").
 ONE_ROW_AT_1E50_ADVICE = "A higher precision at the end of the ladder can: --work dd,mp192/dd,mp256"
 # two malformed lines, parsed by different threads: the first one is reported, at every run
 TWO_ERRORS = DISC + b"L 5 -1 0\n" * 3 + b"L 5 -1 x\n" + b"L 5 -1 0\n" * 36 + b"L 5 -1 x\n" + b"L 5 -1 0\n" * 4
 # an equality on line 5 and an inequality on line 9, both malformed: the equalities are read last, the report is still line 5
 TWO_KINDS = DISC + b"E 0 1 x\n" + b"L 5 -1 0\n" * 3 + b"L 5 -1 x\n"
 
-# ---- checker: name, problem, y, exit status, what the output must contain ---------------------
+# ---- checker: name, problem, y, exit status, what the output must contain, options ---------------------
 CHECKS = [
     ("solved_disc", "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1 0 0 1 0 0 1\n", ["0.5", "0.5"], 0,
      ["constraints violated      = 0 of 1"]),
@@ -616,7 +587,7 @@ CHECKS = [
      ["equalities not satisfied  = 1 of 1", "largest 0.71"]),
     ("equality_held", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nD 1 0 0 1 0 0 1\nE -0.6 0 1\n", ["0.5", "0.6"], 0,
      ["equalities not satisfied  = 0 of 1"]),
-    # ratios of Python floats: 0.0e+00 for terms below 1e-308 or above 1e308, ZeroDivisionError for a radius below 1e-162
+    # terms and squares beyond the range of Python floats
     ("equality_tiny_units", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nD 1 0 0 1 0 0 1\nE -1e-330 2e-330 0\n", ["0.9", "0"], 1,
      ["equalities not satisfied  = 1 of 1", "largest 0.29"]),
     ("equality_huge_units", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nD 1 0 0 1 0 0 1\nE -1e310 2e310 0\n", ["0.9", "0"], 1,
@@ -632,7 +603,7 @@ CHECKS = [
      ["line 4: this record needs 'scone-cone-problem 2' on the first line"]),
     ("comment_in_header", "scone-cone-problem 2\n# no\nn 2\nobjective 1 0 0\nD 1 0 0 1 0 0 1\n", ["0.5", "0"], 2,
      ["line 2: expected: n <number of variables>"]),
-    # [[0, 1], [1, 0]] has the eigenvalue -1: the elimination stopped at the zero pivot and said "undecided"
+    # [[0, 1], [1, 0]] has the eigenvalue -1
     ("zero_pivot", P1 + "P 2\n0 0\n1 0\n0 1\n", ["0"], 1, ["constraints violated      = 1 of 1"]),
     ("singular_exact", P1 + "P 2\n1 0\n1 0\n1 0\n", ["0.3"], 0, ["constraints violated      = 0 of 1"]),
     # near threshold: decided at 1000 bits
@@ -680,8 +651,8 @@ def polynomial_on_a_grid():
     lines = ["scone-cone-problem 2", "n %d" % (n + 1), "objective " + " ".join(["0"] * n + ["1"]) + " 0"]
     for j in range(n + 1):
         powers = [(5 * (j - 20)) ** k for k in range(n + 1)]
-        lines.append("L 1 " + " ".join(decimal(-v, 2 * k) for k, v in enumerate(powers)))   # 1 - p(x_j) >= 0
-        lines.append("L 1 " + " ".join(decimal(v, 2 * k) for k, v in enumerate(powers)))    # 1 + p(x_j) >= 0
+        lines.append("L 1 " + " ".join(decimal(-v, 2 * k) for k, v in enumerate(powers)))
+        lines.append("L 1 " + " ".join(decimal(v, 2 * k) for k, v in enumerate(powers)))
     return "\n".join(lines) + "\n"
 
 
@@ -692,13 +663,12 @@ BEST_ITERATE = [t for t in TOYS if t[0] == "ladder_keeps_the_best_iterate"][0]
 # must give the optimum, name their route in the report, print the same cancellation depth, and print the text.
 ROUTES_SOLVED = [
     ("nearly_repeated_column_1e-90", 2.0, nearly_repeated_column(90), []),
-    # a depth of 2^565, three quarters of the 768 bits: both routes still take it (the fast one because the problem is small)
+    # a depth of 2^565: both routes still take it
     ("nearly_repeated_column_1e-170", 2.0, nearly_repeated_column(170), []),
     ("polynomial_on_a_grid", float(40 ** 40) / float(math.factorial(40)), polynomial_on_a_grid(), []),
     ("many_rows", 20.0 * S2, MANY_ROWS, []),
     # equalities: the columns are those of the free variables
     ("equalities", math.sqrt(851.0) / 30.0 + 1.0 / S2, [t for t in TOYS if t[0] == "equality_residue_in_a_used_row"][0][2], []),
-    # a common scale: the triangular matrix of either route is rescaled with the variables
     ("common_scale", S2, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1e155 0e155 0e155 1e155 0e155 0e155 1e155\n", [],
      "a scale common to all constraints is removed: the solver's variables are divided by 2^514"),
     ("common_scale_small", S2, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nH 2\n1e-300 0 0 0 0 0\n0 0 1e-300 0 0 1e-300\n1e-300 0 0 0 0 0\n", [],
@@ -712,18 +682,16 @@ ROUTES_SOLVED = [
     # a metric of norm-bounded blocks that happen to be all the blocks: the inner product is over all rows
     ("unitarity_metric_all_rows", 2.0, "scone-cone-problem 2\nn 2\nobjective 0 1 0\nU 1 0 0 1\nD 1e60 0 0 1 0 0 1\n", ["--metric", "unitarity"]),
 ]
-# The fast route computes with integers only, so its result, the triangular matrix T and the rows Q, is the same on
-# every machine, with every compiler and on any number of threads: one hash of each (SCONE_ORTHO_HASH=1), for three of
-# the problems above.  A build that prints other hashes computes something else.  (The hashes change, and are to be
-# replaced, only when the rows that the reader makes of a file, or the arithmetic of src/ortho_modular.hpp, are changed
-# on purpose.)
+# The fast route computes with integers only: its T and Q (SCONE_ORTHO_HASH=1) hash the same on every machine, with
+# every compiler and on any number of threads.  Replace a hash only after a deliberate change of the rows that the
+# reader makes of a file, or of the arithmetic of src/ortho_modular.hpp.
 ROUTES_HASHES = [
     ("polynomial_on_a_grid", "T 61f46d257dbdd13b, Q 489109890e8f7d7b"),
     ("many_rows", "T e4b38ad91e886022, Q 30e2cc303be0517b"),
     ("nearly_repeated_column_1e-170", "T d429118a8abf83fb, Q 5f4c3499d7c0da43"),
 ]
-# name, file, exit status, message: refused with the same message on both routes (--ortho gs and --ortho auto, where
-# the fast routine reports that it cannot certify and Gram-Schmidt names the variable), and by --ortho fast.
+# name, file, options, message: refused with the same message by --ortho gs and --ortho auto (where the fast routine
+# cannot certify and Gram-Schmidt names the variable); --ortho fast refuses with the reason of its own routine.
 ROUTES_REFUSED = [
     # two rows, three unknowns
     ("fewer_rows_than_unknowns", "scone-cone-problem 2\nn 3\nobjective 1 1 0 0\nD 1 0 0 1 0 0 1 1 1\n", [],
@@ -733,7 +701,7 @@ ROUTES_REFUSED = [
     # six rows; the third column is the first one
     ("repeated_column", "scone-cone-problem 2\nn 3\nobjective 1 1 0 0\nD 1 0 0 1 0 0 1 1 0\nD 1 0 0 2 0 0 3 2 0\nD 1 0 0 0 1 1 0 0 1\n", [],
      "variable 3 of the file (counting from 1) is linearly dependent on the previous ones: the problem is rank deficient at 768 bits (raise --prec)"),
-    # a depth of 2^698, beyond the 668 bits that Gram-Schmidt accepts at 768 (and beyond the range of the fast routine)
+    # a depth of 2^698, beyond what Gram-Schmidt accepts at 768 bits (and beyond the range of the fast routine)
     ("nearly_repeated_column_1e-210", nearly_repeated_column(210), [],
      "variable 3 of the file (counting from 1) is linearly dependent on the previous ones: the problem is rank deficient at 768 bits (raise --prec)"),
     # a depth of 2^299 at 384 bits: within the range of the fast routine, which must leave it to the rank test all the same
@@ -743,9 +711,8 @@ ROUTES_REFUSED = [
 
 
 # ---- constants, records that do not depend on y, the solved form of the equalities ----
-# The reader and the final check take these decisions on the decimal numbers of the file, in fractions.  Taken on
-# the numbers rounded to --prec, they can give a wrong optimum with exit status 0, call a file infeasible when it
-# is not, or accept one that is infeasible.
+# The reader and the final check take these decisions on the decimal numbers of the file, in fractions; taken on the
+# numbers rounded to --prec, they could give a wrong optimum with exit status 0 or a wrong verdict of infeasibility.
 def nines(k):
     return "0." + "9" * k
 
@@ -761,8 +728,7 @@ NEARLY_SINGULAR = "scone-cone-problem 2\nn 2\nobjective 1 0 0\nD 1 0 0 1 0 0 1\n
 # name, exact optimum, problem, options, texts the output must contain
 READER_SOLVED = [
     # A fixed part of the amplitude near threshold, S_0 = 1 - 3e-226 next to eta = 1: unitarity is y1^2 <= 6 + 2 y2 and
-    # max y1 - y2 = 7/2.  The reader formed eta - Re s_0 from the two rounded numbers, 3e-226 with a relative error of
-    # 2e-6: 3.499997, "certified".  As D, as C 1 and as Q.
+    # max y1 - y2 = 7/2.  As D, as C 1 and as Q.
     ("fixed_part_disc", 3.5, HEAD2 + "D 1 " + nines(225) + "7 0 0 1e-113 -1e-226 0\n" + BOX3, ["--metric", "unitarity"], ["certified at high precision"]),
     ("fixed_part_coupled_1", 3.5, HEAD2 + "C 1\n" + nines(225) + "7 0 0 1e-113 -1e-226 0\n" + BOX3, [], []),
     ("fixed_part_cone", 3.5, HEAD2 + "Q 1 0 0 " + nines(225) + "7 0 0 1e-113 -1e-226 0\n" + BOX3, [], []),
@@ -772,21 +738,17 @@ READER_SOLVED = [
     # y1 = 0 would be imposed as an equality in disguise: optimum 0.
     ("pole_231_nines", math.sqrt(0.2), "scone-cone-problem 2\nn 1\nobjective 1 0\nD 1 " + nines(231) + " 0 0 1e-115\n", [], []),
     # |(1 - 1e-250) + 1e-125 i y1| <= 1 is y1^2 <= 2, next to |y2| <= 1: max y1 + y2 = sqrt 2 + 1 (with the same zero
-    # it would be 1).  The rows of the first disc are 2^415 times its constants, so the default ladder ends "checks
-    # FAILED" at the right bound and names the ladder that does it; with that ladder it is certified.
+    # it would be 1).  The rows of the first disc are 2^415 times its constants.
     ("pole_250_nines_longer_ladder", 1.0 + S2, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1 " + nines(250) + " 0 0 1e-125 0 0\nD 1 0 0 0 0 1 0\n",
      ["--metric", "unitarity", "--work", "dd,mp192/dd,mp576"], ["certified at high precision"]),
-    # Two channels, the second nearly closed: S = [[(y1 + i y2) / 2, 1e-128], [1e-128, 1 - 1e-250]].  The largest singular
-    # value is 1 where (1 - y1 / 2) 1e-250 = 1e-256, so max y1 = 2 - 2e-6.  With the constant 1e-250
-    # taken for zero next to an entry that is not, the file would be "infeasible".
+    # Two channels, the second nearly closed: S = [[(y1 + i y2) / 2, 1e-128], [1e-128, 1 - 1e-250]]; the largest singular
+    # value is 1 where (1 - y1 / 2) 1e-250 = 1e-256, so max y1 = 2 - 2e-6 (with 1e-250 taken for zero: "infeasible").
     ("nearly_closed_channel", 2.0 - 2e-6,
      "scone-cone-problem 2\nn 2\nobjective 1 0 0\nC 2\n0 0 0.5 0 0 0.5\n1e-128 0 0 0 0 0\n" + nines(250) + " 0 0 0 0 0\n", [], []),
-    # The second equality is three times the first plus 1e-250 y4: y4 = 0, and 1 - y4 - y5 >= 0 gives max y5 = 1.  The
-    # pivot 1e-250 is below the rounding of the rest of its line; after a division by it the bounds are 1e18, and the
-    # constant 1 of the inequality would be "not above its bound": zero, and the optimum -3e-15.
+    # The second equality is three times the first plus 1e-250 y4: y4 = 0, and 1 - y4 - y5 >= 0 gives max y5 = 1, with a
+    # pivot below the rounding of the rest of its line.
     ("pivot_below_the_rounding_of_its_line", 1.0, TINY_PIVOT + "E -1.5 2.1 0.9 3.3 1e-250 0\n", [], []),
-    # 1e-220 y4 = 5e-221 is left of the second equality: y4 = 1/2, max y5 = 1/2.  A constant of the solved equality
-    # that keeps 36 bits, used without a word, would give 0.4999999998.
+    # 1e-220 y4 = 5e-221 is left of the second equality: y4 = 1/2, max y5 = 1/2
     ("constant_of_a_solved_equality", 0.5, TINY_PIVOT + "E -1.5" + "0" * 219 + "5 2.1 0.9 3.3 1e-220 0\n", [], []),
     # two equalities whose difference is 1e-240 y1 = 5e-241: y1 = 1/2 on the unit disc of (y1, y3), max y1 + y3 = 1/2 + sqrt(3)/2
     ("equalities_differ_by_1e-240", 0.5 + math.sqrt(3.0) / 2.0,
@@ -795,13 +757,12 @@ READER_SOLVED = [
     # merged into one equality they would give sqrt 2 for 1
     ("equalities_differ_in_202nd_digit", 1.0, TWO_EQUALITIES_202, [], []),
     ("equalities_differ_in_240th_digit", 1.0, TWO_EQUALITIES_202.replace("0" * 201, "0" * 239), [], []),
-    # An equality that defines a variable which is also in a loose inequality, 1e21 - y3 >= 0.  Were the first
-    # variable of the line eliminated, the problem that is left would sit 1e20
-    # from the origin.  y3 has the size 1e21 that its row gives it.
+    # An equality that defines a variable which is also in a loose inequality, 1e21 - y3 >= 0.  Were the first variable
+    # of the line eliminated, the problem that is left would sit 1e20 from the origin.
     ("equality_defines_a_loose_variable", S2, "scone-cone-problem 2\nn 3\nobjective 1 1 0 0\nD 1 0 0 1 0 0 1 0 0\nL 1e21 0 0 -1\nE -1e20 1 1 1\n", [], []),
     ("equality_defines_a_loose_variable_listed_first", S2, "scone-cone-problem 2\nn 3\nobjective 0 1 1 0\nD 1 0 0 0 0 1 0 0 1\nL 1e21 -1 0 0\nE -1e20 1 1 1\n", [], []),
-    # Records that do not depend on y and hold by less than a rounding: they hold, and both the reader and the final
-    # check must say so.  [[1, 0.3], [0.3, 0.09 + 1e-240]]; |1 - 1e-300| <= 1; the same as one channel; 0.5 >= |0.3 + 0.4 i|.
+    # Records that do not depend on y and hold by less than a rounding, or with equality: both the reader and the final
+    # check must say that they hold.
     ("constant_matrix_definite_by_1e-240", S2, DISC_TEXT + "P 2\n1 0 0\n0.3 0 0\n0.09" + "0" * 237 + "1 0 0\n", [], ["1 record does not depend on y: it holds and is dropped (line 5)"]),
     ("constant_disc_inside_by_1e-300", S2, DISC_TEXT + "D 1 " + nines(300) + " 0 0 0 0 0\n", [], []),
     ("constant_channel_inside_by_1e-200", S2, DISC_TEXT + "C 1\n" + nines(200) + " 0 0 0 0 0\n", [], []),
@@ -813,7 +774,7 @@ READER_SOLVED = [
     ("disc_at_1e100000000", S2, "scone-cone-problem 2\nn 2\nobjective 1 1 0\n" + "D 1X 0X 0X 1X 0X 0X 1X\n".replace("X", "e100000000"), [], []),
     ("disc_at_1e-100000000", S2, "scone-cone-problem 2\nn 2\nobjective 1 1 0\n" + "D 1X 0X 0X 1X 0X 0X 1X\n".replace("X", "e-100000000"), [], []),
 ]
-# name, problem, exit status, text: infeasible by less than a rounding of 768 bits
+# name, problem, exit status, text: infeasible by less than a rounding of 768 bits, or numbers outside the range
 READER_REFUSED = [
     # [[1, 0.3], [0.3, 0.09 - 1e-240]] has the determinant -1e-240; the same once an equality fixes y3 = 1
     ("constant_matrix_indefinite_by_1e-240", DISC_TEXT + "P 2\n1 0 0\n0.3 0 0\n0.08" + "9" * 238 + " 0 0\n", 3,
@@ -821,7 +782,7 @@ READER_REFUSED = [
     ("matrix_indefinite_by_1e-240_through_an_equality",
      "scone-cone-problem 2\nn 3\nobjective 1 1 0 0\nD 1 0 0 1 0 0 1 0 0\nE -1 0 0 1\nP 2\n1 0 0 0\n0.3 0 0 0\n0 0 0 0.08" + "9" * 238 + "\n", 3,
      "line 6: this constraint does not depend on y once the equalities are imposed, and it does not hold: the problem is infeasible"),
-    # |1 + 1e-300 i| <= 1, as a disc and as one channel: the reader called it "on the boundary", the final check violated
+    # |1 + 1e-300 i| <= 1 as a disc, and |1 + 1e-200 i| <= 1 as one channel
     ("constant_disc_outside_by_1e-300", DISC_TEXT + "D 1 1 1e-300 0 0 0 0\n", 3,
      "line 5: this constraint does not depend on y, and it does not hold: the problem is infeasible"),
     ("constant_channel_outside_by_1e-200", DISC_TEXT + "C 1\n1 1e-200 0 0 0 0\n", 3,
@@ -829,7 +790,6 @@ READER_REFUSED = [
     # an inequality that is an equality of the file minus 1e-231: with the equality it says -1e-231 >= 0
     ("inequality_is_an_equality_minus_1e-231", EQ_AND_ROW + "L -0.8" + "0" * 229 + "1 -0.3 -0.7 0.8\n", 3,
      "line 6: this constraint does not depend on y once the equalities are imposed, and it does not hold: the problem is infeasible"),
-    # two equalities that contradict each other by 1e-250: the second does not "follow from the others to the rounding"
     ("equalities_contradict_by_1e-250", CONTRADICT_250, 3, "line 6: this equality contradicts the others"),
     # numbers outside the range of the program
     ("number_above_the_range", "scone-cone-problem 2\nn 2\nobjective 1 1 0\n" + "D 1X 0X 0X 1X 0X 0X 1X\n".replace("X", "e100000001"), 1,
@@ -847,8 +807,7 @@ READER_PRECISION = [
     ("inequality_is_an_equality_plus_1e-231", 1.0, EQ_AND_ROW + "L -0.7" + "9" * 230 + " -0.3 -0.7 0.8\n",
      "line 6: this constraint does not depend on y once the equalities are imposed, and it holds, but by so little that the final check cannot confirm it"),
     # (1 + y1) [[1, 0.3], [0.3, 0.09 + 1e-240]] is positive semidefinite where 1 + y1 >= 0: max y1 = 1 on the unit disc.  At
-    # 768 bits the block is singular to rounding and not in the file (nor is it with -1e-240, where the
-    # optimum is -1).
+    # 768 bits the block is singular to rounding, and it is not in the file.
     ("block_nearly_singular_for_every_y", 1.0, NEARLY_SINGULAR % (("0.09" + "0" * 237 + "1",) * 2),
      "line 5: for every y the matrix of this record vanishes on a direction to within the rounding of 768 bits, but not exactly"),
 ]
@@ -923,6 +882,32 @@ def read_file(path):
         return f.read()
 
 
+# ---- the reports of one run -----------------------------------------------------------------------------------------
+# A run on a matrix file can print more than one report, each after a NOTE that says "A second attempt follows" (the
+# groups "second attempt" and "metric all").  The exit status and the files of --out and --outDir are those of the last
+# attempt, and so is the result of the run (docs/SDPB.md): a case that holds a report against them reads the last report.
+FOLLOWS = "A second attempt follows"
+UNITARITY = ["--metric", "unitarity"]   # (for --pmp: the inner product over the rows of the bounding blocks)
+
+
+def reports_of(out):
+    """the text of a run cut at every line that contains "A second attempt follows" (a line that belongs to neither part):
+    its reports in their order, the last one with whatever follows it (the standard error, where the two streams are
+    read together)"""
+    parts = [[]]
+    for line in out.split("\n"):
+        if FOLLOWS in line:
+            parts.append([])
+        else:
+            parts[-1].append(line)
+    return ["\n".join(p) for p in parts]
+
+
+def last_report(out):
+    """the report that set the exit status and wrote the files: the text after the last line that contains "A second attempt follows" (all of it without one)"""
+    return reports_of(out)[-1]
+
+
 # ---- which route computes the change of variables, and the scales of a file ----------------------------------
 SCALES_THREE_DISCS = ("scone-cone-problem 2\nn 3\nobjective 1 1 1 0\nD 1 0 0 1 0 0.3 0.4 0 0\nD 1 0 0 0.2 0.1 1 0 0 0\n"
                          "D 1e%d 0 0 0 0 0 0 1e%d 0\n")
@@ -985,10 +970,8 @@ def route_and_scales():
     failed = total = 0
     because = "Gram-Schmidt because "
 
-    # Three files whose scales are beyond what the exact products modulo primes are safe for as the change of variables,
-    # and that Gram-Schmidt solves: rows written at 1e74 next to a unitarity record of order one,
-    # one disc written at 1e40 next to two of order one, one variable bounded by a record at 1e35 in a problem with many
-    # rows.  The default must solve them, say why Gram-Schmidt ran, and write the y.txt of --ortho gs byte for byte.
+    # Three files whose scales are beyond what the exact products modulo primes are safe for: --ortho auto solves them, says
+    # why Gram-Schmidt ran, and writes the y.txt of --ortho gs byte for byte.
     for name, exact, text, said in (
             ("rows_at_1e74_next_to_unitarity", 2.0 + 2.0 * S2, "scone-cone-problem 1\nn 2\nobjective 1 1 0\nU 0.5 0 0 0.5\nL 0 1e74 0\nL 0 -1e74 1e74\n",
              [because + "the file as a whole is written too far from scale one for the exact products modulo primes",
@@ -1018,8 +1001,7 @@ def route_and_scales():
     failed += report(ok, "scales: the fast route when it is forced", f"exit {code}   expected the exact products, the note, and no wrong answer with exit status 0", out)
     total += 1
 
-    # The same three discs with the third at 1e160: refused at once, with the record.  (With the exact products the
-    # +-2^-72 of their triangular matrix can hide the direction.)
+    # The same three discs with the third at 1e160: refused at once, with the record.
     path = write("scales_one_disc_at_1e160.cone", SCALES_THREE_DISCS % (160, 160))
     for route in ("auto", "gs"):
         code, out = solve(path, ["--ortho", route])
@@ -1028,11 +1010,8 @@ def route_and_scales():
         failed += report(ok, "scales: one_disc_at_1e160, --ortho " + route, f"exit {code}   expected 1 and '{want}', before any iteration", out)
         total += 1
 
-    # A direction that only rows through the origin see at a larger size.  0 <= y1 <= 2 with the upper bound written
-    # at 1e170, and 0 <= y2 <= 1: the maximum of y1 + y2 is 3.  No column of the solver's rows is weak, because
-    # y1 >= 0 has a row of unit size; but that row does not say where y1 ends, and the one that does is below what the
-    # iteration carries (iterated on, the run would end "optimal" with the bound 1).  The file is refused, with the
-    # record, like a direction that no other row sees.
+    # 0 <= y1 <= 2 with the upper bound written at 1e170, and 0 <= y2 <= 1: the maximum of y1 + y2 is 3.  The file is
+    # refused, with the record, although y1 >= 0 has a row of unit size: that row does not say where y1 ends.
     path = write("scales_one_row_at_1e170.cone", "scone-cone-problem 2\nn 2\nobjective 1 1 0\nL 2e170 -1e170 0\nL 1 0 -1\nL 0 1 0\nL 0 0 1\n")
     for route in ("auto", "gs"):
         code, out = solve(path, ["--ortho", route])
@@ -1040,10 +1019,8 @@ def route_and_scales():
         ok = code == 1 and want in out and "outside the range of the iteration" in out and "path iterations" not in out and "result:" not in out
         failed += report(ok, "scales: one_row_at_1e170, --ortho " + route, f"exit {code}   expected 1 and '{want}', before any iteration", out)
         total += 1
-    # Where that refusal begins: at rows whose squares are no longer normal doubles (2^-511 of their constants), and
-    # not before.  The disc y1^2 + y2^2 <= 2 y2 next to y2 <= 1.5 written at 1eK: the maximum of y2 is 1.5, and it
-    # lies 1.5eK away in the solver's variables.  At 1e150 (2^-499) the file is solved;
-    # at 1e155 (2^-516) it is refused with the record.
+    # Where that refusal begins: at rows 2^-511 of their constants, whose squares are no longer normal doubles.  The disc
+    # y1^2 + y2^2 <= 2 y2 next to y2 <= 1.5 written at 1eK: solved at 1e150 (2^-499), refused with the record at 1e155 (2^-516).
     path = write("scales_disc_next_to_a_row_at_1e150.cone", "scone-cone-problem 2\nn 2\nobjective 0 1 0\nU 1 0 0 1\nL 1.5e150 0 -1e150\n")
     for route in ("auto", "gs"):
         code, out = solve(path, ["--ortho", route])
@@ -1056,11 +1033,8 @@ def route_and_scales():
     ok = code == 1 and want in out and "outside the range of the iteration" in out and "path iterations" not in out and "result:" not in out
     failed += report(ok, "scales: disc_next_to_a_row_at_1e155", f"exit {code}   expected 1 and '{want}', before any iteration", out)
     total += 1
-    # The same kind of direction within the range of the iteration: five unitarity records of order one on four
-    # variables and two rows through the origin written at 1e40.  The two rows give two of the solver's variables a
-    # range of 1e40 that no measure of the columns shows; the exact products are not kept, and the run is that of
-    # --ortho gs.  (With the product of the Schur complement by dot products Gram-Schmidt solves this file and the
-    # exact products do not; with the blocked product neither does, by a factor two in the gap.)
+    # The same kind of direction within the range of the iteration: five unitarity records of order one on four variables
+    # and two rows through the origin written at 1e40.  The exact products are not kept, and the run is that of --ortho gs.
     path = write("scales_rows_at_1e40_on_two_of_four_variables.cone", "scone-cone-problem 1\nn 4\nobjective 0.960350 -0.763868 -0.163754 0.514282 0\n"
                  "U -0.105177 -0.451714 0.321274 -0.405870 0.082788 0.409704 -0.285302 -0.414053\n"
                  "U -0.081828 -0.259337 0.051047 -0.440889 0.065454 0.447450 0.130626 0.082997\n"
@@ -1090,9 +1064,8 @@ def route_and_scales():
         failed += report(ok, "scales: " + name + " stays on the exact products", f"exits {auto[0]}, {gs[0]}   expected 0, 0, the exact products by default, the same bound", auto[1] + gs[1])
         total += 1
 
-    # The file is read a second time when Gram-Schmidt takes over, and nothing is said twice: neither what the reader
-    # reports as it goes (shown without --quiet), nor its note about the record on line 7, which it drops.  No line of
-    # the output, the iteration log apart, may be there twice.
+    # The file is read a second time when Gram-Schmidt takes over, and nothing is said twice: no line of the output, the
+    # iteration log apart, is there twice, nor the reader's note on the record of line 7, which it drops.
     path = write("scales_second_reading.cone", SCALES_THREE_DISCS % (40, 40) + "L 1 0 0 0\n")
     code, out = run([SCONE, "--cone", path, "--threads", "2"] + TEST_ARGS + ["--ortho", "auto"])
     said = [ln for ln in out.split("\n") if ln.strip() and not ln.startswith("[")]
@@ -1101,10 +1074,8 @@ def route_and_scales():
     failed += report(ok, "scales: the second reading prints nothing", f"exit {code}   expected 0, and no line of the reader or of the report twice", out)
     total += 1
 
-    # The scale common to all constraints is found whatever axes the change of variables has chosen.  It is
-    # found also when no direction that the rows barely see is a coordinate axis of the solver's variables: with the
-    # row 'U 0.3 0.4 -0.2 0.5' next to a disc written at 1e300 as with 'U 1 0 0 1'; and with
-    # unitarity records next to rows through the origin at 1e100 or 1e74, where no direction is weak at all.
+    # The scale common to all constraints is found whatever axes the change of variables has chosen, on every route: a
+    # unitarity row next to a disc written at 1e300, and unitarity records next to rows through the origin at 1e100 or 1e74.
     for name, exact, text, shift in (
             ("generic_unitarity_row_next_to_a_disc_at_1e300", 1.0,
              "scone-cone-problem 2\nn 2\nobjective 1 0 0\nU 0.3 0.4 -0.2 0.5\nD 1e300 0e300 0e300 1e300 0e300 0e300 1e300\n", "2^996"),
@@ -1126,11 +1097,8 @@ def route_and_scales():
     failed += report(code == 1 and all(w in out for w in wants), "scales: a column lost to a scale", f"exit {code}   expected 1 and {wants}", out)
     total += 1
 
-    # Numbers beyond the range of the solver.  It forms products of two numbers of a file, and beyond the square root of
-    # the range of MPFR these are zeros or infinities.  A disc written at 1e-300000000 is not a file in which "no inequality
-    # constraint depends on" y, and one at 1e300000000 is not "linearly dependent".
-    # They are refused with the line and the range: by the
-    # change of variables (beyond 2^+-500000000), or before that by the reader, whose two messages are the other two.
+    # A disc written at 1e-300000000 or at 1e300000000, beyond the range of the solver: refused with the line and the
+    # range, not called "linearly dependent" nor a file in which "no inequality constraint depends on" y.
     for name, e in (("disc_at_1e-300000000", -300000000), ("disc_at_1e300000000", 300000000)):
         path = write("scales_" + name + ".cone", "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD " + " ".join(t + "e%d" % e for t in "1 0 0 1 0 0 1".split()) + "\n")
         for route in ("auto", "gs"):
@@ -1160,10 +1128,9 @@ def matrix_file(objective, blocks):
 
 
 DISC_BLOCK = [[("1", "0", "1"), ("0", "1", "0")], [("0", "1", "0"), ("-1", "0", "1")]]   # [[1 + y1, y2], [y2, 1 - y1]]: the unit disc
-CONSTANT_BLOCK = lambda a, b, c: [[("0", "0", a), ("0", "0", b)], [("0", "0", b), ("0", "0", c)]]   # [[a, b], [b, c]]
+CONSTANT_BLOCK = lambda a, b, c: [[("0", "0", a), ("0", "0", b)], [("0", "0", b), ("0", "0", c)]]
 # name, the second block of the file (the first is the unit disc; the objective is y1, the optimum 1), exit status, texts.
-# The sign of a block is decided exactly, not by an eigenvalue found by sweeps that stop relative to the largest diagonal
-# entry: [[1e300, 2], [2, 1e-300]], of determinant -3, is not positive, and the file with it is infeasible, exit 3.
+# The sign of a block is decided exactly: [[1e300, 2], [2, 1e-300]], of determinant -3, is not positive (infeasible, exit 3).
 OPTIONS_MATRIX_FILES = [
     ("graded_indefinite_constant_block", CONSTANT_BLOCK("1e300", "2", "1e-300"), 3,
      ["block 1 (counting from 0): this block does not depend on the variables, and it is not positive semidefinite",
@@ -1183,25 +1150,21 @@ OPTIONS_MATRIX_FILES = [
      ["block 1 (counting from 0): this block does not depend on the variables, and 768 bits do not decide whether it is positive semidefinite",
       "Raise --prec"]),
 ]
-# The final check of a matrix file, on given points (--eval-y runs it for matrix files too): the block
-# [[1, 1e-232], [1e-232, y1]] has the determinant y1 - 1e-464.  name, y, what the check of the file says, what the
-# solver's own representation says.
+# The final check of a matrix file at given points: the block [[1, 1e-232], [1e-232, y1]] has the determinant
+# y1 - 1e-464.  name, y, what the check of the file says, what the solver's own representation says.
 OPTIONS_GRADED_BLOCK = [[("0", "0", "1"), ("0", "0", "1e-232")], [("0", "0", "1e-232"), ("1", "0", "0")]]
 OPTIONS_MATRIX_POINTS = [
     ("violated_below_the_grading", ["1e-470", "0"], "1 of 2 blocks violated", "1 of 2 blocks not positive semidefinite"),
     ("satisfied_above_it", ["1e-460", "0"], "0 of 2 blocks violated", "0 of 2 blocks not positive semidefinite"),
 ]
-# A matrix file is read at degree zero: every coefficient of degree one and above must be zero.  That is not asked of a
-# double, for which 1e-400 is zero and so is text that is no number: such a file of degree one would be read as one of degree
-# zero, to "certified" and exit 0.  The coefficient of degree one given to the first entry of the disc, exit status, text.
+# A matrix file is read at degree zero: every coefficient of degree one and above must be zero.  The coefficient of
+# degree one given to the first entry of the disc, exit status, text.
 OPTIONS_DEGREE_ONE = [
     ("0", 0, "certified at high precision"), ("-0.0", 0, "certified at high precision"), ("0e5", 0, "certified at high precision"),
     ("1e-300", 1, "polynomial of degree > 0"), ("1e-400", 1, "polynomial of degree > 0"), ("abc", 1, "bad number 'abc'"),
 ]
 # Numbers of the command line: option, value, what the one line of the message must say besides "bad value '<value>' of
-# <option>".  Through atof, atol and atoi --gap abc would ask for a gap of zero, --gap inf
-# would accept the first iterate, --prec 768abc would be 768,
-# and --feas 3 would switch off the test of the residual.
+# <option>".
 OPTIONS_BAD_VALUES = [
     ("--gap", "abc", "the relative duality gap to reach is a number above 0 and below 1"),
     ("--gap", "inf", "above 0 and below 1"), ("--gap", "nan", "above 0 and below 1"), ("--gap", "0", "above 0 and below 1"),
@@ -1219,8 +1182,7 @@ OPTIONS_BAD_VALUES = [
 ]
 # the unit disc and the disc of radius 2 around (0, 2): max y1 + y2 = sqrt 2; max y1 - y2 = (sqrt 15 - 1) / 4, where the two circles meet
 OPTIONS_OBJECTIVES_DISC = "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1 0 0 1 0 0 1\nU 0.5 0 0 0.5\n"
-# name, the objectives file, exit status, texts.  Two objectives with one label wrote to one directory, the second over
-# the first, exit status 0 and not a word; a form feed or a carriage return inside a line separated numbers.
+# name, the objectives file, exit status, texts
 OPTIONS_OBJECTIVES = [
     ("the_same_label_twice", b"a: 1 1 0\na: 1 -1 0\n", 2, ["line 2: the label 'a' is that of line 1 already", "every label must be different"]),
     ("labels_that_differ_in_case", b"a: 1 1 0\nb: 1 0 0\nA: 1 -1 0\n", 2, ["line 3: the label 'A' differs from 'a' of line 1 only in the case of its letters"]),
@@ -1257,23 +1219,21 @@ def signs_commandline_advice():
     path = write("signs_options_graded_block.json", matrix_file(["1", "0", "0"], [DISC_BLOCK, OPTIONS_GRADED_BLOCK]))
     for name, y, file_says, solver_says in OPTIONS_MATRIX_POINTS:
         code, out = pmp(path, ["--eval-y", write_y("signs_options_graded_block_" + name + ".y.txt", y)])
-        # (--eval-y ends with exit status 1 where the y violates a block, 0 where every block holds, and not 0 whatever the check finds)
+        # (--eval-y ends with exit status 1 where the y violates a block, 0 where every block holds)
         want_code = 0 if file_says.startswith("0 of") else 1
         ok = code == want_code and file_says in out and "in the solver's own representation: " + solver_says in out
         failed += report(ok, "signs and options: graded block, " + name, f"exit {code}   expected {want_code}, '{file_says}' from the file and '{solver_says}' from the solver's data", out)
         total += 1
-    # the same block in a native file, at a point that violates it by 1e-500 of its scale: the check of the file sees it,
+    # a graded block in a native file, at a point that violates it by 1e-500 of its scale: the check of the file sees it,
     # and so does the line on the solver's own representation
     path = write("signs_options_graded_native.cone", "scone-cone-problem 2\nn 1\nobjective -1 0\nP 2\n1 0\n1e-250 0\n0 1\n")
     code, out = solve(path, ["--eval-y", write_y("signs_options_graded_native.y.txt", ["1e-600"])])
-    # (exit status 1: the y violates a constraint; the status of --eval-y follows what the check finds)
     ok = code == 1 and "1 of 1 constraints violated" in out and "in the solver's own representation: 1 of 1 blocks not positive semidefinite" in out and "-1.000e-500" in out
     failed += report(ok, "signs and options: graded block of a native file, the solver's view", f"exit {code}   expected 1, and 1 of 1 violated, twice, at -1.000e-500 of the scale", out)
     total += 1
 
-    # A stage in multiprecision must not take "c + A y - s is zero as a double" for "s is c + A y": below 4.9e-324 it would declare
-    # its target reached at a y that the file finds outside the cone (a Hermitian block near threshold, a form the
-    # reader does not treat: the run cannot succeed, but no stage may claim that it did).
+    # A stage in multiprecision must not take "c + A y - s is zero as a double" for "s is c + A y": below 4.9e-324 it would
+    # declare its target reached at a y that the file finds outside the cone.
     path = write("signs_options_slack_below_a_double.cone", "scone-cone-problem 2\nn 2\nobjective 1 -1 0\nH 2\n1 0 0 0 0 0\n1 0 0 1e-170 -1e-340 0\n1 0 0 0 0 0\n" + BOX3)
     code, out = solve(path, ["--prec", "2048", "--work", "mp1536"])
     ok = code == 1 and "target reached" not in out and "result: NOT converged to the requested tolerance" in out and "1 of 2 constraints violated" in out
@@ -1288,25 +1248,23 @@ def signs_commandline_advice():
         ok = code == 2 and out.startswith(want) and meaning in out and out.count("\n") == 1
         failed += report(ok, "signs and options: %s %s" % (option, value), f"exit {code}   expected 2 and one line, '{want}... {meaning}'", out)
         total += 1
-    # an entry of --work whose number is followed by other text is not taken for the number
+    # entries of --work that are refused
     for value in ("dd,mp192abc", "dd,mp192/dd/dd", "dd,mp+192", "dd,mp63", "dd,mp1024"):
         code, out = solve(disc, ["--work", value])
         want = "bad entry '%s' in --work" % value.split(",")[1]
         failed += report(code == 2 and want in out, "signs and options: --work " + value, f"exit {code}   expected 2 and '{want}'", out)
         total += 1
-    # values at the ends of the ranges are taken: the smallest precision, and tolerances just inside (0, 1)
+    # values at the ends of the ranges are taken: the smallest precision, and tolerances inside (0, 1)
     for name, opts in (("--prec 101", ["--prec", "101", "--work", "dd"]), ("--gap 0.01", ["--gap", "0.01"]), ("--feas 0.5", ["--feas", "0.5"])):
         code, out = solve(disc, opts)
         m = re.search(r"bound: b\.y\s+=\s+(\S+)", out)
         ok = code == 0 and m is not None and abs(float(m.group(1)) - S2) <= 0.02 and " 0 of 1 constraints violated" in out
         failed += report(ok, "signs and options: " + name + " is taken", f"exit {code}   expected 0 and sqrt 2 to the gap asked", out)
         total += 1
-    # the two tolerances of the rule on the route, with enough digits to tell them apart ("3.0e-67 is below 3.0e-67")
     code, out = solve(disc, ["--ortho", "fast", "--gap", "2.96e-67"])
     want = "--ortho fast: --gap 2.96e-67 is below 2.97e-67 (2^-221)"
     failed += report(code == 2 and want in out, "signs and options: the tolerance and its limit are told apart", f"exit {code}   expected 2 and '{want}'", out)
     total += 1
-    # every option that the program accepts is in the text it prints when it is called without arguments
     code, out = run([SCONE])
     missing = [o for o in ("--cone", "--pmp", "--metric", "--out", "--objectives", "--eval-y", "--dump-rows", "--work", "--prec", "--gap", "--feas", "--kappa",
                            "--rho", "--schur", "--ortho", "--verbose", "--threads", "--maxit", "--no-center", "--quiet") if " " + o + " " not in out]
@@ -1318,12 +1276,10 @@ def signs_commandline_advice():
     for name, text, want_code, wants in OPTIONS_OBJECTIVES:
         outdir = os.path.join(OUT, "signs_options_objectives_" + name)
         code, out = solve(path, ["--objectives", write("signs_options_objectives_" + name + ".txt", text)], out=outdir)
-        # (the folder of --out is made and tested for writing as soon as the command line is read, before the objectives
-        # are: it may be there, and nothing is written into it.  The test asks that it is empty, not that it is absent.)
+        # (the folder of --out is made before the objectives are read: the test asks that it is empty, not that it is absent)
         ok = code == want_code and all(w in out for w in wants) and "result:" not in out and not (os.path.isdir(outdir) and os.listdir(outdir))
         failed += report(ok, "signs and options: objectives, " + name, f"exit {code}   expected {want_code} and {wants}, before anything is solved or written", out)
         total += 1
-    # a file with CR LF line ends, a comment, an empty line and tabs is read
     outdir = os.path.join(OUT, "signs_options_objectives_crlf")
     code, out = solve(path, ["--objectives", write("signs_options_objectives_crlf.txt", b"plus: 1 1 0\r\n# the second\r\n\r\nminus:\t1\t-1 0\r\n")], out=outdir)
     bounds = [float(x) for x in re.findall(r"bound: b\.y\s+=\s+(\S+)", out)]
@@ -1344,9 +1300,8 @@ def signs_commandline_advice():
         total += 1
 
     # ---- developer settings of the change of variables ----
-    # The exact products read nine environment variables of their developer; ORTHO_ZETA, ORTHO_FY and ORTHO_SROWS
-    # change the bits of the triangular matrix and of the rows, hence the hashes, of which the README says that another
-    # one means another build.  A run with any of the nine says so, in the report and on standard error.
+    # ORTHO_ZETA, ORTHO_FY and ORTHO_SROWS change the bits of the exact products, hence their hashes; a run with any of
+    # the nine ORTHO_ settings says so, in the report and on standard error.
     path = write("signs_options_developer.cone", MANY_ROWS)
     reference = dict(ROUTES_HASHES)["many_rows"]
     note = "NOTE: the change of variables was computed with developer settings (environment: "
@@ -1367,12 +1322,8 @@ def signs_commandline_advice():
         total += 1
 
     # ---- the advice of the failure report ----
-    # One constraint written at 1eK makes the feasible set 1eK long in the solver's variables, and the gap then asks for
-    # a residual of the multiplier equation of 1e-12 / 1eK: beyond some K the default ladder has too few digits.  The
-    # report then names a ladder, and that ladder must solve the file: the entry it adds has more bits than every entry
-    # before it (not "--work dd,mp192/dd,mp128"), and enough of them (for the second family at 1e100
-    # mp448 is too few: mp512 is needed).  What the README says of these two families ("Limits") is measured here, away
-    # from the edges, which depend on the last bits of the double-double iterates (measured at 46 | 47 and 37 | 38).
+    # One constraint written at 1eK makes the feasible set 1eK long in the solver's variables.  The ladder that the report
+    # names adds an entry with more bits than every entry before it, and must solve the file.
     named = re.compile(r"A higher precision at the end of the ladder can: --work ((?:dd|mp[0-9]+(?:/dd)?)(?:,(?:dd|mp[0-9]+(?:/dd)?))*)(?: with --prec ([0-9]+))?\n")
     bits = lambda entry: 106 if entry.startswith("dd") else int(entry[2:].split("/")[0])
     for family, exact, text, solved_at, advised_at in (
@@ -1384,10 +1335,8 @@ def signs_commandline_advice():
                          f"exit {code}   expected 0 and the optimum {exact:.14g} with the default ladder", out)
         total += 1
         for K in advised_at:
-            # The advice belongs to the estimate of --gap-rule distance (the residual times a distance): under
-            # that rule the default ladder does not solve the file, the report names a ladder,
-            # and that ladder, under the same rule, does.  Under the default rule, the certificate, there is no residual
-            # term and the default ladder solves the file: both are asserted.
+            # Under --gap-rule distance the default ladder does not solve the file, and the ladder that the report names
+            # does; under the default rule, the certificate, the default ladder solves it.
             path = write("signs_options_%s_at_1e%d.cone" % (family, K), text % (K, K))
             code, out = solve(path, ["--gap-rule", "distance"])
             m = named.search(out)
@@ -1402,11 +1351,9 @@ def signs_commandline_advice():
                              out + again[1] + now[1])
             total += 1
     # Where the multipliers are nowhere near their equation the report says so and names no ladder: a matrix block
-    # written at 1e100 next to a unitarity record
-    # (the residual stays at 1.00e+00).
+    # written at 1e100 next to a unitarity record (the residual stays at 1.00e+00).
     path = write("signs_options_block_at_1e100.cone", "scone-cone-problem 2\nn 2\nobjective 0 1 0\nU 1 0 0 1\nP 2\n1e100 0 0\n-0.5e100 0 1e100\n1e100 0 0\n")
     code, out = solve(path, [])
-    # (the words are those of the certificate: no certificate, with what the multipliers miss, |e| = 1.00e+00)
     ok = (code == 1 and "why no certificate: eta = " in out and "|e| = 1.00e+00" in out and "its multipliers are not near a solution of their equation" in out
           and "A higher precision" not in out and "the gap is missed by its residual term" not in out and " 0 of 2 constraints violated" in out)
     failed += report(ok, "signs and options: no ladder is advised where the multipliers are far from their equation", f"exit {code}   expected 1, what the multipliers miss, and no ladder", out)
@@ -1419,10 +1366,8 @@ NOT_CERTIFIED = "the exact products modulo primes could not certify their result
 
 
 # ---- two opposite inequalities are an equality ---------------------------------------------------------
-# SDPB writes an equality as two inequalities, c + a.y >= 0 and -(c + a.y) >= 0, and so does a native file made from
-# its input: the feasible set has no interior, and no path through the interior converges.  Both readers read such a pair
-# as the equality it states (src/cone.hpp, "two opposite records: an equality" and "matrix files: two opposite 1 x 1
-# blocks").  The decision is exact, on the decimal numbers of the file.
+# SDPB writes an equality as two inequalities, c + a.y >= 0 and -(c + a.y) >= 0: the feasible set has no interior.  Both
+# readers read such a pair as the equality it states, deciding exactly, on the decimal numbers of the file.
 PAIRS_Y1 = DISC_TEXT.replace("objective 1 1 0", "objective 1 0 0")   # max y1 on the unit disc: 1 without anything else
 PAIRS_HALF = 1.0 / S2                                                 # with y1 = y2
 PAIRS_SHIFTED = (-0.6 + math.sqrt(7.64)) / 4.0                        # with y1 - y2 = -0.3
@@ -1446,10 +1391,10 @@ PAIRS_SOLVED = [
     ("pair", PAIRS_HALF, "L 0 1 -1\nL 0 -1 1\n", "lines 5 and 6", [], None),
     # one of the two multiplied by a positive number, and a constant: 0.03 + 0.1 (y1 - y2) >= 0, -0.09 - 0.3 (y1 - y2) >= 0
     ("pair_with_a_factor_and_a_constant", PAIRS_SHIFTED, "L 0.03 0.1 -0.1\nL -0.09 -0.3 0.3\n", "lines 5 and 6", [], None),
-    # (i) the same inequality in another notation: a matrix record of size one
+    # the same inequality in another notation: a matrix record of size one
     ("pair_L_and_P1", PAIRS_HALF, "P 1\n0 1 -1\nL 0 -2 2\n", "lines 5 and 7", [], None),
     ("pair_of_H1", PAIRS_HALF, "H 1\n0 0 1 0 -1 0\nH 1\n0 0 -2 0 2 0\n", "lines 5 and 7", [], None),
-    # (ii) two opposite matrices: M >= 0 and -3 M >= 0 mean M = 0, every entry an equality
+    # two opposite matrices: M >= 0 and -3 M >= 0 mean M = 0, every entry an equality
     ("pair_of_P2", PAIRS_HALF, "P 2\n0 1 -1\n0 0 0\n0 2 -2\nP 2\n0 -3 3\n0 0 0\n0 -6 6\n", "of opposite matrix records is read as equalities", [], None),
     ("pair_of_H2", PAIRS_HALF, "H 2\n0 0 1 0 -1 0\n0 0 0 1 0 -1\n0 0 1 0 -1 0\nH 2\n0 0 -1 0 1 0\n0 0 0 -1 0 1\n0 0 -1 0 1 0\n",
      "of opposite matrix records is read as equalities", [], None),
@@ -1460,16 +1405,14 @@ PAIRS_SOLVED = [
     # the equalities eliminated in rounded numbers: the two records of the pair vanish by what the file says
     ("pair_in_rounded_numbers", PAIRS_SHIFTED, "L 0.03 0.1 -0.1\nL -0.09 -0.3 0.3\n", "lines 5 and 6", [], {"SCONE_EXACT_WORK": "0"}),
     # Numbers beyond the reach of the fractions (1e-30000): the pair is still found exactly, on integers times powers of
-    # ten, and its two records vanish by what the file says, although the equalities are then eliminated in rounded
-    # numbers.  (The E record next to one L record that repeats it is refused at this scale: README, "Limits".)
+    # ten, although the equalities are then eliminated in rounded numbers.
     ("pair_beyond_the_reach_of_fractions", PAIRS_HALF, "L 0 1e-30000 -1e-30000\nL 0 -1e-30000 1e-30000\n", "lines 5 and 6", [], None),
-    # (iii) opposite up to a constant of the harmless sign: a strip of positive width, an ordinary problem
+    # opposite up to a constant of the harmless sign: a strip of positive width, an ordinary problem
     ("strip_between_two_opposite_rows", PAIRS_STRIP, "L 0 1 -1\nL 0.5 -1 1\n", None, [], None),
-    # (iv) the same inequality twice: nothing is opposite
+    # the same inequality twice: nothing is opposite
     ("same_inequality_twice", 1.0, "L 0 1 -1\nL 0 1 -1\n", None, [], None),
-    # Two opposite matrices whose entries are multiples of ONE affine form, t [[0.3, 0.1], [0.1, 0.7]] with
-    # t = 0.03 + 0.1 (y1 - y2), in numbers that are not binary numbers: that the three entries repeat each other is read
-    # off the file, exactly, so one equality is eliminated, also in rounded numbers (which could not tell).
+    # Two opposite matrices whose entries are multiples of one affine form (PAIRS_ONE_FORM), in numbers that are not binary
+    # numbers: that the three entries repeat each other is read off the file, exactly, so one equality is eliminated.
     ("matrix_pair_of_one_form", PAIRS_SHIFTED, PAIRS_ONE_FORM, "of opposite matrix records is read as equalities", [], None),
     ("matrix_pair_of_one_form_in_rounded_numbers", PAIRS_SHIFTED, PAIRS_ONE_FORM, "of opposite matrix records is read as equalities", [],
      {"SCONE_EXACT_WORK": "0"}),
@@ -1487,7 +1430,7 @@ PAIRS_SOLVED = [
 ]
 # files that are infeasible, as the reader says at once (exit status 3): name, records, texts of the message
 PAIRS_INFEASIBLE = [
-    # (iii) opposite up to a constant of the wrong sign: y1 - y2 >= 0 and y1 - y2 <= -0.001
+    # opposite up to a constant of the wrong sign: y1 - y2 >= 0 and y1 - y2 <= -0.001
     ("opposite_rows_that_contradict", "L 0 1 -1\nL -0.001 -1 1\n", ["line 5: this inequality and the one of line 6 cannot both hold", "the problem is infeasible"]),
     # the equality of a pair against an E record: y1 = y2 and y1 = y2 - 1
     ("pair_against_an_equality", "E 1 1 -1\nL 0 1 -1\nL 0 -1 1\n",
@@ -1571,9 +1514,8 @@ def opposite_records(py):
                      "   expected 0, 0, the optimum sqrt(224)/10 and the same bytes", out + out2)
     total += 1
 
-    # (vi) Opposite only to the digits that were printed: y1 - y2 >= 0 and -y1 + (1 + 1e-43) y2 >= 0.  The file says that
-    # the two differ, and it is not guessed that they should not: no pair.  (What is left is a wedge 1e-43 wide; if the
-    # iteration gets through it the optimum is 1 / sqrt 2, and if it does not the run must not end with exit status 0.)
+    # Opposite only to the digits that were printed: y1 - y2 >= 0 and -y1 + (1 + 1e-43) y2 >= 0 are no pair.  The wedge
+    # between them is 1e-43 wide: the run ends with 1 / sqrt 2 and exit status 0, or with exit status 1.
     code, out = solve(write("pairs_nearly_opposite.cone", PAIRS_Y1 + "L 0 1 -1\nL 0 -1 1." + "0" * 42 + "1\n"), [])
     ok = not noted(out) and (solved(code, out, PAIRS_HALF) if code == 0 else code == 1)
     failed += report(ok, "pairs: nearly_opposite_is_not_a_pair", f"exit {code}   expected no note about opposite records, and 1/sqrt 2 if the run ends with 0", out)
@@ -1599,12 +1541,8 @@ def opposite_records(py):
     total += 1
 
     # ---- pairs that only the fractions of the file decide ----
-    # (1) An entry of two opposite matrices of which rounded numbers cannot tell whether it follows from the other
-    # equalities.  M = diag(y1 - y2, y1 - (1 + 1e-250) y2) and -M: the second entry differs from the first in its 250th
-    # digit and says y2 = 0.  In fractions that is seen: y1 = y2 = 0, the optimum of max y1 is 0.  When the equalities are
-    # eliminated in rounded numbers the entry must not be passed over in silence and the two records taken for zero (that
-    # would be the bound 1 / sqrt 2 here, and a result for the infeasible file of PAIRS_TWO_CONSTANTS).  The run
-    # must stop instead, as it does for the same two statements written as E records, and name the entry.
+    # PAIRS_TWO_ENTRIES: in fractions y1 = y2 = 0 and max y1 is 0.  Where the equalities are eliminated in rounded numbers
+    # the run must stop and name the entry, not take the two records for zero (that would give 1 / sqrt 2).
     code, out = solve(write("pairs_matrix_pair_entries_250.cone", PAIRS_Y1 + PAIRS_TWO_ENTRIES), [])
     ok = solved(code, out, 0.0) and "the equalities fix every variable" in out and "of opposite matrix records is read as equalities" in out
     failed += report(ok, "pairs: matrix pair, entries that differ in the 250th digit", f"exit {code}   expected 0, both variables fixed, and the bound 0", out)
@@ -1615,7 +1553,6 @@ def opposite_records(py):
     entry8 = "line 5: once the other equalities are used, nothing of the equality of line 8 (an entry of the matrix of this record, which must be zero because the record of line 9 is the opposite matrix) stands above the rounding of"
     entry10 = "line 7: once the other equalities are used, nothing of the equality of line 10 (an entry of the matrix of this record, which must be zero because the record of line 11 is the opposite matrix) stands above the rounding of"
     for name, text, env, wants in (
-            # rounded numbers because the test asks for them
             ("entries that differ in the 250th digit, in rounded numbers", PAIRS_Y1 + PAIRS_TWO_ENTRIES, {"SCONE_EXACT_WORK": "0"}, [entry8] + cannot_tell),
             # rounded numbers because an E record of the file has a number at 1e-30000, beyond the reach of the fractions
             ("entries that differ in the 250th digit, next to a number at 1e-30000", head3 + three(PAIRS_TWO_ENTRIES), None,
@@ -1631,19 +1568,9 @@ def opposite_records(py):
         failed += report(ok, "pairs: matrix pair, " + name, f"exit {code}   expected 1 (never 0: the optimum of what is left is not that of the file) and {wants[1:]}", out)
         total += 1
 
-    # (2) The search is not quadratic on a file that is built against its key.  3,000 times the rows 5 + y1 - c y2 >= 0
-    # and 5 - y1 + c' y2 >= 0, no two of them proportional, which share their signs and
-    #   no_key   stand next to a row whose first number is the prime 2^61 - 1 of the keys: that row has no key, and all
-    #            the records of its signature are then taken together;
-    #   one_key  have c, c' = 1 + k (2^61 - 1): every row has the same key.
-    # Each file also holds one pair, among the rows that the key does not tell apart, which must be found.  The reader
-    # does not compare every record with every other (18 million exact comparisons for 6,000 rows, 200 million
-    # for 20,000): it sorts them, about log2 of their number comparisons for each.  (Counted by the reader, in its
-    # debug line; the file is only read, --dump-rows.)
-    # How many it makes for each record depends on the sort routine of the C++ library, since every comparison of that
-    # routine is counted: 11.4 and 15.2 with the library of Apple clang, 40.1 and 15.8 with that of g++ 11 (a bound of
-    # 40 fails there on the first file).  The bound is 100 for each record, 8 log2 of their number; two by two it
-    # would be 3,000.
+    # The search is not quadratic on a file built against its key: 6,000 rows that share their signs, next to a row
+    # without key (no_key) or all with one key (one_key), among which the one pair must be found.  The bound, 100 exact
+    # comparisons for each record, leaves room for the sort routine of the C++ library, whose comparisons are counted.
     prime, rows = 2305843009213693951, 3000
     no_key = sum((["L 5 1 -1.%06d1" % (2 * k), "L 5 -1 1.%06d1" % (2 * k + 1)] for k in range(rows)), []) + ["L 5 %d -3" % prime, "L 0 %d -3" % prime, "L 0 -%d 6" % (2 * prime)]
     one_key = sum((["L 5 1 -%d" % (1 + k * prime), "L 5 -1 %d" % (1 + (k + rows) * prime)] for k in range(rows)), []) + ["L 0 1 -%d" % (1 + 2 * rows * prime), "L 0 -3 %d" % (3 + 6 * rows * prime)]
@@ -1658,7 +1585,7 @@ def opposite_records(py):
                          + f"   exit {code}   expected at most 100 comparisons for each record, and the pair of {pair}", out)
         total += 1
 
-    # (3) One variable: every inequality has the same signs, so all four reach the exact comparison.  y >= -1, y <= 1,
+    # One variable: every inequality has the same signs, so all four reach the exact comparison.  y >= -1, y <= 1,
     # and the pair y >= 0.25, 0.75 - 3 y >= 0, which fixes y = 0.25.
     code, out = solve(write("pairs_one_variable.cone", "scone-cone-problem 2\nn 1\nobjective 1 0\nL 1 1\nL 1 -1\nL -0.25 1\nL 0.75 -3\n"), [])
     ok = solved(code, out, 0.25) and "lines 6 and 7" in out and "the equalities fix every variable" in out
@@ -1670,6 +1597,8 @@ def opposite_records(py):
     one = lambda a, b, c: [[(a, b, c)]]   # the 1 x 1 block a y1 + b y2 + c >= 0
 
     def matrix_solved(code, out, exact):
+        # (the last report, which goes with the exit status: "the reports of one run", above)
+        out = last_report(out)
         m = re.search(r"bound: b\.y\s+=\s+(\S+)", out)
         feas = re.search(r"(\d+) of (\d+) blocks violated", out)
         return (code == 0 and m is not None and abs(float(m.group(1)) - exact) <= 1e-10 and feas is not None and feas.group(1) == "0"
@@ -1725,8 +1654,7 @@ def opposite_records(py):
     failed += report(ok, "pairs: matrix file, pairs that fix every variable", f"exit {code}   expected {wants}, and the bound 0.5 if the run ends with 0", out)
     total += 1
 
-    # ---- the same for matrix files ----
-    # the variable that the normalisation fixes is the first one, z = (1, y1, y2): the constant of a block is its first number
+    # the normalisation fixes the first variable, z = (1, y1, y2): the constant of a block is its first number
     first = lambda c, a, b: [[(c, a, b)]]   # the 1 x 1 block c + a y1 + b y2 >= 0
     disc = [[("1", "1", "0"), ("0", "0", "1")], [("0", "0", "1"), ("1", "-1", "0")]]
     text = matrix_file(["0", "1", "0"], [disc, first("0.03", "0.1", "-0.1"), first("-0.09", "-0.3", "0.3")]).replace(
@@ -1754,9 +1682,8 @@ def opposite_records(py):
         failed += report(ok, "pairs: matrix file, " + name, f"exit {code}   expected 3, block 1, and the words '{clause}' " + ("" if with_clause else "NOT ") + "in the message", out)
         total += 1
 
-    # ---- a large problem that has such a pair (the dual problem of dual spin content (0, 0)), in its three forms: a
-    # native file with the equality as an E record (problem_eq.cone), the same with two L records (problem.cone), and
-    # the matrix file (pmp.json) ----
+    # ---- a large problem that has such a pair, in three forms: the equality as an E record (problem_eq.cone), as two L
+    # records (problem.cone), and the matrix file (pmp.json) ----
     # The files have 14 to 19 MB each and are not part of the tests: the two cases run when the environment variable
     # SCONE_TEST_PAIR_PROBLEM names the folder that holds them.
     folder = os.environ.get("SCONE_TEST_PAIR_PROBLEM", "")
@@ -1848,7 +1775,6 @@ def routes():
         failed += report(ok, "routes: two objectives, " + route, f"bounds {bounds}   expected [2, 1.25]   exit {code}", out)
         total += 1
 
-    # files that are refused: the same message and exit status whichever route is asked for
     for name, text, opts, want in ROUTES_REFUSED:
         path = write("route_refused_" + name + ".cone", text)
         gs = solve(path, opts + ["--ortho", "gs"])
@@ -1871,8 +1797,7 @@ def routes():
           and fast[0] == 1 and "--ortho fast: " + NOT_CERTIFIED in fast[1])
     failed += report(ok, "routes: beyond the range of the fast routine", f"exits {auto[0]}, {gs[0]}, {fast[0]}   expected 0, 0, 1, and the same y.txt", auto[1] + gs[1] + fast[1])
     total += 1
-    # The same when the routine gives up at the last moment, with its result complete and checked (a testing knob):
-    # nothing had been written.  40 unknowns, 1340 rows.
+    # The same when the routine gives up at the last moment (ORTHO_FAIL_LATE), on 40 unknowns and 1340 rows.
     path = write("route_late.cone", MANY_ROWS)
     out_late, out_gs = os.path.join(OUT, "route_late_auto"), os.path.join(OUT, "route_late_gs")
     late = solve(path, ["--ortho", "auto"], out=out_late, env={"ORTHO_FAIL_LATE": "1"})
@@ -1900,16 +1825,12 @@ def routes():
         failed += report(ok, "routes: " + name, f"exit {code}   expected {want_code} and {wants}", out)
         total += 1
 
-    # The rule leaves 40 bits for the size of the solution in the solver's variables.  A feasible set that is 1e30 long
-    # there uses them up at a gap of 1e-60: the answer is right and verified, and the report says what was left.
+    # A feasible set 1e30 long in the solver's variables at a gap of 1e-60: the forced fast route, which holds the rows to
+    # 2^-261, ends with exit status 1 at the right bound, with the note and the remedy (--ortho gs, which solves it).
     path = write("route_margin.cone", "scone-cone-problem 2\nn 2\nobjective 1 1 0\nL 2e30 -1e30 0\nL 1 0 -1\nL 0 1 0\nL 0 0 1\n")
     fast = solve(path, ["--ortho", "fast", "--work", "dd,mp192/dd,mp512", "--gap", "1e-60"])
     gs = solve(path, ["--ortho", "gs", "--work", "dd,mp192/dd,mp512", "--gap", "1e-60"])
     note = "NOTE: with the exact products of the change of variables the solver holds its rows to 2^-261"
-    # The forced fast route does not reach this gap, and the report says why.
-    # The certificate counts what the rows that are held can differ from the rows of the file (2^-261 of their size,
-    # times a solution 1e30 large) in its upper bound, which then misses a gap of 1e-60: exit status 1, the bound right,
-    # the note, and the remedy (--ortho gs, which solves it; --ortho auto sends this file there by itself).
     m = re.search(r"bound: b\.y\s+=\s+(\S+)", fast[1])
     ok = (fast[0] == 1 and m is not None and abs(float(m.group(1)) - 3.0) <= 1e-10 and note in fast[1] and "to 2^-160 only" in fast[1]
           and "--ortho gs holds them to the bits of --prec" in fast[1] and solved(*gs, 3.0) and "NOTE: with the exact products" not in gs[1])
@@ -1924,7 +1845,6 @@ def routes():
             ("fast is refused for such a metric", ["--ortho", "fast", "--metric", "unitarity"], 1,
              ["--ortho fast: the inner product is over 2 of the 3 constraint rows"], None),
             ("ortho_unknown_word", ["--ortho", "Fast"], 2, ["bad value 'Fast' of --ortho (auto | fast | gs)"], None),
-            # --verbose: the stage times of the fast routine
             ("stage times with --verbose", ["--ortho", "fast", "--verbose"], 0, [FAST_LINE, "sketch+factor", "product", "total"], 1.5)):
         code, out = solve(path, opts)
         ok = code == want_code and all(w in out for w in wants) and (exact is None or solved(code, out, exact))
@@ -1987,7 +1907,7 @@ def reader_and_final_check(py):
         failed += report(ok, "reader: fractions against rounded numbers, " + name, m.group(0) if m else "no line of the check", out)
         total += 1
 
-    # the final check on its own (--eval-y comes before the reader): records without y, decided on the decimal numbers
+    # the final check on its own (--eval-y): records without y, decided on the decimal numbers
     y2 = write_y("reader_y2.txt", ["0.33", "0.01"])
     for name, record, want in (
             ("matrix_indefinite_by_1e-240", "P 2\n1 0 0\n0.3 0 0\n0.08" + "9" * 238 + " 0 0\n", (1, 0, 0)),
@@ -2008,9 +1928,8 @@ def reader_and_final_check(py):
         failed += report(got == want, "reader: final check, " + name, f"violated, undecided, equalities not satisfied: {got}   expected {want}", out)
         total += 1
 
-    # A file that cannot be read, met first by the final check (--eval-y): one message, that of the reader, with its
-    # line and its exit status.  (An exit from inside the parallel loop of the final check would give two messages in an
-    # order that changes from run to run.)
+    # A file that cannot be read, met first by the final check (--eval-y): one message, that of the reader, with its line
+    # and its exit status, at every run (an exit from inside the parallel loop of the check would give two).
     path = write("reader_two_errors.cone", TWO_ERRORS)
     outs = [run([SCONE, "--cone", path, "--eval-y", y2, "--quiet", "--threads", "4"] + TEST_ARGS) for _ in range(8)]
     ok = all(c == 1 and o.count(", line ") == 1 and "line 8: 'x' is not a number" in o for c, o in outs)
@@ -2067,10 +1986,8 @@ def reader_and_final_check(py):
 
 
 # ---- the precision ladder, and tools/check_cone.py next to the solver ----
-# The two cases on the precision ladder do not wait for a message that depends on the last bits of the double-double
-# iterates: with a compiler that does not fuse a*b+c in the double-double arithmetic (g++ with -ffp-contract=off)
-# such a message may not come, the answer being right.  They are stated here by what holds on every
-# path: see ladder_and_checker.
+# The cases on the precision ladder assert only what holds on every path: a message that depends on the last bits of
+# the double-double iterates may not come (with a compiler that does not fuse a*b+c, for one), the answer being right.
 LADDER_ENTRY = r"(?:double|dd/double|dd|mp[0-9]+(?:/dd|/double)?)"
 NAMED_LADDER = re.compile(r"--work (" + LADDER_ENTRY + r"(?:," + LADDER_ENTRY + r")*)(?: with --prec ([0-9]+))?")
 BEST_ITERATE_OPTIMUM = "-0.58637357086766226668984189697195829346"   # the optimum of BEST_ITERATE, with all its digits
@@ -2084,9 +2001,7 @@ THRESHOLD_30000 = HEAD2 + "D 1e-30000 1e-30000 0 0 1e-30170 -1e-30340 0\n" + BOX
 ROOT_HALF = "0.7071067811865"   # 1 / sqrt 2 cut short: (ROOT_HALF, -ROOT_HALF) lies inside the unit disc, and its two components add up to zero
 # The checker and the final check of the solver on a problem and a y: name, problem, y, (violated, undecided) from both
 CHECKER_SAME_VERDICT = [
-    # The constants of D and Q are formed exactly whatever their scale.  The checker formed them in fractions, and only
-    # for numbers between 1e-20000 and 1e20000: a disc near threshold written at 1e-30000 came out undecided, also at
-    # the solution that the solver had verified.
+    # The constants of D and Q are formed exactly whatever their scale
     ("threshold_disc_at_1e-30000_inside", THRESHOLD_30000, ["1", "0.6"], (0, 0)),
     ("threshold_disc_at_1e-30000_outside", THRESHOLD_30000, ["1", "0.4"], (1, 0)),
     ("threshold_cone_at_1e30000_inside", HEAD2 + "Q 1e30000 0 0 1e30000 0 0 1e29830 -1e29660 0\n" + BOX3, ["1", "0.6"], (0, 0)),
@@ -2096,10 +2011,9 @@ CHECKER_SAME_VERDICT = [
     # the same third number next to two that cancel in part, 1 and 1 -+ 1e-400: what they leave decides
     ("disc_inside_by_1e-400_next_to_1e-30000", DISC_TEXT + "D 1 0." + "9" * 400 + " 1e-30000 0 0 0 0\n", ["0.5", "0.5"], (0, 0)),
     ("disc_outside_by_1e-400_next_to_1e-30000", DISC_TEXT + "D 1 1." + "0" * 399 + "1 1e-30000 0 0 0 0\n", ["0.5", "0.5"], (1, 0)),
-    # a constant matrix just within the reach of the fractions of both (a power of ten of 20005 places, in a number of 9 characters)
+    # a constant matrix, singular in the file, written at 1e-20005
     ("constant_matrix_singular_at_1e-20005", DISC_TEXT + "P 2\n1e-20005 0 0\n0.3e-20005 0 0\n0.09e-20005 0 0\n", ["0.5", "0.5"], (0, 0)),
-    # Numbers that Python does not convert unless told: more than 4300 digits.  The checker ended with a traceback, and
-    # with the exit status that means "violated"; on a zero written with a long exponent it did not end at all.
+    # Numbers that Python does not convert unless told: more than 4300 digits
     ("mantissa_of_5000_digits_inside", DISC_TEXT + "D 1 0." + "9" * 5000 + " 0 0 0 0 0\n", ["0.5", "0.5"], (0, 0)),
     ("mantissa_of_5000_digits_outside", DISC_TEXT + "D 1 1." + "0" * 4999 + "1 0 0 0 0 0\n", ["0.5", "0.5"], (1, 0)),
     ("zero_with_an_exponent_of_5000_digits", DISC_TEXT + "L 0e" + "9" * 5000 + " 1 0\n", ["0.5", "0.5"], (0, 0)),
@@ -2133,8 +2047,7 @@ CHECKER_CHECKS = [
     ("inequality_at_equal_decimals_named", VAR_A, ["0.7", "0.7"], ["--boundary", "6"], 0, ["on the boundary (--boundary) = 1"]),
     ("inequality_at_equal_decimals_in_a_range", VAR_A, ["0.7", "0.7"], ["--boundary", "5-6"], 0, ["on the boundary (--boundary) = 1"]),
     # An equality in disguise through a zero on the diagonal: the entry next to it is zero to rounding at this y.  The
-    # record is undecided as it stands, and on the boundary when --boundary names it
-    # (zero_diagonal_named below).
+    # record is undecided as it stands, and on the boundary when --boundary names it.
     ("zero_diagonal_as_it_stands", ZERO_DIAGONAL, [ROOT_HALF, "-" + ROOT_HALF], [], 3, ["undecided at 1000 bits    = 1"]),
     ("zero_diagonal_named", ZERO_DIAGONAL, [ROOT_HALF, "-" + ROOT_HALF], ["--boundary", "5"], 0, ["constraints violated      = 0 of 2", "on the boundary (--boundary) = 1"]),
     ("zero_diagonal_hermitian_named", ZERO_DIAGONAL_H, [ROOT_HALF, "-" + ROOT_HALF], ["--boundary", "5"], 0, ["on the boundary (--boundary) = 1"]),
@@ -2209,11 +2122,8 @@ def ladder_and_checker(py):
     tools/check_cone.py against the solver (the lists CHECKER_... above)"""
     failed = total = 0
 
-    # The default ladder does not solve the file with one row at 1e50; its report names a ladder; that ladder solves
-    # it.  (The case relies on the exit status, on a ladder standing after the word --work in the report, and on
-    # nothing else of its wording.)
-    # (Under --gap-rule distance, the rule whose report names ladders.  The default rule solves this file with
-    # the default ladder: main(), "one_row_at_1e50".)
+    # Under --gap-rule distance the default ladder does not solve the file with one row at 1e50, and the ladder that its
+    # report names does (only the exit status and a ladder after the word --work are read of the report).
     path = write("reader_one_row_at_1e50.cone", ONE_ROW_1E50)
     code, out = solve(path, ["--gap-rule", "distance"])
     named = NAMED_LADDER.findall(out.split("result:")[-1])
@@ -2223,11 +2133,8 @@ def ladder_and_checker(py):
                      f"exit {code} with the default ladder; the report names '{ladder}'; with it exit {again[0]}   expected 1, a ladder, then 0 and the bound 3",
                      out + again[1])
     total += 1
-    # The iterate that double-double hands to the next entry, on both routes of the change of variables: on some paths
-    # it is the last one, on others an earlier one that was kept (see handed_on).  Then the next entry reaches the gap
-    # of 1e-25, and the bound is right to that.
-    # (Under --gap-rule distance, where double-double hands on to the next entry.  Under the default rule
-    # double-double reaches this gap by itself, with a certificate: asserted after the loop.)
+    # Under --gap-rule distance, on both routes: the iterate that double-double hands to the next entry (handed_on), and
+    # the gap of 1e-25 reached by that entry.  Under the default rule double-double reaches it by itself (after the loop).
     path = write("reader_best_iterate.cone", BEST_ITERATE[2])
     for route in ("gs", "fast"):
         code, out = run([SCONE, "--cone", path, "--threads", "2"] + TEST_ARGS + ["--gap-rule", "distance", "--gap", "1e-25", "--ortho", route])
@@ -2302,13 +2209,12 @@ def ladder_and_checker(py):
         ccode, cout = check(py, lines, path, os.path.join(outdir, "y.txt")) if code == 0 else (None, "")
         return code == 0 and ccode == 0 and "undecided" not in cout, lines, f"solver exit {code}, checker exit {ccode}", out + cout
     for name, text, opts, want_lines in (
-            # y1 = y2 in binary makes y1 - y2 >= 0 an exact zero for the solver, which named no line; the checker, with two
-            # decimal numbers, could not confirm.  (--ortho gs: on the other route the y of this small problem is a short
-            # binary number, exact in decimal as well, and the checker needs no telling.)
+            # y1 = y2 makes the record of line 6 an exact zero for the solver, which names it for the checker (--ortho gs:
+            # on the other route the y of this small problem is a short binary number, exact in decimal as well)
             ("inequality_that_repeats_an_equality", VAR_A, ["--ortho", "gs"], "6"),
             ("inequality_that_repeats_an_equality_any_route", VAR_A, [], "6"),
-            # fourteen such records, thirteen of them on consecutive lines: the list of the report is whole (it does
-            # not stop after twelve lines) and writes a run of lines as a range, which the checker takes
+            # fourteen such records, thirteen of them on consecutive lines: the list of the report is whole and writes a
+            # run of lines as a range, which the checker takes
             ("fourteen_inequalities_that_repeat_an_equality", VAR_A + "L 0 1 -1\n" * 12 + "L 5 -1 0\nL 0 2 -2\n", ["--ortho", "gs"], "6-18,20"),
             ("zero_diagonal_next_to_a_sum", ZERO_DIAGONAL, ["--ortho", "gs"], "5"),
             ("zero_diagonal_next_to_a_sum_hermitian", ZERO_DIAGONAL_H, ["--ortho", "gs"], "5"),
@@ -2348,11 +2254,8 @@ def centring_and_fallback_start():
     cases keep the centring tested on what the reader does not take (see "a feasible set without interior"
     below)."""
     failed = total = 0
-    # One certificate decides on every path (src/main.cpp, "the certificate"), and the cases below are stated in
-    # its words.  What they assert in substance: no wrong bound with exit status 0 on any file; a file that is not
-    # solved ends with exit status 1 at a feasible point with the reason; and two kinds of file that the
-    # certificate cannot reach by its nature and that the README lists ("Limits"): a direction without end that
-    # the objective ignores, and a supremum that is not attained.
+    # The cases below are stated in the words of the certificate.  What they assert: no wrong bound with exit status 0;
+    # a file that is not solved ends with exit status 1 at a feasible point, with the reason.
     certified = "result: optimal to the requested tolerance, certified at high precision"
     no_certificate = "why no certificate"
 
@@ -2373,17 +2276,15 @@ def centring_and_fallback_start():
                          f"exit {code}, bound {bound:.6g}   expected the optimum {exact:.12g} with exit 0, or exit 1 at a feasible point with the reason", out)
         total += 1
     # The same disc with y2 <= 1.5 at 1eK and the objective y2: the optimum, 1.5, lies 1.5eK units from where the
-    # fallback start begins, and is found; the multipliers vouch for it, and the report says so.
+    # fallback start begins, and is found and certified.
     for K in (60, 100, 150):
         path = write("centring_far_row_active_%d.cone" % K, "scone-cone-problem 2\nn 2\nobjective 0 1 0\nU 1 0 0 1\nL 1.5e%d 0 -1e%d\n" % (K, K))
         code, out = solve(path, [])
         failed += report(solved(code, out, 1.5) and certified in out, "centring: an optimum 1.5e%d units from the fallback start" % K,
                          f"exit {code}, bound {bound_of(out):.14g}   expected 0, 1.5, and the certificate", out)
         total += 1
-    # The feasible set does not end along y3, which the objective ignores: one multiplier vanishes at the optimum.  The
-    # vouching took that multiplier to the boundary of its cone and called the file solved.  The certificate exhibits
-    # multipliers INSIDE the cone, and none inside it satisfy their equation here (eta is at least 1 for every one of
-    # them): exit status 1 at a feasible point whose bound is the optimum, with the reason (README, "Limits").
+    # The feasible set does not end along y3, which the objective ignores: no multipliers inside the cone satisfy their
+    # equation, and the run ends with exit status 1 at a feasible point whose bound is the optimum, with the reason.
     path = write("centring_a_direction_without_end_that_the_objective_ignores.cone", "scone-cone-problem 2\nn 3\nobjective 0 1 0 0\nD 1 0 0 1 0 0 1 0 0\nL 100 0 0 -1\n")
     code, out = solve(path, [])
     ok = (code == 1 and abs(bound_of(out) - 1.0) <= 1e-9 and bound_of(out) <= 1.0 + 1e-30 and " 0 of 2 constraints violated" in out and no_certificate in out
@@ -2393,7 +2294,7 @@ def centring_and_fallback_start():
     total += 1
     for name, text, opts, want, texts in (
             # an optimum that is not unique (y2 is free between two rows that are not active): solved, by multipliers that
-            # the certificate has corrected (those of the iterates never balance: rho stays at 3.8 down to the last digits)
+            # the certificate has corrected
             ("an optimum that is not unique", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nU 0.3 0.4 -0.2 0.5\nL 1e10 -1e10 0e10\nL 1e10 0e10 -1e10\n"
              "L 1e10 1e10 0e10\nL 1e10 0e10 1e10\n", [], 1.0, [certified, "corrected for what these miss of their equation"]),
             ("no objective", "scone-cone-problem 2\nn 1\nobjective .0 .701\nL -0.508 0.180\n", [], 0.701,
@@ -2416,8 +2317,7 @@ def centring_and_fallback_start():
     failed += report(ok, "centring: a benchmark-like file from the generic start", f"exits {code}, {code2}; bounds {bound_of(out):.14g}, {bound_of(out2):.14g}"
                      "   expected 0, 0 and the same bound, both with the certificate", out + out2)
     total += 1
-    # A supremum that is not attained (-y1 over y1 y2 >= 1): the iterates run off along y2 and the multipliers lie
-    # against the boundary of their cone; no gap is claimed that they do not vouch for.
+    # A supremum that is not attained (-y1 over y1 y2 >= 1): the iterates run off along y2, and no gap is claimed.
     path = write("centring_supremum_not_attained.cone", "scone-cone-problem 2\nn 2\nobjective -1 0 0\nP 2\n0 1 0\n1 0 0\n0 0 1\n")
     code, out = solve(path, [])
     bound = bound_of(out)
@@ -2431,10 +2331,8 @@ def centring_and_fallback_start():
     row = "0.31 -0.72 0.25 0.11 -0.43 0.58 -0.09 0.66 -0.37 0.21 0.05 -0.5"
     row2 = "-0.12 0.4 0.33 -0.61 0.07 0.19 -0.28 0.5 0.14 -0.45 0.36 0.02"
     minus = lambda t: t[1:] if t.startswith("-") else "-" + t
-    # Six of the nine files of this group state their equalities by two opposite records, which the reader takes
-    # for the equality they state (README, "Input format").  Such a file never comes to a centring that has to be
-    # stopped: it is solved.  Asserted of the six: exit status 0, the note of the reader with the lines, the
-    # optimum (None: no closed form, and the final check alone), and no centring stopped.
+    # Files that state their equalities by two opposite records, which the reader takes for the equality they state: no
+    # centring is stopped, and the file is solved (optimum None: no closed form, and the final check alone).
     for name, text, lines, want in (
             ("two opposite rows", disc + "L 0 1 -1\nL 0 -1 1\n", "lines 5 and 6", S2),
             ("two rows opposite up to a factor", disc + "L 0 1 -1\nL 0 -3 3\n", "lines 5 and 6", S2),
@@ -2465,15 +2363,15 @@ def centring_and_fallback_start():
             ("a disc that touches a half plane", "scone-cone-problem 2\nn 2\nobjective 0 1 0\nD 1 0 0 1 0 0 1\nL -1 1 0\n", "Lines 4 and 5", []),
             ("two rows opposite on an equality", "scone-cone-problem 2\nn 3\nobjective 1 1 0 0\nD 1 0 0 1 0 0 1 0 0\nE 0 1 0 -1\nL 0 1 -1 0\nL 0 0 1 -1\n",
              "Lines 6 and 7", ["that satisfies the equalities of the file (line 5)"]),
-            # (merge) M >= 0 and -(J M J) >= 0, J exchanging the two indices of the matrix: M = 0, and not a pair for the
-            # reader, which compares two matrix records entry by entry
+            # M >= 0 and -(J M J) >= 0, J exchanging the two indices of the matrix: M = 0, and not a pair for the reader,
+            # which compares two matrix records entry by entry
             ("two opposite matrix blocks, the indices of one exchanged", "scone-cone-problem 2\nn 4\nobjective 1 0 0 1 0\nD 1 0 0 0 0 0 0 0 0 1 0\n"
              "P 2\n0 1 0 0 0\n0 0 1 0 0\n0 0 0 1 0\nP 2\n0 0 0 -1 0\n0 0 -1 0 0\n0 -1 0 0 0\n", "Lines 5 and 9", ["there are 2 separate combinations of this kind"]),
-            # (merge) twice three rows whose sum vanishes: y1 = y2 = y3 and y4 = y5 = y3
+            # twice three rows whose sum vanishes: y1 = y2 = y3 and y4 = y5 = y3
             ("two triples of rows whose sums vanish", "scone-cone-problem 2\nn 5\nobjective 1 1 1 1 1 0\nD 1 0 0 1 0 0 1 0 0 0 0 0 0\nD 1 0 0 0 0 0 0 1 0 0 1 0 0\n"
              "D 1 0 0 0 0 0 0 0 0 0 0 1 0\nL 0 1 -1 0 0 0\nL 0 0 1 -1 0 0\nL 0 -1 0 1 0 0\nL 0 0 0 0 1 -1\nL 0 0 0 -2 0 2\nL 0 0 0 2 -1 -1\n",
              "Lines 7-12", ["there are 2 separate combinations of this kind"]),
-            # (merge) three rows whose sum vanishes, after seventy records
+            # three rows whose sum vanishes, after seventy records
             ("three rows whose sum vanishes among seventy records", like + "L 0 " + row + "\nL 0 " + row2 + "\nL 0 " +
              " ".join(str(-(Decimal(a) + Decimal(b))) for a, b in zip(row.split(), row2.split())) + "\n", "Lines 74-76", [])):
         path = write("centring_%s.cone" % name.replace(" ", "_").replace(",", ""), text)
@@ -2485,28 +2383,21 @@ def centring_and_fallback_start():
         failed += report(ok, "centring: no interior, " + name,
                          f"exit {code}   expected 1, the centring stopped once and not tried again, and '{lines}'", out)
         total += 1
-    # What is not such a set: a slab 1e-20 or 1e-34 wide is centred (the second at the next entry of --work), rows that
-    # are opposite only to the 34 digits printed are two rows, rows that contradict each other are no equality, and
-    # a record of which the reader has removed a direction is not judged by what it was.
-    # want: the optimum (exit status 0), or the exit status of a run that does not solve the file.
+    # What is not such a set: a slab 1e-20 or 1e-34 wide, rows opposite only to the 34 digits printed, rows that contradict
+    # each other, a record of which the reader has removed a direction.  want: the optimum (exit status 0), the exit status
+    # of a run that does not solve the file, or a pair of the two (either).
     for name, text, want, texts in (
             ("a slab 1e-20 wide", disc + "L 0 1 -1\nL 1e-20 -1 1\n", S2, ["[dd] centred on the path"]),
             ("a slab 1e-34 wide", disc + "L 0 1 -1\nL 1e-34 -1 1\n", S2, ["[mp192/dd] centred on the path"]),
-            # (A wedge about 1e-34 wide.  Whether 192 bits centre it depends on the last bits of the arithmetic: they do
-            # with Apple clang, and with g++ except under --ortho gs, where the centring fails at both entries.  The
-            # case states what holds on every path: no claim that these rows hold with equality.
-            # The file has an optimum, 0: the two rows leave the wedge
-            # (2 + 3e-34) t <= y1 <= 2 t with t = -y2 <= 0, on which y1 + y2 = t + (a part of 3e-34 |t|) is at most 0, at its
-            # apex.  The driver moves the end of a path to the deepest feasible point of the run and adds an entry to
-            # the default ladder where the certificate holds short of the gap; with Apple clang that solves this file, with
-            # a certificate (bound -2e-15, upper bound 2e-14).  So: exit status 0 with the optimum 0, or exit status 1.)
+            # (A wedge about 1e-34 wide whose optimum, 0, is at its apex.  Whether 192 bits centre it depends on the last
+            # bits of the arithmetic: exit status 0 with the optimum 0, or exit status 1, and no claim of equality.)
             ("rows opposite to 34 digits only", disc + "L 0 0.3333333333333333333333333333333333 0.6666666666666666666666666666666667\nL 0 -1 -2\n", (0.0, 1), []),
             # (the reader sees on the numbers of the file that the two rows cannot both hold, and the run ends at
             # once as infeasible, exit status 3)
             ("two rows that contradict each other", disc + "L -0.1 1 -1\nL 0 -1 1\n", 3,
              ["line 5: this inequality and the one of line 6 cannot both hold", "the problem is infeasible"]),
-            # (merge) three rows whose sum is -0.1: no y satisfies them, the reader has no rule for three, and the centring
-            # must not take them for constraints that hold with equality
+            # three rows whose sum is -0.1: no y satisfies them, the reader has no rule for three, and the centring must not
+            # take them for constraints that hold with equality
             ("three rows that contradict each other", "scone-cone-problem 2\nn 3\nobjective 1 1 1 0\nD 1 0 0 1 0 0 1 0 0\nD 2 0 0 0 0 0 0 1 0\n"
              "L 0.3 1 -1 0\nL 0.2 0 1 -1\nL -0.6 -1 0 1\n", 1, []),
             # [[y2, 0], [0, 0]] vanishes on its second index for every y, and the reader keeps y2 >= 0 of it: one side of a
@@ -2521,8 +2412,8 @@ def centring_and_fallback_start():
         failed += report(ok, "centring: not without interior, " + name,
                          f"exit {code}   expected {'0 and the optimum' if isinstance(want, float) else want}, and no such claim", out)
         total += 1
-    # The iteration limit, reached with every digit the centring needed: not tried again at the next entry.  (Where
-    # the digits are missing it is: the case centring_at_the_next_precision above.)
+    # The iteration limit, reached with every digit the centring needed: not tried again at the next entry (where the
+    # digits are missing it is: centring_at_the_next_precision).
     path = write("centring_limit.cone", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nU 1 0 0 1\nL 0.5e30 0 -1e30\n")
     code, out = solve(path, [])
     ok = "[dd] the centring did not arrive within its 200 iterations" in out and "not for lack of digits" in out and "[mp192/dd] the centring" not in out
@@ -2532,17 +2423,14 @@ def centring_and_fallback_start():
 
 
 # ---- the gap without a distance (--gap-rule metric, the default rule) ----
-# The disc y1^2 + y2^2 <= 2 y2 cut by y2 <= 0.5, the second row written at 1eK: the maximum of y1 is sqrt(0.75).  In the
-# solver's variables the feasible set is 0.5eK long.  A rule that takes the way travelled for the distance to the
-# optimum stops the generic start one unit from where it began, with a residual of the multiplier equation of
-# 2.5e-16, and reports that point as the optimum (a bound of 4e-17 at K = 30).
+# The disc y1^2 + y2^2 <= 2 y2 cut by y2 <= 0.5, the second row written at 1eK: the maximum of y1 is sqrt(0.75), and in
+# the solver's variables the feasible set is 0.5eK long.
 STOPPING_SIDE = "scone-cone-problem 2\nn 2\nobjective 1 0 0\nU 1 0 0 1\nL 0.5e%d 0 -1e%d\n"
 # The same disc in (y1, y2) and y3 >= 1, objective y1 - y3 + 3: the feasible set is unbounded along y3, where the
 # objective gets worse; the maximum is 1 - 1 + 3 = 3.
 STOPPING_UNBOUNDED = "scone-cone-problem 2\nn 3\nobjective 1 0 -1 3\nU 1 0 0 1 0 0\nL -1 0 0 1\n"
-# y1 <= 1 and y2 >= 0, objective y1: the feasible set is unbounded along y2, where the objective is constant.  The
-# maximum, 1, is attained on a half line; no multipliers strictly inside the cone satisfy their equation, and rho is at
-# least 1 for every one of them.
+# y1 <= 1 and y2 >= 0, objective y1: the maximum, 1, is attained on a half line along y2, and no multipliers strictly
+# inside the cone satisfy their equation.
 STOPPING_FLAT = "scone-cone-problem 2\nn 2\nobjective 1 0 0\nL 1 -1 0\nL 0 0 1\n"
 # name, exact optimum as a decimal number of 50 digits (or a formula of Decimal), problem
 STOPPING_SQRT2 = Decimal(2).sqrt(__import__("decimal").Context(prec=50))
@@ -2578,11 +2466,10 @@ def gap_rule_metric():
     Every case names its rule, whatever SCONE_TEST_ARGS says."""
     failed = total = 0
     metric = ["--gap-rule", "metric"]
-    # (the certificate holds against every feasible point)
     within = "certified at high precision: no point that satisfies the constraints has an objective above the upper bound"
     number = lambda label, out: (lambda m: Decimal(m.group(1)) if m else None)(re.search(label + r"\s+=\s+(\S+)", out))
 
-    # ---- the family that the rule "distance" got wrong: solved, or not converged, and never a wrong bound ----
+    # ---- STOPPING_SIDE: solved, or not, and never a wrong bound ----
     exact = math.sqrt(0.75)
     for K, must_solve in ((27, False), (30, True), (40, False), (100, False), (154, False)):
         code, out = solve(write("stopping_far_row_at_1e%d.cone" % K, STOPPING_SIDE % (K, K)), metric)
@@ -2603,9 +2490,8 @@ def gap_rule_metric():
         if code == 0 and lower is not None and upper is not None and "certified at high precision" in out and "the gap is an estimate" not in out:
             true_gap, certified_gap = optimum - lower, upper - lower
             ratio = float(certified_gap / true_gap) if true_gap > 0 else float("inf")
-            # the bound holds on both sides (to the 40 digits of the report); and the certified gap is within a small factor
-            # of the true one (2.0 to 3.4 on these problems; the factor is no more than the number of constraints over the
-            # number of those that are active at the optimum, times 1 + rho)
+            # the bound holds on both sides (to the 40 digits of the report), and the certified gap is within a factor 20
+            # of the true one
             ok = lower <= optimum + Decimal("1e-38") and optimum <= upper + Decimal("1e-38") and ratio <= 20.0
             what = f"exit 0; optimum - bound {float(true_gap):.3e}, upper bound - bound {float(certified_gap):.3e}, ratio {ratio:.2f}"
         failed += report(ok, "stopping rule: the certified gap of " + name, what + "   expected: bound <= optimum <= upper bound, ratio at most 20", out)
@@ -2629,20 +2515,16 @@ def gap_rule_metric():
     total += 1
 
     # ---- an objective that grows without bound: y1 <= 0, maximise -0.67 y1 ----
-    # The iterates run out along the feasible set, and the gap is relative to the size of the objective: 2e281 from the
-    # origin everything is small against it.  No entry of --work accepts (rho is at least 1 for every multiplier), and
-    # the evaluation at --prec bits does not call a ball of radius 4.7e49 around such a point a certificate.
+    # The iterates run out along the feasible set, and the gap is relative to the size of the objective.
     code, out = solve(write("stopping_unbounded_objective.cone", "scone-cone-problem 2\nn 1\nobjective -0.670 -0.765\nP 1\n0. -0.452\n"), metric)
     failed += report(code == 1 and "result: optimal" not in out, "stopping rule: an objective that grows without bound",
                      f"exit {code}   expected 1, and no result that says optimal", out)
     total += 1
 
     # ---- the judge is the evaluation at --prec bits ----
-    # With the test of the iteration switched off (a developer setting: every rho is accepted), the first entry of --work
-    # stops where the rule "distance" stopped.  The evaluation at --prec bits finds rho above 1 and sends the point on;
-    # the run may then be solved by the next entry or not, but it never ends with exit status 0 and the wrong bound.
+    # With the test of the iteration switched off (SCONE_GAP_RHO: every rho is accepted) the certificate at --prec bits
+    # refuses the point and sends it on: the run never ends with exit status 0 and the wrong bound.
     code, out = solve(write("stopping_far_row_at_1e30.cone", STOPPING_SIDE % (30, 30)), metric, env={"SCONE_GAP_RHO": "1e300"})
-    # (the words of the refusal are those of the certificate)
     sent_on = "the certificate at 768 bits refuses this point: eta = " in out
     ok = sent_on and (code != 0 or solved(code, out, exact)) and "developer settings are in force" in out
     failed += report(ok, "stopping rule: a point accepted by the iteration alone is judged at --prec bits",
@@ -2656,10 +2538,7 @@ def gap_rule_metric():
                      f"exit {code}   expected 0 and sqrt 2 with --feas 1e-60, which double-double cannot reach", out)
     total += 1
 
-    # ---- a --prec too low for the certificate: not a success, and the report names a --prec that is enough ----
-    # A certificate that claimed a distance would need the rows that the solver holds to be known that far, and
-    # would refuse at --prec 160.  The certificate claims none: at 160 bits it is evaluated like at any other
-    # precision, and it holds.
+    # ---- at --prec 160 the certificate, which claims no distance, is evaluated as at any other precision, and holds ----
     code, out = solve(disc, metric + ["--prec", "160", "--work", "dd,mp128/dd"])
     failed += report(solved(code, out, S2) and "certificate at 160 bits: eta = " in out and within in out, "stopping rule: a --prec too low for the certificate",
                      f"exit {code} at --prec 160   expected 0 and sqrt 2, certified at 160 bits (the certificate claims no distance any more)", out)
@@ -2679,7 +2558,6 @@ def gap_rule_metric():
     failed += report(wording and default, "stopping rule: --gap-rule distance is the estimate as it was, and not the default",
                      f"wording of the estimate under the option: {wording}; the certificate without it: {default}", "")
     total += 1
-    # the iteration table of the rule metric has one column more, rho, and that of the rule distance has not
     code, out = run([SCONE, "--cone", disc, "--threads", "2"] + TEST_ARGS + metric)
     code1, out1 = run([SCONE, "--cone", disc, "--threads", "2"] + TEST_ARGS + ["--gap-rule", "distance"])
     tables, tables1 = iteration_tables(out), iteration_tables(out1)
@@ -2773,28 +2651,23 @@ def certificate_verdicts():
         total += 1
         return code, out
 
-    # ---- bounded, and reported "optimal, certified" with the bound 1 where the optimum is 100001, 1e10, 1e100 ----
-    # (default options; the rule that preceded this one counted what the multipliers miss times an ASSUMED distance of
-    # 2.5e173, and the optimum lies 1e200 and more away.  No multipliers inside the cone come near their equation at the
-    # point where the iteration stops: eta is of the order of 1e20 to 1e200.)
+    # ---- bounded, with the optimum 100001, 1e10 or 1e100 far along a long rectangle: never a wrong verdict ----
     for a, b, K, L in ((5, 1, 195, 200), (4, 3, 250, 260), (1, 1, 400, 500), (2, 1, 190, 200)):
         case("a rectangle 1e%d long that is not along the axes, slope 1e-%d (%d, %d)" % (L, K, a, b), certificate_long_rectangle(a, b, K, L), [],
              Decimal(1) + Decimal(10) ** (L - K), ("none", "right"))
     case("the long rectangle at --prec 448", certificate_long_rectangle(5, 1, 130, 140), ["--prec", "448"], Decimal(1) + Decimal(10) ** 10, ("none", "right"))
 
     # ---- objectives that grow without bound, with a small slope ----
-    # default options (the default of the base called 300 of 600 such files optimal, at slopes from 1e-20 to 1e-250)
     for K in (20, 100, 250):
         case("an objective that grows with the slope 1e-%d" % K, certificate_slope(1, 1, K), [], None, ("none",))
         case("an objective that grows with the slope 1e-%d, rule distance" % K, certificate_slope(1, 1, K), ["--gap-rule", "distance"], None, ("none",))
     case("an objective that grows with the slope 1e-250, next to a disc", certificate_slope(4, 3, 250, "1", True), [], None, ("none",))
-    # ladders of three entries, with the centring and from the generic start (7 of 720 such runs ended "certified")
+    # ladders of three entries, with the centring and from the generic start
     for work in ("dd,mp192/dd,mp768/dd", "dd,mp192/dd,mp448"):
         case("the slope 1e-300 under --work %s, generic start" % work, certificate_slope(5, 1, 300), ["--work", work, "--no-center"], None, ("none",))
         case("the slope 1e-100 under --work %s, centred" % work, certificate_slope(7, 3, 100, "1"), ["--work", work], None, ("none",))
-    # three variables: |(p - q) + i v| <= 1, p + q >= 0, objective (p - q) + 1e-80 (p + q); and the developer setting that
-    # moved the limit of the entries on rho to 1 and above, with which this file ended "certified": the limit of the
-    # certificate is a constant, and no setting turns its refusal into a verdict
+    # three variables: |(p - q) + i v| <= 1, p + q >= 0, objective (p - q) + 1e-80 (p + q); then with the entries' limit
+    # on rho moved by SCONE_GAP_RHO: the limit of the certificate is a constant, and no setting turns its refusal into a verdict
     slow_disc = "scone-cone-problem 2\nn 3\nobjective %s %s 0 0\nD 1 0 0 1 0 -1 0 0 1\nL 0 1 1 0\n" % (
         certificate_decimal(1 + Fraction(1, 10 ** 80)), certificate_decimal(-1 + Fraction(1, 10 ** 80)))
     case("a slowly growing objective next to a disc", slow_disc, [], None, ("none",))
@@ -2802,7 +2675,7 @@ def certificate_verdicts():
         case("the same with the entries' limit on rho at %s" % limit, slow_disc, [], None, ("none",), env={"SCONE_GAP_RHO": limit},
              texts=("developer settings are in force",))
 
-    # ---- the turned disc, the needle, a random needle: wrong "certified" bounds at --prec 256 to 320 ----
+    # ---- the turned disc, the needle, a random needle at --prec 256 to 320: never a wrong verdict ----
     # the disc y1^2 + y2^2 <= 2 y2 cut by y2 <= 0.5, in the variables p = y1 + 1e148 y2, q = 1e148 y2 - y1: maximum of y1 = sqrt(0.75)
     turned = "scone-cone-problem 2\nn 2\nobjective 0.5 -0.5 0\nU 0.5 0.5e-148 -0.5 0.5e-148\nL 0.5e148 -0.5 -0.5\n"
     for prec in ("256", "288", "320", "768"):
@@ -2829,35 +2702,19 @@ def certificate_verdicts():
     refused("a direction of the feasible set along which the objective is constant", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nL 1 -1 0\nL 0 0 1\n", Decimal(1), structural)
     # maximise -y1 over y1 y2 >= 1 (and 0 <= y3 <= 1): the supremum 0 is not attained
     refused("an optimum that is not attained", "scone-cone-problem 2\nn 3\nobjective -1 0 0 0\nP 2\n0 1 0 0\n1 0 0 0\n0 0 1 0\nL 0 0 0 1\nL 1 0 0 -1\n", Decimal(0), structural)
-    # the triangle with the corners (0, 0), (1, 0), (0, 1e50) in turned variables, the objective across it: the optimum
-    # is attained on a face 1e50 long, whose two ends have multipliers that balance only far from where the iteration stops.
-    # Multipliers inside the cone exist, (t, 1e-50 (1 + t), 1 + t), of very different sizes.  The default ladder ends
-    # at a point whose multipliers the certificate refuses; the driver adds an entry to the default ladder at such
-    # a point, and the third entry certifies the optimum 1: that verdict is the right one, the problem has a
-    # certificate.
+    # p, q >= 0 and p + 1e-50 q <= 1 in the variables p = y1 - y2, q = y1 + y2, maximise p: multipliers inside the cone
+    # exist, of very different sizes, and the run certifies the optimum 1.
     case("an optimum on a face that is very long, with multipliers of very different sizes",
          "scone-cone-problem 2\nn 2\nobjective 1 -1 0\nL 0 1 -1\nL 0 1 1\nL 1 -%s %s\n" % (
              certificate_decimal(1 + Fraction(1, 10 ** 50)), certificate_decimal(1 - Fraction(1, 10 ** 50))), [], Decimal(1), ("right",))
-    # A face that is long and whose ends balance (0 <= p + q <= 1eK, 0 <= p - q <= 1, maximise p - q: the maximum 1 on a
-    # face 1eK long) has multipliers inside the cone, of the size of the gap over 1eK: the certificate holds where --prec
-    # resolves them (1e50, 1e150: solved, which the rule that preceded this one did not), and beyond that the run ends
-    # with exit status 1 and the right bound (1e250).
+    # A face 1eK long whose ends balance (0 <= p + q <= 1eK, 0 <= p - q <= 1, maximise p - q: the maximum 1): certified
+    # where --prec resolves its multipliers (1e50, 1e150); beyond that (1e250) no wrong verdict.
     for K, want in ((50, ("right",)), (150, ("right",)), (250, ("none", "right"))):
         case("a face 1e%d long whose ends balance" % K, "scone-cone-problem 2\nn 2\nobjective 1 -1 0\nL 1e%d -1 -1\nL 0 1 1\nL 1 -1 1\nL 0 1 -1\n" % K, [], Decimal(1), want)
 
     # ---- a feasible set far from the origin: the disc |y - (K, 0)| <= 1 cut by y1 >= K + 0.6, maximise y2 (0.8) ----
-    # At |y| = 1e20 the multipliers of a double-double entry miss their equation by 1e-17 and
-    # c.x = b.y + x.s + r.y is 1e3 off: an entry that measured its gap against |c.x| + |b.y| would offer a point 5e-10
-    # below the optimum as within 1e-12.  The gap of an entry is measured as the certificate measures it, against
-    # |upper bound| + |b.y|, and an entry whose certificate holds short of the gap goes on.  At |y| = 1e44 no entry
-    # of the default ladder resolves the slack (57 digits against 44
-    # of offset): the path ends outside the feasible set by 4e-15 of the size of a constraint, with multipliers that pass
-    # the certificate, and the end is moved towards the deepest feasible point of the path at --prec bits.
-    # (At 1e44 and 3e45 there are three ways to the same verdict, and which one is taken depends on the last digits
-    # of the 192-bit entry: the entry lifts its own point towards the anchor of the run, which every entry is
-    # given; or it ends at the last digits of its slacks
-    # (the test of the digits of an entry) at a point that is feasible at 768 bits and is certified as it is; or the
-    # driver moves the end.  The case states what holds on each: the optimum 0.8, certified.)
+    # The way to the verdict depends on the last digits of the 192-bit entry; the case asserts what holds on each: the
+    # optimum 0.8, certified.
     for m, e in ((3, 18), (1, 20), (1, 43), (1, 44), (3, 45)):
         case("the disc at the distance %de%d from the origin" % (m, e), certificate_offset(m, e), [], Decimal("0.8"), ("right",))
 
@@ -2876,7 +2733,6 @@ def certificate_verdicts():
         failed += report(ok, "certificate: the point that an entry offers is the point of the report (%s)" % name,
                          f"exit {code}; b.y of the last row {last}, of the report {lower}; the line of the certificate: {line.group(0)[:-2] if line else 'none'}", out)
         total += 1
-    # the usage text says what --feas does, and that the certificate is the default
     code, out = run([SCONE])
     ok = code == 2 and "metric (the default): a certificate at --prec bits" in out and "only with --gap-rule distance" in out and "[metric]" in out
     failed += report(ok, "certificate: the usage text names the default rule and what --feas does", f"exit {code}", out)
@@ -2908,20 +2764,29 @@ def numbers_of_the_file():
     def judge(code, out, optima):
         """per objective: 'right' (a result that says optimal, with bound <= optimum <= upper bound and the bound within 1e-9),
         'none' (no result that says optimal), 'WRONG' (optimal, and the optimum outside); and the exit status must be 0
-        exactly when every objective is right"""
-        got = []
-        for (line, lower, upper), optimum in zip(brackets(out), optima):
-            if not line.startswith("optimal") and "it is the optimum" not in line:
-                got.append("none")
-                continue
-            if "it is the optimum" in line:
-                upper = lower
-            scale = max(Decimal(1), 2 * abs(optimum))
-            fine = (lower is not None and upper is not None and lower <= optimum + Decimal("1e-30") * scale and upper >= optimum - Decimal("1e-30") * scale
-                    and optimum - lower <= Decimal("1e-9") * scale)
-            got.append("right" if fine else "WRONG")
+        exactly when every objective is right.  Of a run with more than one report (a matrix file that the default reads
+        over all rows and does not certify is followed by the run under --metric unitarity: "the reports of one run",
+        above) these are the verdicts of the last report, which goes with the exit status; and a report before it that
+        calls an objective optimal with the optimum outside its bounds adds 'WRONG in an earlier report'."""
+        def verdicts(text):
+            got = []
+            for (line, lower, upper), optimum in zip(brackets(text), optima):
+                if not line.startswith("optimal") and "it is the optimum" not in line:
+                    got.append("none")
+                    continue
+                if "it is the optimum" in line:
+                    upper = lower
+                scale = max(Decimal(1), 2 * abs(optimum))
+                fine = (lower is not None and upper is not None and lower <= optimum + Decimal("1e-30") * scale and upper >= optimum - Decimal("1e-30") * scale
+                        and optimum - lower <= Decimal("1e-9") * scale)
+                got.append("right" if fine else "WRONG")
+            return got
+        parts = reports_of(out)
+        got = verdicts(parts[-1])
         if len(got) != len(optima) or (code == 0) != all(g == "right" for g in got):
             got.append("WRONG exit status %d" % code)
+        if any(v == "WRONG" for part in parts[:-1] for v in verdicts(part)):
+            got.append("WRONG in an earlier report")
         return got
 
     def case(name, cmd, optima, want, env=None, texts=(), absent=()):
@@ -2937,9 +2802,8 @@ def numbers_of_the_file():
     R, N = ("right",), ("none",)
     one = lambda k: "1" + "0" * k
     # ---- an objective reduced through the equalities ----
-    # E y1 + y2 = 0, 0 <= y2 <= 1, |y3| <= 1.  On the feasible set 1e300 y1 + (1e300 + 1e60) y2 + y3 is 1e60 y2 + y3:
-    # optimum 1e60 + 1.  As a line of --objectives, reduced in numbers rounded to 768 bits, the coefficient 1e60 that
-    # is left of two terms of 1e300 would be lost in their rounding (1e300 2^-768 is 6e68).
+    # E y1 + y2 = 0, 0 <= y2 <= 1, |y3| <= 1: on the feasible set 1e300 y1 + (1e300 + 1e60) y2 + y3 is 1e60 y2 + y3,
+    # optimum 1e60 + 1.  Reduced in numbers rounded to 768 bits (1e300 2^-768 is 6e68) the coefficient 1e60 would be lost.
     box = write("file_numbers_box_eq.cone", "scone-cone-problem 2\nn 3\nobjective 0 0 1 0\nE 0 1 1 0\nL 0 0 1 0\nL 1 0 -1 0\nL 1 0 0 -1\nL 1 0 0 1\n")
     line = lambda k, add: "%s %s 1 0" % (one(k), str(10 ** k + Fraction(add)) if Fraction(add).denominator == 1 else certificate_decimal(10 ** k + Fraction(add)))
     objs = write("file_numbers_obj_K300.txt", "cancel: " + line(300, 10 ** 60) + "\nplain: 0 0 1 0\n")
@@ -2951,9 +2815,8 @@ def numbers_of_the_file():
          "--prec", "128", "--work", "dd"], [Decimal(100001)], [R])
     case("the same with 2.06 left of 1e230", ["--cone", box, "--objectives", write("file_numbers_obj_K230.txt", "noisy: " + line(230, Fraction(206, 100)) + "\n")],
          [Decimal("3.06")], [R])
-    # The same objective as the objective of the problem file.  In fractions it is right.  With the equalities
-    # eliminated in rounded numbers (the developer setting; or a number beyond 1e20000 in an equality that has nothing to
-    # do with it) the coefficient is known to 1e69 only: no certificate, and the report says what is missing.
+    # The same objective in the problem file: right in fractions; with the equalities eliminated in rounded numbers (the
+    # developer setting, or a number beyond 1e20000 in another equality) no certificate, and the report says what is missing.
     main_obj = write("file_numbers_box_eq_mainobj.cone", "scone-cone-problem 2\nn 3\nobjective " + line(300, 10 ** 60) + "\nE 0 1 1 0\nL 0 0 1 0\nL 1 0 -1 0\nL 1 0 0 -1\nL 1 0 0 1\n")
     case("the same objective in the problem file, in fractions", ["--cone", main_obj], [Decimal(10) ** 60 + 1], [R])
     case("the same with the equalities eliminated in rounded numbers", ["--cone", main_obj], [Decimal(10) ** 60 + 1], [N], env={"SCONE_EXACT_WORK": "0"},
@@ -2972,9 +2835,7 @@ def numbers_of_the_file():
 
     # ---- a row that an elimination leaves with 68 known bits ----
     # maximise y3 - (1 + 4e-23) y2 with E y1 + y2 = 0, k copies of 1 + 1e209 y1 + (1e209 + 1 + 5e-23) y2 - y3 >= 0,
-    # 0 <= y2 <= 1e25, y3 >= -1: on the equality the row says y3 <= 1 + (1 + 5e-23) y2, the optimum is 1 + 1e-23 1e25 = 101.
-    # A coefficient that comes out at 768 bits as exactly 1, known to 1.5e-21, and is counted as known to 1e-221 would give,
-    # with sixty copies of the row, "certified" at 1.000000000000007.
+    # 0 <= y2 <= 1e25 and y3 >= -1: on the equality the row says y3 <= 1 + (1 + 5e-23) y2, and the optimum is 101.
     def rowflip(k):
         row = "L 1 %s %s -1\n" % (one(209), certificate_decimal(10 ** 209 + 1 + Fraction(5, 10 ** 23)))
         return "scone-cone-problem 2\nn 3\nobjective 0 -%s 1 0\nE 0 1 1 0\n" % certificate_decimal(1 + Fraction(4, 10 ** 23)) + row * k + "L 0 0 1 0\nL 1e25 0 -1 0\nL 1 0 0 1\n"
@@ -2989,8 +2850,8 @@ def numbers_of_the_file():
 
     # ---- matrix files: what the block reduction drops ----
     # [[1 + y1, y1 + 1e-K y2], [., 1 + y1]] >= 0, -2e(K+5) <= y2 <= -1e(K+5), y1 <= 1e6, maximise -y1: optimum -49999.5
-    # (|y1 - 1e5| <= 1 + y1 at the upper end of y2).  With K = 80 the reduction takes the entry y1 + 1e-80 y2 for a multiple
-    # of y1 (2^-256 on the direction of a row), y2 is gone from the block, and the run ended "certified" at -99999.5.
+    # (|y1 - 1e5| <= 1 + y1 at the upper end of y2).  With K = 80 the reduction takes the entry y1 + 1e-80 y2 for a
+    # multiple of y1, and the report says so.
     def rank_file(K):
         pre = '{"prefactor": {"base": "1", "constant": "1", "poles": []}, "polynomials": '
         blocks = ['[[[["1"], ["0"], ["1"]], [["1"], ["1e-%d"], ["0"]]], [[["1"], ["1e-%d"], ["0"]], [["1"], ["0"], ["1"]]]]' % (K, K),
@@ -3000,8 +2861,7 @@ def numbers_of_the_file():
          texts=("taken for dependent on it", "the native format (--cone) keeps every row"))
     case("the same at --prec 1024", ["--pmp", write("file_numbers_rank_eps80.json", rank_file(80)), "--prec", "1024"], [Decimal("-49999.5")], [N + R])
     case("the same file with 1e-70, which the reduction keeps", ["--pmp", write("file_numbers_rank_eps70.json", rank_file(70))], [Decimal("-49999.5")], [R])
-    # a random file of the scan (two variables at 1e-38 and 1e51, a Hermitian block of size 2 as a real 4 x 4 and a block of
-    # size 3): "certified" 30.41 where the native file of the same problem gives 42
+    # a random file (two variables at 1e-38 and 1e51, a Hermitian block of size 2 as a real 4 x 4 and a block of size 3)
     x0226 = ('{"objective": ["-3e-37", "-6e51", "0"], "normalization": ["0", "0", "1"], "PositiveMatrixWithPrefactorArray": [{"prefactor": {"base": "1", "constant": "1", "poles": []}, '
              '"polynomials": [[[["5e-38"], ["-3e51"], ["0"]], [["0"], ["2e51"], ["6"]], [["0"], ["0"], ["0"]], [["-4e-38"], ["-1e51"], ["-1e1"]]], [[["0"], ["2e51"], ["6"]], '
              '[["5e-38"], ["-1e51"], ["25"]], [["4e-38"], ["1e51"], ["1e1"]], [["0"], ["0"], ["0"]]], [[["0"], ["0"], ["0"]], [["4e-38"], ["1e51"], ["1e1"]], [["5e-38"], ["-3e51"], ["0"]], '
@@ -3011,10 +2871,9 @@ def numbers_of_the_file():
     case("a random matrix file with variables at 1e-38 and 1e51", ["--pmp", write("file_numbers_x0226.json", x0226)], [Decimal(42)], [N + R])
     case("the native file of the same problem", ["--cone", write("file_numbers_x0226.cone", "scone-cone-problem 2\nn 2\nobjective -3e-37 -6e51 0\nH 2\n0 0 5e-38 0 -3e51 0\n"
          "6 -1e1 0 -4e-38 2e51 -1e51\n25 0 5e-38 0 -1e51 0\nP 3\n1e1 4e-38 3e51\n2 0 1e51\n5 3e-38 0\n-2 2e-38 -2e51\n3 -1e-38 2e51\n5 3e-38 1e51\n")], [Decimal(42)], [N + R])
-    # a normalisation that is not a unit vector, substituted in rounded numbers: variables (z0, z1, z2) with the
-    # normalisation K z0 + K z1 = 1 and the objective K z0 + (K + 0.01) z1 + z2, which is 1 + 0.01 z1 + z2 on it; the blocks
-    # say 0 <= z1 <= 1 and |z2| <= 1: optimum 2.01.  With K = 1e230 the 0.01 is below the rounding of 768 bits, and the
-    # certificate must not pass on the bound 2, which the subtraction gives in rounded numbers without a bound on its error.
+    # a normalisation that is not a unit vector: variables (z0, z1, z2), K z0 + K z1 = 1, the objective K z0 + (K + 0.01) z1
+    # + z2, which is 1 + 0.01 z1 + z2 there, 0 <= z1 <= 1, |z2| <= 1: optimum 2.01.  With K = 1e230 the 0.01 is below the
+    # rounding of 768 bits, and the certificate must not pass on the bound 2.
     def norm_file(K):
         pre = '{"prefactor": {"base": "1", "constant": "1", "poles": []}, "polynomials": '
         rows = ['[[[["0"], ["1"], ["0"]]]]', '[[[["%s"], ["%s"], ["0"]]]]' % (K, K - 1), '[[[["%s"], ["%s"], ["1"]]]]' % (K, K), '[[[["%s"], ["%s"], ["-1"]]]]' % (K, K)]
@@ -3024,8 +2883,7 @@ def numbers_of_the_file():
     case("the same with 1000 in the place of 1e230", ["--pmp", write("file_numbers_norm_control.json", norm_file(1000))], [Decimal("2.01")], [R])
 
     # ---- a path from the generic start has an anchor ----
-    # two matrix blocks of size 3, the optimum 295 at a point where both are singular: under --no-center the path ended at
-    # a y that violated both, by a fraction of mu, with multipliers that passed the certificate
+    # two matrix blocks of size 3, the optimum 295 at a point where both are singular
     plain = ("scone-cone-problem 2\nn 2\nobjective -315 2e1 0\nP 3\n197 2 -1\n0 1 -1\n3 4 -1\n111 -1 0\n-1 -1 0\n69 2 3\nH 3\n1 0 2 0 -3 0\n6 0 0 -1 2 1\n"
              "13 0 5 0 0 0\n0 -3 -1 0 1 -1\n-1 -5 1 0 -2 -1\n7 0 6 0 -1 0\n")
     case("two matrix blocks from the generic start (--no-center)", ["--cone", write("file_numbers_x0097.cone", plain), "--no-center"], [Decimal(295)], [R],
@@ -3033,10 +2891,8 @@ def numbers_of_the_file():
     case("the same with the centring", ["--cone", write("file_numbers_x0097.cone", plain)], [Decimal(295)], [R])
 
     # ---- one more entry on the default ladder; a ladder that was given is the user's ----
-    # a segment 1e-57 long: the path is inside the feasible set only at the last
-    # digits of the 192-bit entry.  With the default ladder the driver adds mp320 and the run ends certified; with the same
-    # ladder given by --work it adds nothing, and the report names the entry.
-    # (|y| <= 1 and |y - (2 - 1e-57)| <= 1 as two blocks of size 2: y between 1 - 1e-57 and 1, maximum 1)
+    # |y| <= 1 and |y - (2 - 1e-57)| <= 1 as two blocks of size 2: y between 1 - 1e-57 and 1, maximum 1.  A ladder
+    # given by --work gets no entry added.
     thin = write("file_numbers_thin57.cone", "scone-cone-problem 2\nn 1\nobjective 1 0\nP 2\n1 0\n0 1\n1 0\nP 2\n1 0\n-1." + "9" * 57 + " 1\n1 0\n")
     case("a feasible set 1e-57 wide, default ladder", ["--cone", thin], [Decimal(1)], [N + R])
     code, out = solve(thin, ["--work", "dd,mp192/dd"])
@@ -3045,21 +2901,17 @@ def numbers_of_the_file():
     total += 1
 
     # ---- a constraint that is far from active ----
-    # the unit disc and one row that holds by 1e100000000: its multiplier is 1e-100000014, lam with it, and eta = |e| /
-    # (sigma lam) asked for more than the largest --prec.  With every block at its own weight the certificate holds.
+    # the unit disc and one row that holds by 1e100000000: with every block at its own weight the certificate holds
     case("a disc next to a row that holds by 1e100000000", ["--cone", write("file_numbers_edge_in.cone", "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1 0 0 1 0 0 1\nL 1e100000000 1 0\n")],
          [Decimal(2).sqrt()], [R], texts=("eta is |e| / mu here",))
-    # A multiplier that is small and that the certificate needs (what the mathematics forces): maximise
-    # y1 - 1e-K y2 with |y1| <= 1 and y2 >= -1.  The optimum is 1 + 1e-K at (1, -1), and the only multipliers are (1, 0, 1e-K):
-    # y2 is seen by its own constraint alone, so no weight of the other blocks stands in for that multiplier, and eta at most
-    # 1/2 asks for the equation along y2 to 1e-K of the objective vector.  The exact products of the change of variables
-    # hand the rows on to 2^-261 = 3e-79 of their size: K = 40 is certified, K = 100 is not, at the right b.y, and the
-    # report names the option that holds the rows to the bits of --prec; with it K = 100 is certified.
+    # A small multiplier that the certificate needs: maximise y1 - 1e-K y2 with |y1| <= 1 and y2 >= -1 (optimum 1 + 1e-K,
+    # multipliers (1, 0, 1e-K)).  The exact products hand the rows on to 2^-261 = 3e-79 of their size: K = 40 is
+    # certified, K = 100 is not, and the report names --ortho gs, which certifies it.
     small = lambda k: write("file_numbers_small_multiplier_K%d.cone" % k, "scone-cone-problem 2\nn 2\nobjective 1 -1e-%d 0\nL 1 -1 0\nL 1 1 0\nL 1 0 1\n" % k)
     tiny = lambda k: 1 + Decimal(10) ** -k
     case("a multiplier of 1e-40 that the certificate needs", ["--cone", small(40)], [tiny(40)], [R])
-    # (the suite on Gram-Schmidt, SCONE_TEST_ARGS="--ortho gs", holds the rows at --prec in every case: certified there)
-    # (the pair "--ortho gs", not the word "gs" alone: SCONE_TEST_ARGS="--qr gs" has that word too)
+    # (SCONE_TEST_ARGS="--ortho gs" holds the rows at --prec in every case: certified there.  The pair is looked for, not
+    # the word gs alone, which SCONE_TEST_ARGS="--qr gs" has too)
     on_gs = any(x == "--ortho" and y == "gs" for x, y in zip(TEST_ARGS, TEST_ARGS[1:]))
     case("a multiplier of 1e-100, below what the rows of the exact products are known to", ["--cone", small(100)], [tiny(100)], [R] if on_gs else [N],
          texts=() if on_gs else ("result: NOT solved: no certificate.  y satisfies every constraint", "--ortho gs holds them to the bits of --prec"))
@@ -3153,7 +3005,6 @@ def command_line(py):
     verdict(code == 0 and "unknown option" not in err and err.startswith("NOTE: --outDir is for a matrix file (--pmp): nothing is written to '%s' for a native file. " % os.path.join(OUT, "command_line_outdir_unused"))
             and "--outDir=DIR" in usage, "--outDir=DIR and --writeSolution=LIST are read in SDPB's form",
             f"exit {code}   expected 0 and a sentence of the usage text that says so", out + err)
-    # (the text says what an option does: no number about speed, and no history of the program)
     words = re.findall(r"earlier|formerly|used to|times (?:slow|fast)er|per cent", usage)
     verdict(not words, "the usage text gives no number about speed and no history", f"found {words}", usage)
     code, out, err = call(["--version"])
@@ -3182,7 +3033,6 @@ def command_line(py):
     code, out, err = call(["--cone", disc, "--nosuch"])
     verdict(code == 2 and err == "unknown option '--nosuch' (scone --help lists the options)\n" and out == "", "an unknown option without '='",
           f"exit {code}   expected 2 and one line with the option on the standard error", out + err)
-    # (an option of SDPB gets its counterpart, in the same one line)
     code, out, err = call(["--cone", disc, "--dualityGapThreshold", "1e-15"])
     verdict(code == 2 and err == "unknown option '--dualityGapThreshold': SDPB's --dualityGapThreshold is --gap X here (scone --help lists the options)\n" and out == "",
             "an option of SDPB is answered with its counterpart", f"exit {code}   expected 2 and one line that names --gap", out + err)
@@ -3193,9 +3043,8 @@ def command_line(py):
     verdict(solved(code, out, S2) and certified in out, "the value as the next word, --gap 1e-15", f"exit {code}   expected 0 and sqrt 2", out)
 
     # ---- a run that ends NOT converged at a y that violates constraints names the two readings ----
-    # Two unit discs that do not meet: the run ends without a verdict of infeasibility, and its paragraph "why no
-    # certificate" says that the problem may have no solution, and that multipliers which pass the certificate show
-    # nothing without a y that satisfies the constraints.
+    # Two unit discs that do not meet: the paragraph "why no certificate" says that the problem may have no solution, and
+    # that multipliers which pass the certificate show nothing without a y that satisfies the constraints.
     code, out = solve(write("command_line_two_discs.cone", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nD 1 0 0 1 0 0 1\nD 1 -3 0 1 0 0 1\n"), [])
     readings = ("statement about a y that does.  Either the problem has no solution, or the iteration stopped before it reached one: the lines\n"
                 "    above say where it stopped.\n")
@@ -3223,9 +3072,8 @@ def command_line(py):
     code, out = solve(disc, [], out=folder)
     verdict(code == 0 and sorted(os.listdir(folder)) == ["out.txt", "y.txt"], "--out makes the folder and leaves nothing but the two files",
           f"exit {code}, files {sorted(os.listdir(folder)) if os.path.isdir(folder) else None}   expected 0 and out.txt, y.txt", out)
-    # An out.txt that is there from an earlier run is emptied when a run starts, as SDPB does and as --outDir does: a run
-    # that is refused, found infeasible or stopped must not leave the words of the earlier run behind.  (The test of the
-    # folder itself empties nothing; the emptying follows it.)
+    # An out.txt that is there from an earlier run is emptied when a run starts, as SDPB does: a run that is refused,
+    # found infeasible or stopped must not leave the words of the earlier run behind.
     earlier = read_file(os.path.join(folder, "out.txt"))
     code, out = solve(write("command_line_refused.cone", DISC + b"L 1 x 0\n"), [], out=folder)
     before = read_file(os.path.join(folder, "out.txt"))
@@ -3238,7 +3086,6 @@ def command_line(py):
         verdict(code == 5 and err == want and out == "" and read_file(os.path.join(folder, "out.txt")) == before, "--out where out.txt cannot be written",
               f"exit {code}   expected 5, before any work, and '{want.strip()[-70:]}'", out + err)
         os.chmod(os.path.join(folder, "out.txt"), 0o644)
-    # --eval-y writes nothing: its folder is not made
     folder = os.path.join(OUT, "command_line_out_not_made")
     code, out = solve(disc, ["--eval-y", os.path.join(OUT, "command_line_out", "y.txt")], out=folder)
     verdict(code == 0 and not os.path.exists(folder), "--out with --eval-y makes no folder", f"exit {code}   expected 0 and no folder", out)
@@ -3286,10 +3133,9 @@ def command_line(py):
           f"exit {code}   expected 2: a ladder that is given is not changed", out)
     code, out = solve(disc, ["--prec", "100"])
     verdict(code == 2 and "bad value '100' of --prec" in out, "--prec 100 is below the range", f"exit {code}   expected 2", out)
-    # The second entry at --prec bits does its work, and the verdict is that of the certificate at --prec bits: a row at
-    # 1e40 next to a unitarity record (optimum 3/2), which double-double does not centre; a linear program with one row
-    # at 1e30 (optimum 3), whose smallest multiplier is 1e-30; and one whose objective is constant along a half-line (y1
-    # <= 1, y2 >= 0: optimum 1, and no certificate exists), which must not end as solved.
+    # The verdict at --prec bits is that of the certificate: a row at 1e40 next to a unitarity record (optimum 3/2), a
+    # linear program with one row at 1e30 (optimum 3), and an objective constant along a half-line (y1 <= 1, y2 >= 0:
+    # optimum 1, no certificate exists), which must not end as solved.
     row40 = write("command_line_row_at_1e40.cone", "scone-cone-problem 2\nn 2\nobjective 0 1 0\nU 1 0 0 1\nL 1.5e40 0 -1e40\n")
     row30 = write("command_line_row_at_1e30.cone", "scone-cone-problem 2\nn 2\nobjective 1 1 0\nL 2e30 -1e30 0\nL 1 0 -1\nL 0 1 0\nL 0 0 1\n")
     half = write("command_line_half_line.cone", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nL 1 -1 0\nL 0 0 1\n")
@@ -3307,9 +3153,8 @@ def command_line(py):
               "--prec %s, an objective that is constant along a half-line: no certificate" % prec, f"exit {code}, bounds {lower}, {upper}   expected 1 and no upper bound", out)
 
     # ---- an infeasible problem that the centring meets: reported as infeasible where the numbers of the file prove it ----
-    # The unit disc and y1 >= 2.  The combination (1 + y1) / 2 + 3 (1 - y1) / 2 + (y1 - 2) is zero for every y; the two
-    # weights of the disc are positive, and its matrix has the trace 2 for every y, so the term of the disc cannot be zero:
-    # no y satisfies both lines.  (The run ends with exit status 3, not with exit status 1 and the advice to write the two as equalities.)
+    # The unit disc and y1 >= 2: (1 + y1) / 2 + 3 (1 - y1) / 2 + (y1 - 2) is zero for every y, with positive weights on a
+    # disc whose matrix has the trace 2 for every y, so no y satisfies both lines.
     for name, text, lines in (
             ("the unit disc and y1 >= 2", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nD 1 0 0 1 0 0 1\nL -2 1 0\n", "Lines 4 and 5 of the file cannot hold together"),
             ("the unit disc and y1 >= 1 + 1e-30", "scone-cone-problem 2\nn 2\nobjective 0 1 0\nD 1 0 0 1 0 0 1\nL -1.000000000000000000000000000001 1 0\n",
@@ -3452,8 +3297,7 @@ def fast_qr_route():
         return float(m.group(1)) if m else float("nan")
 
     for name, exact, text, tall in (
-            # 81 unknowns and 2682 rows, one variable bounded by a record written at 1e35: the routine is asked (it is asked
-            # from 64 unknowns on; the file of this kind with 41 unknowns is left to the loop)
+            # 81 unknowns and 2682 rows, one variable bounded by a record written at 1e35: the routine is asked (from 64 unknowns on)
             ("many_rows_plus_one_variable_at_1e35", 40.0 * S2 + 1.0, scales_many_rows_plus_one_variable(35, many_rows_problem(80, 2600), 80), True),
             # two unknowns, the factorisation in double-double under iterates in double-double: 4 rows, left to the loop
             ("one_row_at_1e30", 3.0, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nL 2e30 -1e30 0\nL 1 0 -1\nL 0 1 0\nL 0 0 1\n", False),
@@ -3467,24 +3311,22 @@ def fast_qr_route():
         cf = counts(fast[1])
         ng = by_the_loop(gs[1], "--qr gs")
         if tall:
-            # the default: solved, the line of the report adds up, and the routine's factors are in use
             ok = solved(*fast, exact) and cf is not None and cf[0] > 0 and cf[0] == cf[1] + cf[2] + cf[3] and cf[1] > 0 and said_as_it_should(fast[1], "fast")
             failed += report(ok, "the QR route: " + name + ", --qr fast", f"exit {fast[0]}; through QR, by the routine, no factor, refused: {cf}   expected a solution "
                              "and counts that add up, with factors of the routine", fast[1])
         else:
-            # the default: the routine is not asked for so few rows; the report says so, and the run is that of --qr gs
+            # the routine is not asked for so few rows: the report says so, and the run is that of --qr gs
             nl = by_the_loop(fast[1], not_asked)
             same = fast[0] == 0 and gs[0] == 0 and y("fast") == y("gs")
             ok = solved(*fast, exact) and cf is None and nl > 0 and nl == ng and same and said_as_it_should(fast[1], "fast")
             failed += report(ok, "the QR route: " + name + ", --qr fast", f"exit {fast[0]}; {nl} factorisations through QR left to the loop for their size; y.txt "
                              f"{'as' if same else 'NOT as'} that of --qr gs   expected a solution, the y.txt of --qr gs and the reason in the report", fast[1])
-        # --qr gs: solved, says so in its second line and in the line of the stage, and gives the same bound
         ok = (solved(*gs, exact) and ng > 0 and said_as_it_should(gs[1], "gs") and counts(gs[1]) is None and abs(bound(gs[1]) - bound(fast[1])) <= 1e-11 * max(1.0, abs(exact)))
         failed += report(ok, "the QR route: " + name + ", --qr gs", f"exit {gs[0]}; {ng} factorisations through QR; bounds {bound(gs[1]):.15g} and {bound(fast[1]):.15g}"
                          "   expected a solution, the two lines of the report, and the bound of --qr fast", gs[1])
         total += 2
-        # (with a fault of the second kind the check refuses every factor that the routine returns; the routine itself gives
-        # none for some of the calls, on this file for those at the end of the path: those two counts add up to all)
+        # (under the faults row, gross and blind the check refuses every factor that the routine returns, and the routine
+        # gives none for some of the calls: the two counts add up to all)
         spoilt = lambda c: c[0] == ng and c[1] == 0 and c[2] + c[3] == ng and c[3] > 0
         for fault, want in (("false", lambda c: c == (ng, 0, ng, 0)), ("row", spoilt), ("gross", spoilt), ("blind", spoilt)):
             code, out = solve(path, ["--qr", "fast"], out=outdir(fault), env={"SCONE_QR_FAULT": fault})
@@ -3496,10 +3338,8 @@ def fast_qr_route():
             failed += report(ok, f"the QR route: {name}, fault '{fault}'", f"exit {code}; through QR, by the routine, no factor, refused: {c}; y.txt {'as' if same else 'NOT as'} "
                              f"that of --qr gs   expected the y.txt of --qr gs, {ng} factorisations, none by the routine, and the note", out)
             total += 1
-        # The answer does not depend on the number of threads, nor on SCONE_DEBUG (which runs the loop next to the
-        # routine and prints the number of the check for both factors); and every factorisation through QR is in one
-        # line of the report: there are as many lines of the check as the report counts, a centring that failed
-        # included (the third file has one, of 202 factorisations, which the report counts as well).
+        # The answer does not depend on the number of threads, nor on SCONE_DEBUG, and there are as many lines of the check
+        # under SCONE_DEBUG as factorisations that the report counts, those of a centring that failed included.
         one = solve(path, ["--qr", "fast", "--threads", "1"], out=outdir("threads1"))
         four = solve(path, ["--qr", "fast", "--threads", "4"], out=outdir("threads4"))
         dbg = solve(path, ["--qr", "fast"], out=outdir("debug"), env={"SCONE_DEBUG": "1"})
@@ -3520,9 +3360,8 @@ def fast_qr_route():
                          "   expected the same y.txt on 1, 2 and 4 threads and with SCONE_DEBUG, and one line of the check per factorisation, each with its own vectors", dbg[1])
         total += 1
 
-    # After three calls in a row without a factor that the solver took, a run of an entry does not ask the routine again.
-    # With the fault that makes every call count as "no factor" every run of an entry asks three times at most; the report
-    # says for how many factorisations the routine was not asked, and SCONE_DEBUG shows the same number of them.
+    # Under SCONE_QR_FAULT=false (every call counts as no factor) a run of an entry asks the routine three times at most;
+    # the report says for how many factorisations it was not asked, and SCONE_DEBUG shows the same number.
     path = os.path.join(OUT, "qr_route_many_rows_plus_one_variable_at_1e35.cone")
     code, out = solve(path, ["--qr", "fast"], env={"SCONE_QR_FAULT": "false", "SCONE_DEBUG": "1"})
     per_run = [(int(a), int(b), int(c), int(d) if d else 0) for a, b, c, d in re.findall(
@@ -3536,8 +3375,7 @@ def fast_qr_route():
                      "   expected three calls at most in a run of an entry, and the rest not asked", out)
     total += 1
 
-    # Between 32 and 63 unknowns the routine is not asked (its own lower limit is 32; the solver asks from 64 on): the
-    # file of this kind with 41 unknowns is left to the loop, and the run is that of --qr gs.
+    # 41 unknowns, below the 64 from which the solver asks the routine: left to the loop, and the run is that of --qr gs.
     path41 = write("qr_route_many_rows_41_unknowns.cone", scales_many_rows_plus_one_variable(35))
     runs41 = {}
     for tag in ("fast", "gs"):
@@ -3551,11 +3389,8 @@ def fast_qr_route():
                      f"{'as' if runs41['fast'][2] == runs41['gs'][2] else 'NOT as'} that of --qr gs   expected a solution, the reason in the report and the y.txt of --qr gs", runs41["fast"][1])
     total += 1
 
-    # At the edge of what the precision ladder solves (one row written 1e46 above the others, two unknowns) a run that
-    # differs in its last bits can end with another verdict: with the routine asked on such rows the default can end
-    # "the high-precision checks FAILED" where --qr gs ends "optimal" (and one power of ten further the other way
-    # round).  On 4 rows the routine has nothing to gain: it is not asked, and
-    # the two runs are one.  Asserted: the same exit status, the same verdict and the same y.txt, whatever they are.
+    # At the edge of what the precision ladder solves (one row written 1e46 above the others, two unknowns) the last bits
+    # decide the verdict; on 4 rows the routine is not asked, so the default and --qr gs end the same, whatever the end.
     path = write("qr_route_one_row_at_1e46.cone", "scone-cone-problem 2\nn 2\nobjective 1 1 0\nL 2e46 -1e46 0\nL 1 0 -1\nL 0 1 0\nL 0 0 1\n")
     runs = {}
     for tag in ("fast", "gs"):
@@ -3571,12 +3406,9 @@ def fast_qr_route():
                      f"'{runs['gs'][1]}'; y.txt {'the same' if runs['fast'][2] == runs['gs'][2] else 'NOT the same'}   expected one verdict and one y.txt", runs["fast"][3])
     total += 1
 
-    # A centring that fails has factorised through QR as well.  A unitarity record next to one
-    # row at 0.5e30: the centring fails in both entries of --work, then the generic start solves the file.  The
-    # factorisations of a failed centring are counted with that centring, not with the next attempt that gets as far
-    # as the path (that would give 211 for a generic start of 8 iterations), and none is passed over.  Asserted: the report counts as
-    # many factorisations as there are lines of the check with SCONE_DEBUG, and a generic start no more than its
-    # iterations and two.
+    # A unitarity record next to one row at 0.5e30, whose centring fails: the factorisations of a failed centring are
+    # counted with it and none is passed over (as many as lines of the check under SCONE_DEBUG), and a generic start has
+    # no more than its iterations and two.
     path = write("qr_route_row_at_0.5e30_next_to_unitarity.cone", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nU 1 0 0 1\nL 0.5e30 0 -1e30\n")
     code, out = solve(path, ["--qr", "fast"], env={"SCONE_DEBUG": "1"})
     n_lines, n_report = len(debug_line.findall(out)), through_qr(out)
@@ -3613,15 +3445,9 @@ def fast_qr_route():
                      f"--qr {default_route}   expected the run of that route and no line about the route", out)
     total += 1
 
-    # The QR route under what the driver does around an entry of --work.  On the tall file, at gaps that the default
-    # ladder does not reach: the first entry comes to the end of its digits, the second offers points that the certificate
-    # refuses for the gap and goes on, and the driver adds entries to the ladder (mp256 and above, which factorise in
-    # multiprecision: the fast routine is not asked there, and the report says why); and from the generic start
-    # (--no-center), where a path has no anchor to begin with and looks for one at every iterate.  With a fault every
-    # factor of the routine is refused and the loop computes it, so the whole run must be that of --qr gs: the same exit
-    # status, the same result line, the same entries added, the same y.txt.  With the routine's own factors the iterates
-    # differ in their last bits and the run may end elsewhere (at such gaps even with another verdict); what is asked of
-    # it is a line that adds up for every stage, and a bound that is never above the known optimum, 20 sqrt(2) + 1.
+    # On the tall file at gaps that the default ladder does not reach (entries are added), and from the generic start: under
+    # a fault the run is that of --qr gs (exit status, result line, entries added, y.txt); with the routine's own factors
+    # every stage's line adds up and the bound is never above the known optimum, 40 sqrt(2) + 1.
     exact = 40.0 * S2 + 1.0
     result_line = lambda out: (re.search(r"^result: (.*)$", out, re.M) or [None, None])[1]
     added = lambda out: re.findall(r"One more entry is added to the ladder, (mp\d+)", out)
@@ -3651,13 +3477,9 @@ def fast_qr_route():
                          f"entries added {runs['fast'][2]}, counts {cf}   expected the run of --qr gs under the faults, and no bound above the optimum", runs["gross"][4])
         total += 1
 
-    # Two sentences that the README must not have, because they are not true: that the check
-    # refuses every factor of the routine that is worse than the loop's (its rule lets one pass that is up to 2^12 times
-    # a unit worse; the self-test counts those that pass), and that the routine works in place and no copy of the rows is
-    # kept (with --rho it works on a copy with n more rows).  The README is read with its line breaks taken out.
-    # The two sentences belong to a README that describes the routine, and such a text names its source file,
-    # src/qr_precond.hpp.  Another README.md can stand next to the tests (a copy of the program that is given out has one
-    # of its own, written for its users), and so can none: in both cases there is nothing to check.
+    # Two untrue sentences that a README.md describing the routine (one that names src/qr_precond.hpp) must not have: that
+    # the check refuses every factor worse than the loop's, and that no copy of the rows is kept.  Another README.md next
+    # to the tests, or none, has nothing to check.
     try:
         with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as f:
             readme = " ".join(f.read().split())
@@ -3734,16 +3556,25 @@ def bounds_at_the_border():
         return (frac(lo.group(1)) if lo else None), (frac(up.group(1)) if up else None), (res.group(1) if res else "")
 
     def sound(code, out, lowest, highest):
-        """the optimum is known to lie in [lowest, highest]: is every printed bound one?  (and the words of the judgement)"""
-        lo, up, words = numbers(out)
-        claims_below = code == 0 or "bound from below" in words or "the certificate holds" in words
-        if code == 0 and lo is None:
-            return False, "exit 0 without a bound"
-        if up is not None and up < lowest:
-            return False, f"the printed upper bound {float(up):.17g} is below {float(lowest):.17g}"
-        if claims_below and lo is not None and lo > highest:
-            return False, f"the printed b.y {float(lo):.17g} is above {float(highest):.17g}"
-        return True, f"exit {code}; b.y {('%.17g' % float(lo)) if lo is not None else '-'}, upper bound {('%.17g' % float(up)) if up is not None else 'none'}"
+        """the optimum is known to lie in [lowest, highest]: is every printed bound one?  (and the words of the judgement)
+        Every report of the run is judged (a matrix file that the default reads over all rows and does not certify is
+        followed by the run under --metric unitarity: "the reports of one run", above), each by its own words, and the
+        last one also by the exit status of the run, which is its own."""
+        parts = reports_of(out)
+        for k, part in enumerate(parts):
+            lo, up, words = numbers(part)
+            last = k == len(parts) - 1
+            where = "" if len(parts) == 1 else " (in report %d of %d)" % (k + 1, len(parts))
+            claims_below = (code == 0 if last else words.startswith("optimal")) or "bound from below" in words or "the certificate holds" in words
+            if last and code == 0 and lo is None:
+                return False, "exit 0 without a bound" + where
+            if up is not None and up < lowest:
+                return False, f"the printed upper bound {float(up):.17g} is below {float(lowest):.17g}" + where
+            if claims_below and lo is not None and lo > highest:
+                return False, f"the printed b.y {float(lo):.17g} is above {float(highest):.17g}" + where
+        lo, up, _ = numbers(parts[-1])
+        return True, (f"exit {code}; b.y {('%.17g' % float(lo)) if lo is not None else '-'}, upper bound {('%.17g' % float(up)) if up is not None else 'none'}"
+                      + (f" (of the last of {len(parts)} reports; the bounds of every report hold)" if len(parts) > 1 else ""))
 
     def run_file(name, opts, env=None, out=None):
         path = os.path.join(REPRO, name)
@@ -3755,17 +3586,16 @@ def bounds_at_the_border():
     rounded = {"SCONE_EXACT_WORK": "0"}   # (the developer setting that makes the reader eliminate in rounded numbers)
     # name, options, environment, the optimum lies between these two, exit status that is asked for (None: either)
     cases = [
-        # A row of a block that the solver holds as zero, with the bound that the reader gave it: the reader has taken its one
-        # coefficient for zero because it is not above its bound.  A certificate that left such a row out, bound and all,
-        # would certify these four below a feasible value (the second number of each pair is a feasible objective).
+        # A row of a block that the solver holds as zero, with the bound that the reader gave it (its one coefficient is
+        # not above that bound): a certificate that left such a row out, bound and all, would certify these four below a
+        # feasible value.
         ("zerorow_K230.cone", [], None, F(10000004, 10000000), root, None),
         ("zerorow_Q_K230.cone", [], None, F(10000008, 10000000), F(1000001, 1000000), None),
         ("zerorow_farblock_K230.cone", [], None, F(10000004, 10000000), root, None),
         ("zerorow_fuzz_b4_0015.cone", [], None, F(8001, 1000), F(8001, 1000), None),
         ("partrow_K230.cone", [], None, F(1), F(2), 1),   # (the control: the row is not zero as held, and the run ends without certificate)
-        # The bound from below.  b.y printed as evaluated, without the allowance that the upper bound carries for the
-        # same quantity, would give a printed interval above the optimum, or a number far
-        # above the optimum called a bound from below.
+        # The bound from below: b.y printed as evaluated, without the allowance that the upper bound carries for the same
+        # quantity, would give a printed interval above the optimum, or a number far above it called a bound from below.
         ("lb29_M216_s9.cone", [], None, F(2), F(2), None),
         ("lb19_M216_s5.cone", [], None, F(2), F(2), None),
         ("lb13_M224_s7.cone", ["--gap", "1e-4"], None, F(2), F(2), None),
@@ -3774,7 +3604,7 @@ def bounds_at_the_border():
         ("lb13_M221_s7.cone", [], None, F(2), F(2), None),
         ("lb13_M300_s7.cone", [], None, F(2), F(2), None),
         ("lb13_M300_s7_nofar.cone", [], None, F(2), F(2), 0),          # (the same problem with its equalities solved in fractions: solved)
-        ("lb13_M300_s7_nofar.cone", [], rounded, F(2), F(2), None),    # (and in rounded numbers by the reader's own choice)
+        ("lb13_M300_s7_nofar.cone", [], rounded, F(2), F(2), None),    # (and with the equalities eliminated in rounded numbers)
         ("lowbound_K747.cone", ["--gap", "4e-6"], None, F(299999957, 100000000), F(299999957, 100000000), None),
         ("lowbound_K747.cone", [], None, F(299999957, 100000000), F(299999957, 100000000), None),
         ("active_block_lam.cone", ["--gap", "1e-4"], None, F(299999957, 100000000), F(299999957, 100000000), None),
@@ -3798,9 +3628,8 @@ def bounds_at_the_border():
                          "   expected no printed bound that the file does not have", out)
         total += 1
 
-    # The feasible points of the first four files (the second number of their pairs above is the objective there): each
-    # satisfies every constraint of its file, by --eval-y at 2048 bits, where the coefficients that the reader cannot
-    # tell from zero at the default precision are known.  No upper bound may lie below these objectives.
+    # The feasible points of the first four files satisfy every constraint of their file, by --eval-y at 2048 bits (where
+    # the reader can tell their small coefficients from zero): no upper bound may lie below their objectives.
     for name, point, value in (("zerorow_K230.cone", "zerorow_y_feasible.txt", F(10000004, 10000000)),
                                ("zerorow_Q_K230.cone", "zerorow_Q_y_feasible.txt", F(10000008, 10000000)),
                                ("zerorow_farblock_K230.cone", "zerorow_farblock_y_feasible.txt", F(10000004, 10000000)),
@@ -3814,8 +3643,7 @@ def bounds_at_the_border():
         total += 1
 
     # An objective that does not depend on y has the same value at every y: nothing is subtracted from it for the rounding
-    # of y, also where that rounding is large (rows written from 1e-126 to 1e129, at 256 bits).  The run ends as solved
-    # with both bounds at the value, as it does at the default precision.
+    # of y, at 256 bits as at the default precision, and the run ends as solved with both bounds at the value.
     for opts in (["--prec", "256"], []):
         code, out = run_file("flat_scales.cone", opts)
         lo, up, words = numbers(out)
@@ -3824,16 +3652,14 @@ def bounds_at_the_border():
                          f"exit {code}; b.y {lo}, upper bound {up}   expected exit status 0 and both bounds 0", out)
         total += 1
 
-    # The two files of the last digit, to the letter: the upper bound ends in ...334 and b.y in ...666.
     code, out = kept[("third.cone", ("--gap", "1e-40", "--work", "dd,mp768"), False)]
     lo, up, _ = numbers(out)
     failed += report(code == 0 and up is not None and lo is not None and up >= F(1, 3) >= lo and up - lo <= F(1, 10 ** 38),
                      "bounds: 1/3 lies between the two printed numbers", f"exit {code}", out)
     total += 1
 
-    # What the report says where an allowance, and not the complementarity, misses the gap (lowbound_K747.cone, default
-    # options: the reader knows the objective to 1e-5 of its length).  No entry is added to the ladder, which changes
-    # nothing there; the reason that is given is the objective, and the hint is --prec, not --ortho gs.
+    # Where an allowance, and not the complementarity, misses the gap (lowbound_K747.cone, default options): no entry is
+    # added to the ladder, the reason that is given is the objective, and the hint is --prec, not --ortho gs.
     code, out = kept[("lowbound_K747.cone", (), False)]
     ok = (code == 1 and "One more entry is added to the ladder" not in out and "came to the end of its digits" not in out
           and "what the solver holds of the objective against the objective of the file" in out and "A higher --prec holds more of it: --prec " in out
@@ -3867,7 +3693,7 @@ def bounds_at_the_border():
         code, out = run_file("lowbound_K747.cone", ["--eval-y", ypath])
         m = re.search(r"objective of the file at this y: (\S+)(?:\s+\(known to within (\S+) only)?", out)
         shown, within = (frac(m.group(1)) if m else None), (frac(m.group(2)) if m and m.group(2) else F(0))
-        # (without a bound in the line, every digit that is printed must be right: 25 of them)
+        # (without a bound in the line, every digit that is printed must be right)
         tol = within if within else abs(exact) / 10 ** 23
         ok = shown is not None and within is not None and abs(shown - exact) <= tol
         what = f"exit {code}; printed {m.group(1) if m else None}, known to within {m.group(2) if m and m.group(2) else 'its last digit'}; in fractions {float(exact):.17g}"
@@ -3875,10 +3701,8 @@ def bounds_at_the_border():
     total += 1
 
     # ---- a matrix file whose normalisation is not a unit vector ----
-    # A coefficient is e_k - n_k (e_i / n_i) there; where the two terms cancel to less than the rounding of --prec, what
-    # comes out, zero, is no zero, and the block is not one that does not depend on the variables: else a file with
-    # a feasible point would be called infeasible on the sign of its constant, or a variable said to be in no constraint.
-    # Such a coefficient is computed from the decimal numbers of the file, in fractions.
+    # A coefficient is e_k - n_k (e_i / n_i) there, computed in fractions from the decimal numbers of the file: where the
+    # two terms nearly cancel the block still depends on the variables, and a file with a feasible point is not infeasible.
     for name, opts, never in (("norm_infeasible_K240.json", [], "the problem is infeasible"),
                               ("norm0110_K0_J225.json", ["--prec", "512"], "the problem is infeasible"),
                               ("norm_flat_K240.json", [], "no inequality constraint depends on it"),
@@ -3891,7 +3715,7 @@ def bounds_at_the_border():
     return failed, total
 
 
-# ---- the second attempt on a matrix file (src/main.cpp, "the second attempt") ---------------------------------------
+# ---- the second attempt on a matrix file ----------------------------------------------------------------------------
 # A matrix file with the variables (y1, ..., yN, 1): `normalization` fixes the last one to 1 unless it is given.  A block
 # is a list of rows, an entry the coefficients of y1, ..., yN and of the constant.
 def second_file(objective, blocks, normalization=None):
@@ -3903,8 +3727,7 @@ def second_file(objective, blocks, normalization=None):
 
 
 # The disc of radius R on y1 and y2, [[R + R y1, R y2], [R y2, R - R y1]], in a file with n variables besides the
-# constant (R = 1: the unit disc as it is usually written).  Its two diagonal entries add up to a constant exactly: the
-# reader takes it for a bounding block (a block that bounds the variables, as a unitarity disc does), and it has 2 rows.
+# constant: its diagonal entries add up to a constant exactly, so the reader takes it for a bounding block, of 2 rows.
 SECOND_DISC = lambda n, R="1": [[(R, "0") + ("0",) * (n - 2) + (R,), ("0", R) + ("0",) * (n - 1)],
                                 [("0", R) + ("0",) * (n - 1), ("-" + R, "0") + ("0",) * (n - 2) + (R,)]]
 SECOND_ROW = lambda *coefficients: [[tuple(coefficients)]]   # a 1 x 1 block
@@ -3934,9 +3757,8 @@ SECOND_DEVELOPER = ("  NOTE: the developer setting SCONE_NO_BOUNDING is in force
                     "the inner product of the change of variables is over all rows, and no second attempt is made: this run is not the solver as the README "
                     "describes it")
 SECOND_NOT_STARTED = "NOTE: a second attempt on this file, with no block taken for bounding, could not be started: "
-# How that line ends when the executable is not what it was at the start (the test of the program compares the device,
-# the inode, the size and the time of change, and asks for a regular file: the words say that, also of a file that was
-# only touched).  In front of it stands the path.
+# How that line ends when the executable is not as it was at the start (the same device, inode, size and time of
+# change, a regular file); the path stands in front of it.
 SECOND_NOT_AS_STARTED = (" is not found as it was when the program was started (a regular file with the same device, inode, size and time of change). "
                          "The run ends as it stands above.")
 # the third line of a report under the developer setting that takes the second attempt (and the larger starts) away
@@ -3978,7 +3800,15 @@ def second_attempt():
     direction; three hand-made files on which two earlier forms of this repair, which decided while the file was read
     which blocks to rely on, each lost a certificate, and the four files on which the first of them did; a file that
     this repair does not reach (a false bounding block next to a true one, which together see every direction); a
-    native file."""
+    native file.
+
+    Every command line of this group that names --pmp names --metric unitarity as well, after SCONE_TEST_ARGS: the group
+    tests the reading of the reader of a matrix file over the rows of its bounding blocks and the second attempt behind
+    it, which that value keeps statement for statement (src/main.cpp, the comment "UNDER --metric all ..., AND THE
+    NET").  Under the default, --metric all, a file with blocks of both kinds is read over all rows, its bounding blocks
+    in their own frame, and a run on it that does not end with a certificate is followed by the same command line as
+    --metric unitarity runs it, this group's second attempt included where that run makes one: the group "metric all"
+    tests that, on the files of this group."""
     import time
     failed = total = 0
     F = Fraction
@@ -3994,7 +3824,8 @@ def second_attempt():
         return res.returncode, res.stdout.decode("utf-8", "replace"), res.stderr.decode("utf-8", "replace")
 
     def pmp(path, opts=[], quiet=True, env=None, cwd=None, exe=SCONE):
-        return start([exe, "--pmp", path] + (["--quiet"] if quiet else []) + ["--threads", "2"] + TEST_ARGS + opts, env=env, cwd=cwd)
+        # (--metric unitarity: the reading that this group tests; see the end of the docstring)
+        return start([exe, "--pmp", path] + (["--quiet"] if quiet else []) + ["--threads", "2"] + TEST_ARGS + UNITARITY + opts, env=env, cwd=cwd)
 
     first_line = lambda ln: re.match(r"^scone \S+: ", ln) is not None   # the line with which every report begins
     count_reports = lambda out: sum(first_line(ln) for ln in out.split("\n"))
@@ -4067,9 +3898,8 @@ def second_attempt():
     case(ok, "the variable set by hand: one attempt, no block taken for bounding", f"exit {code}; {said(out)}   expected 0, one report that names the developer setting", out + err)
     case(ok and second_default is not None and mask(without_line(second_default, 2)) == mask(without_line(out, 2)),
          "the second report is the report of such a run", "expected the same lines but for the third one and the times", (second_default or "") + out)
-    # One attempt (the developer setting SCONE_ONE_ATTEMPT): the run as it was before there was a second attempt.  One
-    # report, which says so in its third line and is, but for that line and the times, the first report of the run above;
-    # its verdict is that of that first attempt, and the exit status is 1.
+    # One attempt (the developer setting SCONE_ONE_ATTEMPT): one report, which says so in its third line and is, but for
+    # that line and the times, the first report of the run above, with exit status 1.
     code, out, err = pmp(seed1, env={"SCONE_ONE_ATTEMPT": "1"})
     lines = out.split("\n")
     ok = (code == 1 and count_reports(out) == 1 and len(lines) > 2 and lines[2].startswith(SECOND_ONE_ATTEMPT) and "NOTE: the reader took " not in out
@@ -4078,7 +3908,7 @@ def second_attempt():
     case(ok and first_default is not None and mask(first_default) == mask(without_line(out, 2).rstrip("\n")),
          "that one attempt is the first attempt of a run without the setting", "expected the same lines but for the third one and the times", (first_default or "") + out)
     # ... and the variable of the second attempt is not read under that setting: with both in the environment blocks are
-    # taken for bounding as they always were, and the line of the setting says that the variable is not read
+    # taken for bounding, and the line of the setting says that the variable is not read
     code, out, err = pmp(seed1, env={"SCONE_ONE_ATTEMPT": "1", SECOND_VARIABLE: "1"})
     lines = out.split("\n")
     ok = (code == 1 and count_reports(out) == 1 and len(lines) > 2 and lines[2].startswith(SECOND_ONE_ATTEMPT)
@@ -4117,7 +3947,6 @@ def second_attempt():
     code, out, err = pmp(seed1, ["--eval-y", ypath]) if ok else (None, "", "the run that writes y.txt did not end as asked")
     case(code == 0 and alone(out) and out.count("  --eval-y: this y satisfies every constraint of the file (exit status 0)") == 1 and " 0 of 21 blocks violated" in out,
          "--eval-y on the y that the second attempt wrote: one attempt", f"exit {code}   expected 0 and the verdict", out + err)
-    # --eval-y where the first attempt stops in the change of variables: the verdict comes from the second attempt
     code, out, err = pmp(seed1, ["--eval-y", ypath, "--ortho", "fast"]) if ok else (None, "", "the run that writes y.txt did not end as asked")
     first, second = cut(out, SECOND_NOTE % (2, 2, 4, 2, 2, SECOND_STOPPED))
     case(code == 0 and first is not None and "--eval-y: this y" not in first and second.count("  --eval-y: this y satisfies every constraint of the file (exit status 0)") == 1,
@@ -4126,13 +3955,11 @@ def second_attempt():
     code, out, err = pmp(seed1, ["--eval-y", write_y("second_origin.y.txt", ["0"] * 4)])
     case(code == 1 and alone(out) and "--eval-y: this y is NOT shown to satisfy every constraint of the file" in out,
          "--eval-y with a y that violates a constraint: its verdict stands", f"exit {code}   expected 1 and one report", out + err)
-    # the twin: no block is taken for bounding, one attempt
     code, out, err = pmp(seed6)
     case(code == 0 and alone(out) and not_bounding in out and certified(out, [optimum], slack),
          "the twin file, whose block is not taken for bounding: one attempt", f"exit {code}; {said(out)}   expected 0 and -17/16 between the two bounds", out + err)
-    # The file with its false block (block 6, one line of the file) written twice: four bounding rows for four variables,
-    # so it is Gram-Schmidt, run over them, that counts the directions, and the NOTE gives its count as a count.  (How many
-    # it counts is a matter of its threshold: the two blocks hold the same two rows.)
+    # The file with its false block (block 6) written twice: four bounding rows for four variables, so Gram-Schmidt counts
+    # the directions, and the NOTE gives its count, which depends on its threshold (the two blocks hold the same two rows).
     text = read_file(seed1).decode().split("\n")
     at = [i for i, ln in enumerate(text) if ln.startswith('{"polynomials"')][6]
     twice = write("second_seed1_block6_twice.json", "\n".join(text[:at] + [text[at].rstrip(",") + ","] + text[at:]))
@@ -4157,7 +3984,7 @@ def second_attempt():
     path_abs = dict(PATH=os.path.join(ways, "bin") + os.pathsep + os.environ.get("PATH", ""))
     path_rel = dict(PATH="bin" + os.pathsep + os.environ.get("PATH", ""))
     deep = os.path.join(ways, "elsewhere", "deep")
-    args = ["--quiet", "--threads", "2"] + TEST_ARGS
+    args = ["--quiet", "--threads", "2"] + TEST_ARGS + UNITARITY
     for name, cmd, env, cwd, executable in (
             ("a relative path", [os.path.relpath(exe, ways), "--pmp", seed1] + args, None, ways, None),
             ("through PATH", ["linked-solver", "--pmp", seed1] + args, path_abs, ways, None),
@@ -4177,7 +4004,7 @@ def second_attempt():
     # The standard output into a pipe (the runs above), into a file, appended to a file that has text, and into one file
     # with the standard error: the same text each time, times apart, whole and once.
     code, piped, piped_err = pmp(seed1, quiet=False)
-    cmd = [SCONE, "--pmp", seed1, "--threads", "2"] + TEST_ARGS
+    cmd = [SCONE, "--pmp", seed1, "--threads", "2"] + TEST_ARGS + UNITARITY
     in_file, appended, both = (os.path.join(ways, n) for n in ("stdout.txt", "appended.txt", "both.txt"))
     with open(in_file, "wb") as so, open(os.path.join(ways, "stderr.txt"), "wb") as se:
         code_file = subprocess.run(cmd, stdout=so, stderr=se).returncode
@@ -4206,9 +4033,8 @@ def second_attempt():
          "and without them the same text", text_both[-2000:])
 
     # ---- a second attempt that does not end with a certificate either ----
-    # The unit disc on y1 and y2, -2 <= y3 <= 2, and y4 >= -2: the feasible set has no end along y4.  An objective that
-    # does not depend on y4 (y1 + y2 + y3: b.y reaches sqrt 2 + 2) has no certificate, whatever the reader takes for
-    # bounding: both attempts end with exit status 1, and there is no third.
+    # The unit disc on y1 and y2, -2 <= y3 <= 2, and y4 >= -2, maximise y1 + y2 + y3 (sqrt 2 + 2): no end along y4 and no
+    # certificate whatever the reader takes for bounding, so both attempts end with exit status 1, and there is no third.
     root2 = Decimal(2).sqrt()
     flat = [SECOND_ROW("0", "0", "-1", "0", "2"), SECOND_ROW("0", "0", "1", "0", "2"), SECOND_ROW("0", "0", "0", "1", "2")]
     flat_file = write("second_flat_direction.json", second_file(["1", "1", "1", "0", "0"], [SECOND_DISC(4)] + flat))
@@ -4226,15 +4052,12 @@ def second_attempt():
     code, out, err = pmp(flat_file, env={SECOND_VARIABLE: "1"})
     case(code == 1 and count_reports(out) == 1 and SECOND_FOLLOWS not in out and out.count(no_certificate) == 1 and out.split("\n")[2] == SECOND_DEVELOPER % "1",
          "the variable set by hand: one attempt, also where it ends without a certificate", f"exit {code}   expected 1 and one report", out + err)
-    # a value in the form that the program gives the variable, with the number of another process: the developer setting
     forged = "1:e:1:2:6:4:0:768"
     code, out, err = pmp(flat_file, env={SECOND_VARIABLE: forged})
     case(code == 1 and count_reports(out) == 1 and "NOTE: the reader took " not in out and out.split("\n")[2] == SECOND_DEVELOPER % forged,
          "the variable with the number of another process is the developer setting", f"exit {code}   expected 1, one report, and no NOTE of a second attempt", out + err)
-    # The same file with the disc written at radius 1e150 (every number of its block times 1e150).  The first attempt reads
-    # the disc in the frame of a bounding block and ends without a certificate, with its files written; the second
-    # attempt, with the inner product over all rows, is refused before it solves (the scales are outside the range of the
-    # iteration).  Every out.txt is then empty: the words of the first attempt do not stand for the second.
+    # The same file with the disc at radius 1e150: the second attempt, over all rows, is refused before it solves (outside
+    # the range of the iteration), and every out.txt is then empty: the words of the first attempt do not stand for it.
     far_file = write("second_flat_direction_radius_1e150.json", second_file(["1", "1", "1", "0", "0"], [SECOND_DISC(4, "1e150")] + flat))
     for d in (out_dir, folder):
         shutil.rmtree(d, ignore_errors=True)
@@ -4258,9 +4081,8 @@ def second_attempt():
           and all(read_file(os.path.join(d, label, "out.txt")).startswith(b'terminateReason = "found primal-dual optimal solution";')
                   for d in (out_dir, folder) for label in ("whole", "half")))
     case(ok, "two objectives, both without an upper bound: both are solved in the second attempt", f"exit {code}; second report: {said(second)}   expected 0, -17/16 and -17/32", out + err)
-    # One with an upper bound and one without, over the file with the direction without end: y1 + y2 + y3 - y4 has the
-    # optimum sqrt 2 + 4 and is certified; y1 + y2 + y3 has no certificate.  The certificate stands, no second attempt is
-    # made, and the report gets one NOTE.
+    # One with an upper bound and one without: y1 + y2 + y3 - y4 (optimum sqrt 2 + 4) is certified, y1 + y2 + y3 is not;
+    # the certificate stands, no second attempt is made, and the report gets one NOTE.
     objs = write("second_bounded_and_flat.txt", "bounded: 1 1 1 -1 0\nflat: 1 1 1 0 0\n")
     for d in (out_dir, folder):
         shutil.rmtree(d, ignore_errors=True)
@@ -4281,14 +4103,9 @@ def second_attempt():
          f"exit {code}   expected 1 and two reports", out + err)
 
     # ---- a second attempt that cannot be started ----
-    # The executable is a copy, which is removed, or loses the permission to be executed, while the first attempt is at
-    # work.  The run must end as it did before this repair: one report, exit status 1, and one line on the standard
-    # error.  How the test changes something while the first attempt is at work (`held`): the program writes its report
-    # into a pipe that the test does not read at first; the report is longer than a pipe holds (twenty objectives, each
-    # of which ends without an upper bound: more than 130,000 bytes, where a pipe holds 65,536), so the program cannot
-    # end before the test reads; the test makes its change when the first bytes of the report have arrived, and reads
-    # the rest after it.  (Until 2 December these two cases fed the objectives through a named pipe to make the program
-    # wait.  A run whose objectives come through a pipe makes no second attempt at all now: the group after this one.)
+    # The executable is a copy, which is removed, touched or made not executable while the first attempt is at work: one
+    # report, exit status 1, and one line on the standard error.  `held` makes the change while the program cannot have
+    # ended: its report, twenty objectives without an upper bound, is longer than the pipe that the test does not yet read.
     import select
     MANY = 20
     many = write("second_twenty_objectives.txt", "".join("o%d: %s\n" % (k, " ".join(format(Decimal(v) * k, "f") for v in numbers)) for k in range(1, MANY + 1)))
@@ -4312,7 +4129,7 @@ def second_attempt():
     with open(exe, "rb") as f:
         magic = f.read(4)
     binary = magic in (b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xfe\xed\xfa\xce", b"\xca\xfe\xba\xbe")
-    many_args = ["--objectives", many, "--quiet", "--threads", "2"] + TEST_ARGS
+    many_args = ["--objectives", many, "--quiet", "--threads", "2"] + TEST_ARGS + UNITARITY
     if not binary:
         # (a script that stands in for the solver holds the report back until the run has ended, and may read the standard input itself)
         NOT_RUN.append("(7 cases of the group \"second attempt\" were not run, which change the executable or an input file while the first attempt is at work, "
@@ -4338,10 +4155,9 @@ def second_attempt():
                 os.remove(copy)
 
     # ---- input that cannot be read a second time as the first attempt read it: no second attempt ----
-    # A second attempt is the command line again, and opens every file that it names again.  It is made only if every
-    # file that the command line names as input (the matrix file, the file of --objectives, the file of --eval-y) is a
-    # regular file, is still the file that was there when the run began, and is read from its beginning by a reader that
-    # opens it now.  Otherwise the run ends as it always did, and nothing is said.
+    # A second attempt opens every input file again: it is made only if each (the matrix file, the file of --objectives,
+    # the file of --eval-y) is a regular file, still the one that was there when the run began, and read from its
+    # beginning by a reader that opens it now.  Otherwise the run is one attempt, and nothing is said.
     def as_it_always_was(code, out, err, results, said=""):
         """one report with that many results and no certificate among them, exit status 1, and on the standard error what the run always said there"""
         return code == 1 and alone(out) and out.count("\nresult: ") == results and words not in out and "NOTE" not in err and "second attempt" not in err and err == said
@@ -4366,7 +4182,7 @@ def second_attempt():
         case(at_work and as_it_always_was(code, out, err, MANY) and out.count(no_certificate) == MANY,
              "the matrix file is replaced by a copy of itself during the run: no second attempt",
              f"exit {code}; the change was made while the first attempt was at work: {at_work}   expected 1, one report, nothing on the standard error", out[-3000:] + err)
-        # the file of --objectives gets another time of change (it was written again with the same bytes) while the first attempt is at work
+        # the file of --objectives gets another time of change while the first attempt is at work
         rewritten = os.path.join(ways, "rewritten_objectives.txt")
         shutil.copy(many, rewritten)
 
@@ -4374,7 +4190,7 @@ def second_attempt():
             st = os.stat(rewritten)
             os.utime(rewritten, (st.st_atime, st.st_mtime + 7))
 
-        code, out, err, at_work = held([SCONE, "--pmp", seed1, "--objectives", rewritten, "--quiet", "--threads", "2"] + TEST_ARGS, write_it_again)
+        code, out, err, at_work = held([SCONE, "--pmp", seed1, "--objectives", rewritten, "--quiet", "--threads", "2"] + TEST_ARGS + UNITARITY, write_it_again)
         case(at_work and as_it_always_was(code, out, err, MANY) and out.count(no_certificate) == MANY,
              "the file of --objectives is written again during the run: no second attempt",
              f"exit {code}; the change was made while the first attempt was at work: {at_work}   expected 1, one report, nothing on the standard error", out[-3000:] + err)
@@ -4387,7 +4203,7 @@ def second_attempt():
         if os.path.lexists(fifo):
             os.remove(fifo)
         os.mkfifo(fifo)
-        proc = subprocess.Popen([SCONE, "--pmp", seed1, option, fifo, "--quiet", "--threads", "2"] + TEST_ARGS + opts, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        proc = subprocess.Popen([SCONE, "--pmp", seed1, option, fifo, "--quiet", "--threads", "2"] + TEST_ARGS + UNITARITY + opts, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         # (the pipe can be opened for writing when the program has opened it for reading.  Tried every hundredth of a
         # second, for two minutes at most and while the program runs, so that nothing waits for ever.)
         pipe, waited = None, 0.0
@@ -4428,16 +4244,14 @@ def second_attempt():
              f"exit {code} (None: the run did not end)   expected 1, one report, and on the standard error the one line of the change of variables", out[-3000:] + err)
     # The objectives on the standard input.  From a pipe: /dev/stdin is no regular file, and no second attempt is made.
     one_objective = "only: " + " ".join(numbers) + "\n"
-    stdin_args = [SCONE, "--pmp", seed1, "--objectives", "/dev/stdin", "--quiet", "--threads", "2"] + TEST_ARGS
+    stdin_args = [SCONE, "--pmp", seed1, "--objectives", "/dev/stdin", "--quiet", "--threads", "2"] + TEST_ARGS + UNITARITY
     res = subprocess.run(stdin_args, input=one_objective.encode(), capture_output=True)
     code, out, err = res.returncode, res.stdout.decode("utf-8", "replace"), res.stderr.decode("utf-8", "replace")
     case(as_it_always_was(code, out, err, 1) and out.count(no_certificate) == 1, "the objectives on the standard input, from a pipe: no second attempt",
          f"exit {code}   expected 1, one report, nothing on the standard error", out[-3000:] + err)
-    # From a regular file, /dev/stdin is a regular file by its path.  What a reader that opens that path a second time
-    # finds depends on the system, and the program asks it: on Linux the path opens the file anew, the second attempt
-    # reads the objectives as the first did, and the file is solved; on macOS the path opens the descriptor of the
-    # standard input itself, whose reading has come to the end of the file, a second attempt would find no objective,
-    # and none is made.
+    # From a regular file, /dev/stdin is a regular file by its path, and what opening it again gives depends on the system:
+    # on Linux the file anew, so the second attempt reads the objectives and solves the file; on macOS the descriptor of
+    # the standard input, already at its end, so no second attempt is made.
     in_file = write("second_one_objective.txt", one_objective)
     if not binary:
         pass   # (counted in the note above)
@@ -4458,9 +4272,8 @@ def second_attempt():
         NOT_RUN.append("(1 case of the group \"second attempt\" on objectives that a file gives on the standard input was not run: it is written for Linux and for macOS)")
 
     # ---- --gap-rule distance: no second attempt ----
-    # Under that rule a run can end with exit status 0 on an estimate, which is no certificate, and a second attempt
-    # must never be the reason for such an exit status.  The run is the run under SCONE_ONE_ATTEMPT but for the line of
-    # the setting.
+    # Under that rule a run can end with exit status 0 on an estimate, which no second attempt may cause: the run is the
+    # run under SCONE_ONE_ATTEMPT but for the line of the setting.
     code, out, err = pmp(seed1, ["--gap-rule", "distance"])
     code1, out1, err1 = pmp(seed1, ["--gap-rule", "distance"], env={"SCONE_ONE_ATTEMPT": "1"})
     case(code == 1 and code1 == 1 and alone(out) and out.count("\nresult: ") == 1 and "ESTIMATE of --gap-rule distance" not in out and words not in out
@@ -4468,7 +4281,7 @@ def second_attempt():
          "--gap-rule distance: no second attempt, and the run is the run that it always was",
          f"exits {code}, {code1}   expected 1, 1, one report, and the report of the run under SCONE_ONE_ATTEMPT=1 but for the line of the setting", out + err + out1)
 
-    # ---- runs that are one attempt, as they always were ----
+    # ---- runs that are one attempt ----
     # Blocks that see every direction: the head of the report, word for word but for the times and the name of the file.
     for name, head in (
             ("tiny.json",
@@ -4489,14 +4302,14 @@ def second_attempt():
               "    Gram-Schmidt because the inner product is over 78 of the 129 constraint rows (those of the norm-bounded blocks), and the exact products modulo primes "
               "handle only the inner product over all rows"])):
         # (the options of SCONE_TEST_ARGS are left out: --ortho, --threads and --prec are named in these lines)
-        code, out, err = start([SCONE, "--pmp", os.path.join(SDPB_REF, name), "--threads", "2"])
+        code, out, err = start([SCONE, "--pmp", os.path.join(SDPB_REF, name), "--threads", "2"] + UNITARITY)
         got = re.sub(r"\d+\.\d+(?= s\b)", "T", out).split("\n")
         log = next((i for i, ln in enumerate(got) if ln.startswith("[")), len(got))
         case(code == 0 and got[1:log] == head and alone(out) and words in out, "bounding blocks that see every direction, " + name,
              f"exit {code}; {log - 1} lines of the head   expected 0 and the {len(head)} lines of the head as they always were", "\n".join(got[:log]) + err[-300:])
     # Discs that are discs exactly and do not see every direction: the unit disc on y1 and y2 next to constraints on y3
-    # (and y4).  The first attempt certifies them with the metric of the disc, as it always did: one attempt.  One file
-    # for each way in which the reader hands on its blocks.
+    # (and y4), certified by the first attempt with the metric of the disc.  One file for each way in which the reader
+    # hands on its blocks.
     up3 = [[("0", "0", "-1", "2"), ("0", "0", "0", "0.5")], [("0", "0", "0", "0.5"), ("0", "0", "0", "1")]]     # [[2 - y3, 1/2], [1/2, 1]]: y3 <= 7/4
     down3 = [[("0", "0", "1", "2"), ("0", "0", "0", "0.5")], [("0", "0", "0", "0.5"), ("0", "0", "0", "1")]]    # [[2 + y3, 1/2], [1/2, 1]]: y3 >= -7/4
     lo3, hi3 = SECOND_ROW("0", "0", "-1", "2"), SECOND_ROW("0", "0", "1", "2")                                    # y3 <= 2 and y3 >= -2
@@ -4513,18 +4326,13 @@ def second_attempt():
         case(code == 0 and alone(out) and "metric from " + metric in out and out.count("  1 directions are not seen by those blocks at all") == 1
              and certified(out, [F(exact)], F(1, 10 ** 20)), "an exact disc that does not see every direction: one attempt, " + way,
              f"exit {code}; {said(out)}   expected 0, the optimum {float(exact):.15g}, the metric of the disc and one report", out + err)
-    # Three hand-made files on which the earlier forms of this repair lost a certificate (they measured, while the file
-    # was read, what the reduction of a bounding block had left out, and read the file over all rows where that was too
-    # much).  Each has a bounding block that is one in fact and leaves y3 unseen, and each is certified by the first
-    # attempt, as it always was:
-    #   a very elongated block, [[1 + 2 y1, x y1 + y2], [x y1 + y2, 1 - 2 t y1]] with t = 1e-80 and x = 2e-40, whose third
-    #   entry is -t times the first exactly: y1 runs up to 1 / (2 t), and the optimum of y1 + y2 + y3 with y3 <= 2 is
-    #   (1 - x) / (2 t) + 1 / (2 (1 - x)) + 2 to within 1e-70, that is 5e79 - 1e40 + 5/2 to far less than the slack of 1 here;
-    #   an exact disc of radius C = 77...7 (150 digits) under a normalisation that is not a unit vector,
-    #   [[C (n.z) + a, b], [b, C (n.z) - a]] with a = z1 + z2 + z3, b = z1 - z2 and n = (0.1, 0.3, 0.7, 0.9, 1), next to
-    #   -10 <= z3 <= 10 and -3 <= z4 <= 2: the optimum of a / 1e150 + z4 is C / 1e150 + 2 = 2.77...7;
-    #   a disc that is one to 90 digits only, written at radius 1e150, [[R + R y1 + 1e60 y3, R y2], [R y2, R - R y1]] with
-    #   R = 1e150, next to -3 <= y3 <= 2: the optimum of y1 + y2 + y3 is sqrt 2 + 2 to within 1e-89.
+    # Three hand-made files, each with a bounding block that is one in fact and leaves y3 unseen, each certified by the
+    # first attempt:
+    #   a very elongated block [[1 + 2 y1, x y1 + y2], [x y1 + y2, 1 - 2 t y1]], t = 1e-80, x = 2e-40: optimum
+    #   5e79 - 1e40 + 5/2 to within 1;
+    #   an exact disc of radius C = 77...7 (150 digits) under the normalisation n = (0.1, 0.3, 0.7, 0.9, 1): optimum
+    #   C / 1e150 + 2;
+    #   a disc to 90 digits only, [[R + R y1 + 1e60 y3, R y2], [R y2, R - R y1]] with R = 1e150: optimum sqrt 2 + 2.
     t80, x40 = "2e-80", "2e-40"
     elongated = second_file(["1", "1", "1", "0"], [[[("2", "0", "0", "1"), (x40, "1", "0", "0")], [(x40, "1", "0", "0"), ("-" + t80, "0", "0", "1")]],
                                                    SECOND_ROW("0", "0", "-1", "2"), SECOND_ROW("0", "0", "1", "3")])
@@ -4547,11 +4355,9 @@ def second_attempt():
         code, out, err = pmp(path)
         case(code == 0 and alone(out) and bounding in out and certified(out, [exact], room), "a certificate that earlier forms of the repair lost is kept: " + name,
              f"exit {code}; {said(out)}   expected 0, one report with the metric of the block, and the optimum between its two bounds", out + err)
-    # The four files on which the first form of the repair, which read the file over all rows whenever the bounding blocks
-    # left a direction unseen, lost a certificate: an exact disc on y1 and y2 written at radius 1e150, 1e200 and 1e-200
-    # (every number of its block times that), next to -3 <= y3 <= 2, optimum sqrt 2 + 2; and
-    # tests/data/repro/norm0013_K80_J100.json, whose one bounding block has one row for two variables and whose objective
-    # is -5 at every point.  Each is certified by the first attempt, as it always was.
+    # An exact disc on y1 and y2 written at radius 1e150, 1e200 and 1e-200 (every number of its block times that), next to
+    # -3 <= y3 <= 2, optimum sqrt 2 + 2; and norm0013_K80_J100.json, whose one bounding block has one row for two
+    # variables and whose objective is -5 at every point.  Each is certified by the first attempt.
     for radius in ("1e150", "1e200", "1e-200"):
         path = write("second_exact_disc_radius_%s.json" % radius,
                      second_file(["1", "1", "1", "0"], [SECOND_DISC(3, radius), SECOND_ROW("0", "0", "-1", "2"), SECOND_ROW("0", "0", "1", "3")]))
@@ -4563,12 +4369,9 @@ def second_attempt():
     case(code == 0 and alone(out) and "metric from 1 bounding blocks (1 rows)" in out and out.count("  1 directions are not seen by those blocks at all") == 1
          and certified(out, [F(-5)], F(1, 10 ** 9)), "a certificate that the first form of the repair lost is kept: norm0013_K80_J100.json",
          f"exit {code}; {said(out)}   expected 0, one report with the metric of its bounding block, and -5 between its two bounds", out + err)
-    # What this repair does not reach.  tests/data/repro/bounding_two_blocks_K12.json has a block that bounds nothing (its
-    # normalisation is a quadratic form of the 2 x 2 block at x = 0, as in the first file of this group) next to a block
-    # that does bound (the same 2 x 2 block at x = infinity): four bounding rows for three variables, which together see
-    # every direction.  No direction is unseen, so no second attempt is made, and the run ends as it did before, without
-    # a certificate (the optimum is -17/16; the reading without bounding blocks, the variable set by hand, certifies it).
-    # The case holds that on record: a later repair that solves this file changes it.
+    # bounding_two_blocks_K12.json: a block that bounds nothing next to one that does, which together see every
+    # direction, so no second attempt is made and the run ends without a certificate (optimum -17/16).  The case records
+    # that limit: a change that solves this file changes the case.
     two_blocks = os.path.join(REPRO, "bounding_two_blocks_K12.json")
     code, out, err = pmp(two_blocks)
     lo, up = bounds(out)
@@ -4590,23 +4393,10 @@ def second_attempt():
     return failed, total
 
 
-# ---- the larger starts (src/main.cpp, "THE LARGER STARTS") ---------------------------------------------------------
-# The first path from the generic start is followed to its own end, as it always was; on it the program only records
-# whether the path has shown the sign of a solution that lies far from the start (25 iterations in a row inside the
-# feasible set, far from the central path, with every step cut short by the boundary of the cone).  Only if that path
-# ends without a result that the run can report as solved, and the sign was recorded, is the generic start made again
-# with a larger starting slack (1e6, 1e12, 1e18 times its own); if none of them gives such a result, the generic start
-# is made once more as it was made first, and the run ends as a run without any of this.
-#
-# The file of these cases is tests/data/larger_starts/far_solution.cone (the README.txt there says what it is): its
-# solution lies at unknowns 5e8 times those of the generic start, and the path from the generic start does not arrive
-# in double-double (with --work dd the run without the larger starts ends with exit status 1; with the default ladder
-# it arrives at 192 bits, late, and is then that run: nothing new happens).
-#
-# What a run without the larger starts does is known to this suite without a second program: with the developer
-# setting SCONE_ONE_ATTEMPT in the environment the program executes the statements that it had before the larger
-# starts (and before the second attempt on a matrix file) and prints one line at the head of its report that says so.
-# So "the run is the run without the larger starts" is tested as: the report, without that one line and with the times
+# ---- the larger starts (docs/HOW_IT_WORKS.md, section 3) -----------------------------------------------------------
+# The file of these cases is tests/data/larger_starts/far_solution.cone (its README.txt says what it is): with --work dd
+# the run without the larger starts ends with exit status 1; with the default ladder it arrives at 192 bits.  "The run
+# is the run without the larger starts" is tested as: the report, without the line of the setting and with the times
 # taken out, and every output file, are those of the same command under SCONE_ONE_ATTEMPT=1.
 LARGER_STARTS = os.path.join(ROOT, "tests", "data", "larger_starts")
 # the optimum of far_solution.cone lies between these two (tests/data/larger_starts/README.txt)
@@ -4651,10 +4441,9 @@ def larger_starts_folders(a, b):
     return len(fa), differ
 
 
-# [keep-beyond] The parenthesis at the end of the line "Gram-Schmidt because ...".  In a run that is eligible for exact
-# products kept beyond their first limit (the group "kept beyond", below) it says what was measured on the exact products
-# that were discarded; under SCONE_ONE_ATTEMPT=1 it is the one that always stood there.  The route and every number of
-# the run are the same.  The comparisons of this group, which are about the larger starts, leave the parenthesis out.
+# The parenthesis at the end of the line "Gram-Schmidt because ..." differs between a run that is eligible for exact
+# products kept beyond their first limit and the same run under SCONE_ONE_ATTEMPT=1: the comparisons of this group,
+# which are about the larger starts, leave it out.
 LARGER_STARTS_ROUTE = re.compile(r"(?m)^(    Gram-Schmidt because .*?)\. \((?:In this run the exact products|The exact products are kept while).*\)$")
 
 
@@ -4669,12 +4458,12 @@ def larger_starts_one_attempt(out, folder=None):
     if len(lines) < 3 or not lines[2].startswith(LARGER_STARTS_ONE_ATTEMPT_LINE) or out.count(LARGER_STARTS_ONE_ATTEMPT_LINE) != 1:
         return None
     text = "\n".join(lines[:2] + lines[3:])
-    return larger_starts_route(sdpb_mask(text.replace(folder, "DIR") if folder else text)).split("\n")   # [keep-beyond]
+    return larger_starts_route(sdpb_mask(text.replace(folder, "DIR") if folder else text)).split("\n")
 
 
 def larger_starts_report(out, folder=None):
     """the lines of a report, times taken out"""
-    return larger_starts_route(sdpb_mask(out.replace(folder, "DIR") if folder else out)).split("\n")   # [keep-beyond]
+    return larger_starts_route(sdpb_mask(out.replace(folder, "DIR") if folder else out)).split("\n")
 
 
 def larger_starts_parts(lines):
@@ -4780,8 +4569,7 @@ def larger_starts():
                     f"{len(differ)} differ{': ' + ', '.join(differ[:4]) if differ else ''}   expected 1, 1, five starts, the same report and the same files"), out
 
     # ---- where the run without the larger starts arrives, it is that run ----
-    # (the default ladder: the path from the generic start shows the sign in double-double, as it does under --work dd
-    # below, goes on at 192 bits and arrives there.  Nothing of that sign is printed, and nothing new is done.)
+    # (the default ladder: the path from the generic start arrives at 192 bits, and nothing new is done)
     ok, what, out, out1 = the_same_run("far_solution", "--cone", far, [], "--out", 0)
     low, high, bracket = bracket_of(out)
     case(ok and certified in out and bracket and " 0 of 2289 constraints violated" in out, "a path that arrives late is followed to its end: the run without them",
@@ -4806,7 +4594,6 @@ def larger_starts():
     ok = code1 == 1 and theirs is not None and k is not None and mine[:k] == before_the_result(theirs) and any("generic start" in l for l in mine[:k])
     case(ok, "the path that comes first is that of the run without them", f"exit under SCONE_ONE_ATTEMPT=1: {code1}; {k if k is not None else '?'} lines in front of the first NOTE, "
          f"{len(before_the_result(theirs)) if theirs is not None else '?'} in front of the result of that run   expected 1, and the same lines", out + out1)
-    # one attempt: the verdict of the run without the larger starts, one report, and one line more than that run prints
     ok = (code1 == 1 and theirs is not None and any_note.search(out1) is None and "result: NOT solved: no certificate" in out1 and "result: optimal" not in out1
           and sum(1 for l in out1.split("\n") if l.startswith("scone ")) == 1)
     case(ok, "one attempt (SCONE_ONE_ATTEMPT): no larger start, and the run says so", f"exit {code1}   expected 1, no certificate, the line of the setting as the third line "
@@ -4815,11 +4602,8 @@ def larger_starts():
     code, out = solve(far, ["--work", "dd"], env={"SCONE_INIT_S": "1"})
     ok = code == 1 and any_note.search(out) is None and "result: optimal" not in out and "NOTE: developer settings are in force (environment: SCONE_INIT_S=1)" in out
     case(ok, "one start (SCONE_INIT_S) does not arrive, and nothing is made again", f"exit {code}   expected 1, the note of the setting and no line of the larger starts", out)
-    # --gap-rule distance: no larger start.  Under that rule a run can end with exit status 0 on an estimate, which is no
-    # certificate.  A larger start is judged by the certificate there too, but with several objectives the objective that
-    # it certifies could turn the exit status of such a run from 1 to 0.  So under that rule the run is the run without
-    # the larger starts: the command above, which gets its result from a larger start, ends with exit status 1 under it,
-    # with the report and the output files of the run under SCONE_ONE_ATTEMPT=1.
+    # --gap-rule distance: no larger start (with several objectives, one that a larger start certifies could turn an exit
+    # status 1 into 0), so the command above ends with exit status 1, as the run under SCONE_ONE_ATTEMPT=1.
     ok, what, out, out1 = the_same_run("far_solution_dd_distance", "--cone", far, ["--work", "dd", "--gap-rule", "distance"], "--out", 1)
     case(ok and "result: optimal" not in out, "--gap-rule distance: no larger start, and the run is the run without them (--work dd)", what, out + out1)
 
@@ -4834,9 +4618,8 @@ def larger_starts():
     case(ok and len(held) >= 1 and "upper bound on the optimum         = none" in out, "a certificate short of the gap is not reported, and its gap is said",
          f"{len(held)} larger start{'' if len(held) == 1 else 's'} ended with a certificate short of the gap ({', '.join('%s: %s' % h for h in held)})"
          "   expected at least one, with its gap in the NOTE, and the result of the run without the larger starts", out)
-    # The path of the run stands twice in such a report, once where it was followed and once after the NOTE that
-    # announces the last start: with the iteration log (no --quiet) the two are the same lines, every number of every
-    # iteration, the times apart; and they are the lines of the run under SCONE_ONE_ATTEMPT=1.
+    # With the iteration log the path of the run stands twice, where it was followed and after the NOTE that announces the
+    # last start, the same lines, times apart, as in the run under SCONE_ONE_ATTEMPT=1.
     logged = []
     for env in (None, one_attempt):
         res = subprocess.run([SCONE, "--cone", far, "--threads", "2"] + TEST_ARGS + ["--work", "dd", "--gap", "1e-28"], capture_output=True,
@@ -4936,7 +4719,7 @@ def larger_starts_same_run():
     for name, want, problems in (
             ("solved from the generic start", 0, (("disc", DISC.decode(), ["--no-center"]), ("benchmark_like", scales_benchmark_like(), ["--no-center"]),
                                                    ("many_rows", MANY_ROWS, ["--no-center"]), ("far_row", "scone-cone-problem 1\nn 1\nobjective 1 0\nL 0 1\nL 1.5e13 -1e13\n", ["--no-center"]),
-                                                   # (two on which the centring fails and the generic start arrives, one of them after 300 iterations)
+                                                   # (two on which the centring fails and the generic start arrives)
                                                    ("centring_fails", "scone-cone-problem 2\nn 2\nobjective 0 1 0\nU 1 0 0 1\nL 1.5e100 0 -1e100\n", []),
                                                    ("centring_fails_long_path", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nU 1 0 0 1\nL 0.5e100 0 -1e100\n", []))),
             ("without optimum, nothing made again", 1, (("supremum_not_attained", "scone-cone-problem 2\nn 2\nobjective -1 0 0\nP 2\n0 1 0\n1 0 0\n0 0 1\n", []),
@@ -4959,24 +4742,14 @@ def larger_starts_same_run():
     return failed, total
 
 
-# ---- exact products kept beyond their first limit (src/main.cpp, the comment of that name; src/pmp.hpp, "the larger limit") ----
-# The change of variables has a fast route, the exact products modulo primes, and --ortho auto discards their result where
-# the scales of the file lie more than 2^40 apart (the first limit), reads the file again and runs Gram-Schmidt.  In an
-# eligible run (--ortho auto, the rule of the certificate, no --eval-y, a gap of 1e-30 or larger, a first attempt behind
-# which a second one can be started) the program measures the rows of the exact products and keeps them up to the limit
-# that the measure gives: with 72 bits after the binary point of their triangular matrix or, after a second reading of
-# the file, with 120.  Only if no entry of that matrix that must be zero came out different from zero; and if such a run
-# then ends with exit status 1, the program starts itself again, with the first limit alone.
-#
-# The files.  KEEP_HI is a family of small files made for this change: 7 unknowns in whole numbers, three unitarity
-# records, and 0 <= y7 <= 2 with the upper bound written at 3 x 2^k.  On the rows of the exact products the scales lie
-# about 2^(k + 3) apart, and no entry of the triangular matrix must be zero.  Its optimum is KEEP_OPTIMUM, which is known
-# in closed form (the file is a problem with one unknown in each constraint, written in other unknowns); here with 60 digits.
+# ---- exact products kept beyond their first limit (docs/HOW_IT_WORKS.md, section 2) ----
+# KEEP_HI is a family of small files: 7 unknowns in whole numbers, three unitarity records, and 0 <= y7 <= 2 with the
+# upper bound written at 3 x 2^k; on the rows of the exact products the scales lie about 2^(k + 3) apart, and no entry
+# of the triangular matrix must be zero.  Its optimum, KEEP_OPTIMUM, is known in closed form, here with 60 digits.
 # KEEP_PAIR and KEEP_LONG have two groups of unknowns that share no row, so that four entries of the triangular matrix
-# must be zero, and a record at 3 x 2^70: in KEEP_PAIR, in small whole numbers, all four come out as zeros with 72 bits and
-# with 120; in KEEP_LONG, in whole numbers of 45 digits, with 72 bits and not with 120 (found by a scan of 1500 such files:
-# five are of that kind).  The exact products compute with integers, so which entries come out as zeros is the same on
-# every machine.
+# must be zero, and a record at 3 x 2^70: all four come out as zeros with 72 bits and with 120 in KEEP_PAIR, and with
+# 72 bits and not with 120 in KEEP_LONG.  The exact products compute with integers: which entries come out as zeros is
+# the same on every machine.
 KEEP_HI = ("scone-cone-problem 2\nn 7\nobjective -1 -2 8 -6 -13 -1 -5 0\n# hi k=%d sign=+1 pairs=3 weight=1\nL 0 0 0 0 0 0 0 5\nL %d 0 0 0 0 0 0 %d\n"
            "U 5 0 -5 3 -10 -6 10 6 10 6 10 -3 -10 6\nU 0 0 0 0 7 0 14 7 -14 -7 -14 14 -7 -7\nU 0 0 0 0 0 0 0 0 7 0 14 5 0 -10\n")
 KEEP_OPTIMUM = Fraction(Decimal("3.01980390271855696600564482180455639791275418921991928151699"))
@@ -4990,31 +4763,25 @@ KEEP_LONG = ("scone-cone-problem 2\nn 4\nobjective 30961904013065247151354720507
              "-769939559607016260847631205633395479498438579 462536838066320080017496416813351959619965613\n"
              "L 0 0 0 0 718615360924254660827579709531561378378153935\n"
              "L 7083549724304467820544 0 0 0 -509034764175595974036096362109009889662714294995492499405158744064\n")
-# A linear programme as a matrix file (1 x 1 blocks of degree zero: -1 <= z_i <= 1 for three combinations z_i of four
-# unknowns, each side written with a factor of its own, and 0 <= z_4 <= 2 with the upper side written at 3 x 2^50): the
-# reader takes no block for bounding, the inner product is over all rows, and the exact products are kept beyond the
-# first limit.
+# A linear programme as a matrix file: -1 <= z_i <= 1 for three combinations z_i of four unknowns, each side with a
+# factor of its own, and 0 <= z_4 <= 2 with the upper side written at 3 x 2^50.  No block is taken for bounding.
 KEEP_LP = ('{"objective": ["0", "5", "-9", "1", "0"], "normalization": ["1", "0", "0", "0", "0"], "PositiveMatrixWithPrefactorArray": ['
            '{"polynomials": [[[["3"], ["-3"], ["6"], ["3"], ["-3"]]]]}, {"polynomials": [[[["5"], ["5"], ["-10"], ["-5"], ["5"]]]]}, '
            '{"polynomials": [[[["7"], ["0"], ["-7"], ["-7"], ["14"]]]]}, {"polynomials": [[[["6"], ["0"], ["6"], ["6"], ["-12"]]]]}, '
            '{"polynomials": [[[["5"], ["0"], ["0"], ["-5"], ["5"]]]]}, {"polynomials": [[[["7"], ["0"], ["0"], ["7"], ["-7"]]]]}, '
            '{"polynomials": [[[["0"], ["0"], ["0"], ["0"], ["5"]]]]}, {"polynomials": [[[["6755399441055744"], ["0"], ["0"], ["0"], ["-3377699720527872"]]]]}]}\n')
-# A file on which exact products that are kept can lose the certificate that Gram-Schmidt gives, with no developer
-# setting: a file of the family of KEEP_HI with the far record at 5 x 2^60 and the objective multiplied by 2^80, with a
-# constant that brings the optimum to 1 (a file whose first attempt keeps beyond and fails by itself).  A gap of 1e-30 then asks of
-# the rows what a gap of 1e-54 asks elsewhere.  Whether the first attempt fails follows the last bits of the build.
+# A file of the family of KEEP_HI, its objective multiplied by 2^80, on which exact products that are kept can lose the
+# certificate that Gram-Schmidt gives with no developer setting; whether they do follows the last bits of the build.
 KEEP_F080 = ("scone-cone-problem 2\nn 8\nobjective 0 2417851639229258349412352 4835703278458516698824704 7253554917687775048237056 2417851639229258349412352 "
              "6044629098073145873530880 4835703278458516698824704 -1208925819614629174706176 -2357405348248526890677042.2\n"
              "# ddisc k=60 w=0 pairs=3 c=3/2 shift=0 factor=2^80\nD 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 5 0 0 7\nL 5188146770730811392 0 0 0 0 0 0 0 -24211351596743786496\n"
              "U 5 0 -5 5 -10 10 10 10 10 -5 10 10 -10 10 -10 -10\nU 0 0 0 0 3 0 -6 40 -3 80 -3 0 6 -80 -3 80\nU 0 0 0 0 0 0 0 0 7 0 14 40 0 -40 7 -40\n")
 KEEP_LARGER = ("The generic start is made again", "ended by the watch", "No larger starting slack is tried", "NOTE: the path from the generic start has ended after")
 KEEP_VARIABLE = "SCONE_ORTHO_LIMIT40"   # the internal variable of the second attempt; set by hand, a developer setting
-KEEP_FAULT = "SCONE_KEEP_FAULT"         # the developer setting of the tests of this change
-# The line under "preconditioning" of a run that keeps exact products beyond the first limit: with 72 bits (the spread, what
-# the first limit names, the bound of the measure, the limit) and with 120 (the same for both computations).
-# The spread of the scales as every sentence of the report gives it: with the two measures whose exponents add up to it
-# (four groups: the spread, the two exponents, of which the second is None where nothing lies on that side of the unit of
-# the solver's variables, and the words that name the two measures).
+KEEP_FAULT = "SCONE_KEEP_FAULT"         # the developer setting of these tests
+# KEEP_SPREAD: the spread of the scales as the report gives it, in four groups: the spread, the two exponents that add
+# up to it (the second None where nothing lies on that side of the unit of the solver's variables), the words that
+# name them.  KEEP_KEPT72, KEEP_KEPT120: the line under "preconditioning" of a run that keeps exact products.
 KEEP_SPREAD = r"2\^(\d+) apart, 2\^(\d+) on one side of the unit of the solver's variables and (?:2\^(\d+)|nothing) on the other \((.+)\)"
 KEEP_KEPT72 = re.compile(r"(?m)^    exact products kept beyond their first limit of 2\^40: on their rows the scales of this file lie " + KEEP_SPREAD + r"\. A product of "
                          r"these rows with themselves in double-double \(\d+\.\d\d s\) bounds how far their columns are from orthonormal by 2\^-(\d+\.\d), which gives "
@@ -5024,10 +4791,9 @@ KEEP_KEPT120 = re.compile(r"(?m)^    exact products kept beyond their first limi
                           r"from orthonormal by 2\^-(\d+\.\d), which gave the limit 2\^(\d+) \(whole bits, less 3\), and on those rows the scales of this file lay "
                           + KEEP_SPREAD + r": that result, computed in \d+\.\d\d s, was discarded and the file read a second time, in \d+\.\d s\. With 120 "
                           r"bits the product \(\d+\.\d\d s\) gives the bound 2\^-(\d+\.\d) and the limit 2\^(\d+), and on these rows the scales lie " + KEEP_SPREAD + r"\.$")
-# The parenthesis of the line "Gram-Schmidt because ..." in an eligible run: one computation that was measured; one
-# that lost zeros; two computations.
-# (groups: the limit, the bound, the four of the spread; then either up to where a second computation is made, group 7,
-# or the sentence of a scale that the whole file shows, group 8, which says that no second computation is made for it)
+# The parenthesis of the line "Gram-Schmidt because ..." in an eligible run: one computation that was measured
+# (KEEP_MEASURED: the limit, the bound, the four groups of the spread, then group 7, up to where a second computation
+# is made, or group 8, a scale that the whole file shows), one that lost zeros (KEEP_ZEROS), two (KEEP_TWICE).
 KEEP_MEASURED = re.compile(r"(?m)\(In this run the exact products are kept while the scales of a file lie within 2\^(\d+): whole bits, less 3, of the bound 2\^-(\d+\.\d) that "
                            r"a product of their rows with themselves in double-double gave in \d+\.\d\d s\. On these rows the scales lie " + KEEP_SPREAD + r"\. "
                            r"(?:A second computation of the exact products, with 120 bits after the binary point of their triangular matrix, is made only while the scales "
@@ -5081,7 +4847,7 @@ KEEP_FAULT_DOES = {
                 "without memory",
     "giveup2": "a second computation of the exact products of the change of variables is taken as one that could not certify its result",
     "exit2": "an attempt ends with exit status 1 in the change of variables, right after a second computation of the exact products"}
-# every line that this change can add to a report (the line of the setting SCONE_ONE_ATTEMPT, which it has reworded, is not among them)
+# every line that the exact products kept beyond their first limit can add to a report (not the line of SCONE_ONE_ATTEMPT)
 KEEP_ANY = re.compile(r"exact products kept beyond their first limit|In this run the exact products|A larger limit is not measured|SCONE_ORTHO_LIMIT40|SCONE_KEEP_FAULT|"
                       r"second attempt|second computation")
 KEEP_ONE_ATTEMPT = {"SCONE_ONE_ATTEMPT": "1"}
@@ -5103,7 +4869,13 @@ def kept_beyond():
     the variable of the other second attempt; a matrix file; a second attempt that cannot be started; the NOTE of a
     second attempt, which reaches the output when it is printed; a file of the command line that changes after the run
     was found eligible, which does not cost the second attempt unless the file is gone.  No case accepts two exit
-    statuses, and no case reads a file that another case wrote."""
+    statuses, and no case reads a file that another case wrote.
+
+    The runs on tests/data/repro/bounding_seed1_K6.json, the file of the group "second attempt", name --metric unitarity
+    after SCONE_TEST_ARGS, as that group does: what they test is the second attempt of the reader of a matrix file behind
+    its reading over the rows of the bounding blocks, which that value keeps (under the default the file is read over all
+    rows and is certified at once: the group "metric all").  The linear programme as a matrix file has no bounding block,
+    and is read alike under both values."""
     failed = total = 0
     F = Fraction
     words = "result: optimal to the requested tolerance, certified at high precision"
@@ -5230,8 +5002,8 @@ def kept_beyond():
           and m.group(8) is None and adds_up(*m.group(3, 4, 5, 6)) and certified(a[1], [KEEP_OPTIMUM]) and "exact products kept" not in a[1])
     case(ok, "Gram-Schmidt at once (a record at 3 x 2^100)", f"exits {a[0]}, {g[0]}; " + (f"limit 2^{m.group(1)}, scales 2^{m.group(3)} apart, a second computation within 2^{m.group(7)}" if m else "no such parenthesis")
          + f"; y.txt {'that' if same else 'NOT that'} of --ortho gs   expected 0, 0, Gram-Schmidt, 2^103 against 2^68 and 2^90, the same y.txt", a[1] + a[2])
-    # A scale that the whole file shows (every constant 2^48 times the rows next to it), within the limit that was measured:
-    # nothing is kept and no second computation is made, and the parenthesis says that this is why.
+    # A scale that the whole file shows, within the limit that was measured: nothing is kept, no second computation is
+    # made, and the parenthesis says that this is why.
     whole = write("keep_whole_file_at_1e14.cone", "scone-cone-problem 1\nn 2\nobjective 1 1 0\nU 0.5 0 0 0.5\nL 0 1e14 0\nL 0 -1e14 1e14\n")
     a, g, same = as_gs("whole_file", whole)
     m = KEEP_MEASURED.search(a[1])
@@ -5241,11 +5013,8 @@ def kept_beyond():
     case(ok, "a scale that the whole file shows, within the measured limit: Gram-Schmidt, and no second computation for that reason",
          f"exits {a[0]}, {g[0]}; " + (f"limit 2^{m.group(1)}, scales 2^{m.group(3)} apart; {'the sentence of the whole file' if m.group(8) else 'NO sentence of the whole file'}" if m else "no such parenthesis")
          + f"; y.txt {'that' if same else 'NOT that'} of --ortho gs   expected 0, 0, a spread within the limit, the sentence that says why no second computation is made, the same y.txt", a[1] + a[2])
-    # A scale of the whole file on the other side: every constant 2^-99 of the rows next to it (a box of 1e-30, whose
-    # optimum is 4).  The two ends of the spread are then the rows of a constraint against its constants, and the weakest
-    # column of the rows.  That column is a size of the rows against the unit of the solver's variables, not against the
-    # constants of its constraint, which lie 2^99 below its rows: the parenthesis calls it that, with the constraint and
-    # the exponent that the debug line of the discarded products gives.
+    # A scale of the whole file on the other side, every constant 2^-99 of its row (a box of 1e-30, optimum 4): the
+    # parenthesis calls the weakest column a size against the unit of the solver's variables, as the debug line gives it.
     rows_above = write("keep_rows_above_constants.cone", "scone-cone-problem 1\nn 2\nobjective 1e30 1e30 0\nL 1e-30 1 0\nL 1e-30 0 1\nL 2e-30 -1 0\nL 2e-30 0 -1\n")
     a, g, same = as_gs("rows_above", rows_above, env={"SCONE_DEBUG": "1"})
     m = KEEP_MEASURED.search(a[1])
@@ -5259,7 +5028,7 @@ def kept_beyond():
          f"exits {a[0]}, {g[0]}; " + (f"scales 2^{m.group(3)} apart: {m.group(6)}" if m else "no such parenthesis") + f"; the debug line: {'weakest column 2^' + weak.group(1) + ' (' + weak.group(2) + ')' if weak else 'NOT THERE'}"
          + f"; y.txt {'that' if same else 'NOT that'} of --ortho gs   expected 0, 0, the optimum 4, the words of the weakest column with the constraint and the exponent of the debug line, the same y.txt", a[1] + a[2])
 
-    # ---- files that lose zeros take the route without the change, and say why ----
+    # ---- files that lose zeros go to Gram-Schmidt, and say why ----
     for name, text, exact, lost in (("three discs, the third at 1e16", SCALES_THREE_DISCS % (16, 16), SCALES_THREE_DISCS_OPTIMUM, ("2", "2")),
                                     ("many rows and one more variable at 1e16", scales_many_rows_plus_one_variable(16), 20.0 * S2 + 1.0, ("16", "40"))):
         path = write("keep_zeros_" + name.split(",")[0].replace(" ", "_") + ".cone", text)
@@ -5287,9 +5056,8 @@ def kept_beyond():
           and reports(a[1]) == 1 and GS_LINE in a[1] and "exact products kept" not in a[1] and a[1].count("\n" + words) == 1)
     case(ok, "zeros with 72 bits and not with 120: the second computation is not kept", f"exits {a[0]}, {g[0]}; counts {counts}; y.txt {'that' if same else 'NOT that'} of --ortho gs"
          "   expected 0, 0, the counts 0 of 4 and 2 of 4, Gram-Schmidt after a third reading, the same y.txt", a[1] + a[2])
-    # (SCONE_DEBUG) After two computations of which neither is used, the debug line of the discarded products, which the
-    # program always had, carries the scales of the rows of the FIRST computation, as the line of the report does: the
-    # numbers of the debug line that stands in front of the second reading.
+    # (SCONE_DEBUG) After two computations of which neither is used, the debug line of the discarded products carries
+    # the scales of the rows of the first computation, as the line of the report does.
     before = re.findall(r"(?m)^  \[debug\] exact products with 72 bits, before a second computation: (.*)$", a[2])
     discarded = re.findall(r"(?m)^  \[debug\] exact products, discarded: (.*)$", a[2])
     case(a[0] == 0 and len(before) == 1 and discarded == before, "after two computations that are not used, the debug line of the discarded products has the scales of the first",
@@ -5311,7 +5079,7 @@ def kept_beyond():
     case(ok and lost is not None and int(lost.group(2)) > 0 and FAST_LINE in dbg[1], "where the first limit keeps and zeros are lost: the run without the change",
          (f"{lost.group(2)} of the {lost.group(1)} entries that must be zero are not; " if lost else "no count; ") + what + "   expected a count that is not zero, the exact products, the same report and y.txt", dbg[1] + dbg[2] + shown)
 
-    # ---- runs that are not eligible: each is the run without the change ----
+    # ---- runs that are not eligible: each is the run under SCONE_ONE_ATTEMPT=1 ----
     ypath = os.path.join(folder("not_eval_y_its_y"), "y.txt")
     for name, opts in (("--gap 1e-31", ["--gap", "1e-31"]), ("--gap-rule distance", ["--gap-rule", "distance"]), ("--ortho fast", ["--ortho", "fast"]),
                        ("--ortho gs", ["--ortho", "gs"]), ("--eval-y", ["--eval-y", ypath])):
@@ -5354,7 +5122,6 @@ def kept_beyond():
         files = all(os.path.exists(os.path.join(x, "y.txt")) for x in (d, dh)) and read_file(os.path.join(d, "y.txt")) == read_file(os.path.join(dh, "y.txt"))
         case(ok2 and ok3 and files, "the two reports of that run (" + name + ")", f"first report {'as' if ok2 else 'NOT as'} without the setting; second report {'as' if ok3 else 'NOT as'} under the variable; "
              f"y.txt {'that' if files else 'NOT that'} of the run under the variable   expected all three", out + hand[1])
-    # with the variable set by hand as well: not eligible, nothing is kept, the setting is not read: the run under the variable alone
     code, out, err = start(hi[50], auto + ["--out", folder("hi050_fault_hand")], env=dict(fault, **{KEEP_VARIABLE: "1"}))
     alone = start(hi[50], auto + ["--out", folder("hi050_fault_hand_alone")], env={KEEP_VARIABLE: "1"})
     ok = (code == 0 and alone[0] == 0 and reports(out) == 1 and KEEP_FAULT not in out and mask(out, folder("hi050_fault_hand")) == mask(alone[1], folder("hi050_fault_hand_alone"))
@@ -5365,7 +5132,6 @@ def kept_beyond():
     code1, lines1, out1 = one_attempt(hi[50], auto, folder("hi050_fault_one_one"))
     ok = code == 0 and code1 == 0 and reports(out) == 1 and KEEP_FAULT not in out and lines1 is not None and mask(without_line(out, 2), folder("hi050_fault_one")) == lines1
     case(ok, "SCONE_KEEP_FAULT=1 under SCONE_ONE_ATTEMPT=1 is not read either", f"exits {code}, {code1}   expected 0 twice, and the report of the run under SCONE_ONE_ATTEMPT=1 alone", out + err + out1)
-    # two objectives: both are solved again
     objectives = write("keep_two_objectives.txt", "-1 -2 8 -6 -13 -1 -5 0\n-2 -4 16 -12 -26 -2 -10 0\n")
     code, out, err = start(hi[50], auto + ["--objectives", objectives], env=fault)
     first, second = cut(out, KEEP_NOTE % (72, 54, 68))
@@ -5381,9 +5147,9 @@ def kept_beyond():
           and first.count("\nresult: ") == 1 and second.count("\nresult: ") == 1 and out.count(KEEP_NOTE % (72, 54, 68)) == 1)
     case(ok, "a first attempt that fails by itself, and a second that fails too: two reports and no third", f"exit {code}; {reports(out)} reports"
          "   expected 1, two reports, the NOTE once, no certificate in either", out + err)
-    # A ladder that ends at the gap asked (--work double,dd): with the exact products kept the first attempt can end without a
-    # certificate where the run with Gram-Schmidt has one (seen on this file when the change was tried).  Whatever the
-    # first attempt does on this machine, the run ends with exit status 0 and a certificate in its last report.
+    # A ladder that ends at the gap asked (--work double,dd): with the exact products kept the first attempt can end
+    # without a certificate where Gram-Schmidt has one; either way the run ends with exit status 0 and a certificate in
+    # its last report.
     code, out, err = start(hi[50], auto + ["--work", "double,dd"])
     n = reports(out)
     last = out if n == 1 else (cut(out, KEEP_NOTE % (72, 54, 68))[1] or "")
@@ -5431,14 +5197,16 @@ def kept_beyond():
 
     # ---- a matrix file with the other second attempt; threads; nothing said twice ----
     seed1 = os.path.join(REPRO, "bounding_seed1_K6.json")
-    code, out, err = start(seed1, auto, env=fault, kind="--pmp")   # (--ortho auto: the first attempt is eligible, and reads the setting, whatever SCONE_TEST_ARGS holds)
-    plain = start(seed1, auto, kind="--pmp")
+    # (--ortho auto: the first attempt is eligible, and reads the setting, whatever SCONE_TEST_ARGS holds; --metric unitarity:
+    # the reading of the bounding blocks behind which the reader's second attempt comes, as in the group "second attempt")
+    code, out, err = start(seed1, auto + UNITARITY, env=fault, kind="--pmp")
+    plain = start(seed1, auto + UNITARITY, kind="--pmp")
     lines = [ln for ln in out.split("\n") if ln != KEEP_FAULT_NOTE % ("1", KEEP_FAULT_DOES["1"])]
     ok = (code == 0 and plain[0] == 0 and reports(out) == 2 and out.count("NOTE: the reader took ") == 1 and out.count(KEEP_FAULT) == 2 and len(lines) == len(out.split("\n")) - 1
           and not re.search(r"exact products kept beyond|SCONE_ORTHO_LIMIT40", out) and out.count("\n" + words) == 1 and mask("\n".join(lines)) == mask(plain[1]))
     case(ok, "the second attempt of the reader of a matrix file is as it was (under SCONE_KEEP_FAULT=1)", f"exit {code}; {reports(out)} reports"
          "   expected 0, two reports, the NOTE of the reader; the line of the setting in the first report, and the run without the setting otherwise", out + err)
-    code, out, err = start(seed1, [], env={KEEP_VARIABLE: "1"}, kind="--pmp")
+    code, out, err = start(seed1, UNITARITY, env={KEEP_VARIABLE: "1"}, kind="--pmp")
     lines = out.split("\n")
     ok = code == 1 and reports(out) == 1 and len(lines) > 2 and lines[2] == KEEP_DEVELOPER % "1" and "NOTE: the reader took " not in out and words not in out
     case(ok, "under the variable set by hand no second attempt of either kind is made", f"exit {code}; {reports(out)} report(s)   expected 1, one report that names the developer setting", out + err)
@@ -5456,10 +5224,8 @@ def kept_beyond():
     case(ok, "the second reading in front of the second computation prints nothing twice", f"exit {code}   expected 0, the line that says what is read again, and no line of the reader or of the report twice", out + err)
 
     # ---- an exit status that starts nothing: 3, after exact products were kept beyond the first limit ----
-    # The unit disc and y1 >= 2 (no y satisfies both: the centring meets it, after the change of variables, and the numbers
-    # of the file prove it), and 0 <= y3 <= 2 with the upper bound written at 3 x 2^50, so that the exact products are kept
-    # beyond the first limit.  The run ends with exit status 3, as it does on the route of Gram-Schmidt (here: under the
-    # variable set by hand): no route of the change of variables turns that into a certificate, and nothing follows it.
+    # The unit disc and y1 >= 2, which no y satisfies, and 0 <= y3 <= 2 with the upper bound written at 3 x 2^50: the
+    # exact products are kept, and the run ends with exit status 3, as under the variable set by hand, with nothing after it.
     infeasible = write("keep_kept_then_infeasible.cone", "scone-cone-problem 2\nn 3\nobjective 1 0 0 0\nD 1 0 0 1 0 0 1 0 0\nL -2 1 0 0\nL 0 0 0 5\nL %d 0 0 %d\n" % (6 * 2 ** 50, -3 * 2 ** 50))
     said = "line 4: Lines 4 and 5 of the file cannot hold together"
     code, out, err = start(infeasible, auto)
@@ -5471,11 +5237,9 @@ def kept_beyond():
          "second, and in both the line of the file that is infeasible", out + err + out1 + err1)
 
     # ---- a first attempt that keeps beyond and fails by itself, with no developer setting ----
-    # On KEEP_F080 at --gap 1e-30 the route of Gram-Schmidt certifies.  Where the first attempt, on the kept products, ends
-    # without a certificate (so it does with GNU g++ 11 on Linux), it ends as a run ends that has no larger starts: no
-    # line of them in its report, whatever its paths showed; the second attempt follows, and is the run under the variable
-    # set by hand: its report, its y.txt, exit status 0.  Where the first attempt certifies (seen with Apple clang), the
-    # run is one report.  Either way the exit status is 0, and the case says which of the two it saw.
+    # On KEEP_F080 at --gap 1e-30: where the first attempt, on the kept products, ends without a certificate it has no
+    # line of the larger starts, and the second attempt is the run under the variable set by hand; where it certifies,
+    # the run is one report.  Either way the exit status is 0, and the case says which of the two it saw.
     f080 = write("keep_ddisc060_f080.cone", KEEP_F080)
     d, dh = folder("f080"), folder("f080_hand")
     line = lambda where: [SCONE, "--cone", f080, "--quiet"] + TEST_ARGS + auto + ["--gap", "1e-30", "--prec", "8192", "--threads", "1", "--out", where]
@@ -5500,9 +5264,8 @@ def kept_beyond():
          "with one: the kept products and a certificate", out + err)
 
     # ---- several objectives of which the first attempt loses one ----
-    # The objective that is zero, which every point solves, and the objective of the file, which a ladder of --work double
-    # cannot bring to the gap 1e-20.  The first attempt, on the kept products, certifies the one and loses the other: it
-    # returns 1, and the second attempt follows whatever the first has established.  It solves both again, and ends as
+    # The objective zero, which every point solves, and that of the file, which --work double cannot bring to 1e-20: the
+    # first attempt certifies one and loses the other, and the second attempt follows, solves both again, and ends as
     # the first did.
     one_lost = write("keep_one_lost.txt", "0 0 0 0 0 0 0 0\n-1 -2 8 -6 -13 -1 -5 0\n")
     code, out, err = start(hi[50], auto + ["--objectives", one_lost, "--work", "double", "--gap", "1e-20"])
@@ -5587,9 +5350,8 @@ def kept_beyond():
                        "the solver is started through a script)")
     else:
         # ---- a second attempt that cannot be started, in the words of this second attempt ----
-        # The executable is a copy, which is removed while the first attempt runs.  The attempt is held for that
-        # (held_at_its_first_line).  Then the copy is removed and the pipe is read: the attempt goes on, keeps the exact
-        # products, ends with exit status 1 (the fault), and cannot start itself again.
+        # The executable is a copy, removed while the first attempt is held (held_at_its_first_line): the attempt goes
+        # on, keeps the exact products, ends with exit status 1 (the fault), and cannot start itself again.
         copy, d = os.path.join(OUT, "keep-copy-of-the-solver"), folder("not_started")
         if os.path.lexists(copy):
             os.remove(copy)
@@ -5605,13 +5367,13 @@ def kept_beyond():
             os.remove(copy)
 
         # ---- the NOTE of a second attempt reaches the output at once (both second attempts) ----
-        # Both streams go to one pipe.  A second attempt prints its NOTE on the standard output, which is buffered there,
-        # and then, when it has read the file, a line on the standard error, which is not buffered.  The NOTE stands in
-        # front of that line only if it was written out when it was printed.  (The first attempt has printed the same
-        # line of the reader once, before the NOTE.  The reader of a matrix file begins its line with a carriage return.)
-        for name, path, kind, env, note, reader in (("after exact products kept beyond their first limit", hi[50], "--cone", fault, KEEP_NOTE % (72, 54, 68), "  read 5 blocks"),
-                                                    ("of the reader of a matrix file", os.path.join(REPRO, "bounding_seed1_K6.json"), "--pmp", None, "NOTE: the reader took ", "\r  read 21 blocks")):
-            res = subprocess.run([SCONE, kind, path, "--threads", "2"] + TEST_ARGS + auto, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=dict(os.environ, **env) if env else None)
+        # Both streams go to one pipe: the NOTE (standard output, buffered) stands in front of the reader's line of the
+        # second attempt (standard error, not buffered) only if it was written out when it was printed.  The reader's
+        # line of a matrix file begins with a carriage return.
+        for name, path, kind, env, note, reader, pin in (("after exact products kept beyond their first limit", hi[50], "--cone", fault, KEEP_NOTE % (72, 54, 68), "  read 5 blocks", []),
+                                                         ("of the reader of a matrix file", os.path.join(REPRO, "bounding_seed1_K6.json"), "--pmp", None, "NOTE: the reader took ", "\r  read 21 blocks",
+                                                          UNITARITY)):
+            res = subprocess.run([SCONE, kind, path, "--threads", "2"] + TEST_ARGS + auto + pin, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=dict(os.environ, **env) if env else None)
             text = res.stdout.decode("utf-8", "replace")
             lines = text.split("\n")
             notes = [i for i, ln in enumerate(lines) if ln.startswith(note)]
@@ -5621,13 +5383,8 @@ def kept_beyond():
                  f"{notes[0] + 1 if notes else 0}, the reader's lines at {', '.join(str(i + 1) for i in reads)}   expected 0, two reports, the NOTE between the two lines of the reader", text)
 
     # ---- input that a second attempt could not read again as the first read it: such a run is not eligible ----
-    # A second attempt is the command line again, and opens every file that it names again.  A run is eligible only if
-    # its input and its file of --objectives can be read a second time as the first attempt read them: the test of the
-    # second attempt on a matrix file (the group "second attempt": a regular file, still the file that was there when
-    # the command line had been read, and read from its beginning by a reader that opens it now).  Objectives that come
-    # through a pipe are read once; so a run with such objectives keeps nothing beyond the first limit (and does not
-    # read SCONE_KEEP_FAULT, under which the same objectives from a file give two reports: the case "the second attempt
-    # with two objectives" above).
+    # A run is eligible only if its input and its file of --objectives can be read a second time as the first attempt
+    # read them (the test of the group "second attempt"): objectives through a pipe are read once, so nothing is kept.
     # (Not run where a script stands in for the solver: it may read the standard input before the solver does.)
     two = "-1 -2 8 -6 -13 -1 -5 0\n-2 -4 16 -12 -26 -2 -10 0\n"
     cmd = [SCONE, "--cone", hi[50], "--quiet", "--threads", "2"] + TEST_ARGS + auto
@@ -5645,11 +5402,9 @@ def kept_beyond():
     code, out, err = res.returncode, res.stdout.decode("utf-8", "replace"), res.stderr.decode("utf-8", "replace")
     case(not_eligible(code, out), "the objectives on the standard input, from a pipe: nothing is kept beyond the first limit, and one attempt is made", f"exit {code}; {reports(out)} report(s)"
          "   expected 0, one report, Gram-Schmidt, two certificates, no line of the kept products", out + err)
-    # The standard input from a regular file.  What a reader that opens /dev/stdin a second time finds depends on the
-    # system, and the program asks it (as in the group "second attempt").  macOS: the path opens the descriptor of the
-    # standard input itself, whose reading has come to the end of the file: the run is not eligible.  Linux: the path
-    # opens the file anew: the run is eligible, keeps the exact products, and its second attempt (the developer setting)
-    # reads the two objectives again.
+    # The standard input from a regular file: on macOS /dev/stdin opened again is at its end, and the run is not
+    # eligible; on Linux it opens the file anew, the run keeps the exact products, and its second attempt reads the
+    # objectives again.
     if sys.platform.startswith("linux") or sys.platform == "darwin":
         with open(objectives, "rb") as f:
             res = subprocess.run(cmd + ["--objectives", "/dev/stdin"], stdin=f, capture_output=True, env=dict(os.environ, **fault))
@@ -5665,11 +5420,9 @@ def kept_beyond():
                  f"exit {code}; {reports(out)} report(s)   expected 0, two reports, the kept products in the first, two certificates in each", out + err)
     else:
         NOT_RUN.append("(1 case of the group \"kept beyond\" on objectives that a file gives on the standard input was not run: it is written for Linux and for macOS)")
-    # The input file is written again (another time of change) before the run is found eligible.  The attempt is held for
-    # that as in the case of the executable above (held_at_its_first_line): it waits at the line of its reader, which it
-    # writes when it has read the file and before it asks whether a second attempt could read the file again.  Then the
-    # file is no longer the file that was there when the command line had been read: the run is not eligible, keeps
-    # nothing beyond the first limit, and is one attempt.
+    # The input file gets another time of change while the attempt is held at the line of its reader, before it is
+    # found eligible (held_at_its_first_line): the run is not eligible, keeps nothing beyond the first limit, and is one
+    # attempt.
     again = write("keep_written_again.cone", KEEP_HI % (50, 6 * 2 ** 50, -3 * 2 ** 50))   # (the file hi[50], in a file of its own)
 
     def write_it_again():
@@ -5682,17 +5435,10 @@ def kept_beyond():
          "   expected 0, one report, Gram-Schmidt, a certificate, no line of the kept products", out + err)
 
     # ---- a file of the command line that changes AFTER the run was found eligible: the second attempt is made all the same ----
-    # Where a run is found eligible, each file that the command line names as input must be the file that was there when
-    # the command line had been read (the case above).  At the END of a first attempt that kept the exact products beyond
-    # their first limit the program asks less of them: that a second attempt can read them at all (regular files, read
-    # from their beginning).  A file that got another time of change meanwhile, or was replaced by a copy of itself, does
-    # not cost the second attempt: the run that would be left without it is the attempt on the kept products, which is
-    # not the run that the program always made.  A file that is gone does cost it, and one line says so.
-    # How the attempt is held after it was found eligible (`held_after_it_kept`): its report goes into a pipe that the
-    # test reads only until the line of the kept products has arrived, which is printed when the change of variables has
-    # run; then the test makes its change, and reads the rest after it.  What is left of the first report at that moment
-    # is longer than two pipes hold (forty objectives, without --quiet: a pipe holds 65,536 bytes at most), so the first
-    # attempt cannot have come to its end when the change is made.
+    # At the end of a first attempt that kept the exact products, a second attempt needs its files only to be readable
+    # from their beginning: a file that got another time of change, or was replaced by a copy of itself, does not cost
+    # it; a file that is gone does, and one line says so.  `held_after_it_kept` makes the change while forty objectives
+    # of the first report are still to come, more than two pipes hold.
     kept_line = b"exact products kept beyond their first limit"
     MANY = 40
     many_text = "".join(" ".join(str(k * v) for v in (-1, -2, 8, -6, -13, -1, -5, 0)) + "\n" for k in range(1, MANY + 1))
@@ -5801,18 +5547,13 @@ def checker_python():
     return py if subprocess.run([py, "-c", "import flint"], capture_output=True).returncode == 0 else None
 
 
-# ---- the end of the program by several threads at once (src/mp.hpp, end_now) ----
-# The first attempt on a matrix file can end inside a parallel loop: the message "lost rank; raise --prec" and its
-# end_now(1) stand in the loop over the blocks, and several threads can each find such a block and come there at the
-# same moment.  The second attempt must begin all the same: the thread that starts it may not be overtaken by another
-# one that ends the process first (that happened: on a node with 64 threads the second attempt was lost in 4 runs of 15).
-# The file on which this shows without any change of the program is the public mixed-correlator problem of SDPB as a
-# matrix file with every polynomial block sampled at 9 points (274 unknowns, 397 blocks, 668 rows; md5
-# 1ed998183a8b44991c8db248cfa54224).  It has 8 MB and is not part of the tests: the cases run when the environment
-# variable SCONE_TEST_MIXED9 names it.  Each case asks for one exit status, 1: that of the first attempt alone under
-# SCONE_ONE_ATTEMPT, and that of the second attempt otherwise, which is cut short here by --maxit 1 and ends without a
-# certificate; what tells the two apart is the second report.  How many threads end the program in a run is a matter of
-# timing; the cases say how many lines "lost rank" they saw, and ask for one at least.
+# ---- the end of the program by several threads at once ----
+# The first attempt on a matrix file can end inside a parallel loop ("lost rank; raise --prec"), where several threads
+# can arrive at the same moment: the second attempt must begin all the same.  The file of these cases is the public
+# mixed-correlator problem of SDPB as a matrix file with every polynomial block sampled at 9 points (274 unknowns, 397
+# blocks, 668 rows, 8 MB); it is not part of the tests, and the cases run when the environment variable
+# SCONE_TEST_MIXED9 names it.  The runs name --metric unitarity, under which the first change of variables ends the
+# program; each asks for exit status 1, and the second report tells the attempts apart.
 SEVERAL_THREADS_FILE = (8092936, "a50706d420646fc188c7e838cdf9d154b2726f59f6954bcc8630cadf4ecd1bdb")   # size, sha256
 SEVERAL_THREADS_RUNS = 6
 
@@ -5834,7 +5575,7 @@ def several_threads():
 
     def start(threads, env=None):
         """exit status, standard output, standard error"""
-        res = subprocess.run([SCONE, "--pmp", path, "--quiet", "--no-center", "--maxit", "1", "--threads", str(threads)] + TEST_ARGS, capture_output=True,
+        res = subprocess.run([SCONE, "--pmp", path, "--quiet", "--no-center", "--maxit", "1", "--threads", str(threads)] + TEST_ARGS + UNITARITY, capture_output=True,
                              env=dict(os.environ, **env) if env else None)
         return res.returncode, res.stdout.decode("utf-8", "replace"), res.stderr.decode("utf-8", "replace")
 
@@ -5842,7 +5583,6 @@ def several_threads():
     lost = lambda err: sum("lost rank; raise --prec" in ln for ln in err.split("\n"))
     seen = SECOND_SEEN % (2, 272, 274, 2, 2)
 
-    # one attempt: the run as it always was, which stops in the change of variables
     code, out, err = start(8, env={"SCONE_ONE_ATTEMPT": "1"})
     ok = (code == 1 and reports(out) == 1 and lost(err) >= 1 and "second attempt" not in out and seen not in out and SECOND_NOT_STARTED not in err
           and len(out.split("\n")) > 2 and out.split("\n")[2].startswith(SECOND_ONE_ATTEMPT))
@@ -5862,6 +5602,565 @@ def several_threads():
         case(good == SEVERAL_THREADS_RUNS, f"the second attempt begins in every one of {SEVERAL_THREADS_RUNS} runs with --threads {threads}",
              f"{good} of {SEVERAL_THREADS_RUNS} runs with exit status 1, two reports and the NOTE between them once; lines 'lost rank' in the runs: {' '.join(map(str, lines))}   "
              f"expected {SEVERAL_THREADS_RUNS}", last)
+    return failed, total
+
+
+# ---- the default reading of a matrix file, --metric all, and the net behind it ----
+# The NOTE between the report of a first attempt over all rows and the output of the net, as net_note builds it: what
+# the reader took for bounding, all rows, the unknowns, the other blocks, and how the run above ended.
+NET_START = "NOTE: the run above read this file with its inner product over all rows (--metric all)"
+NET_ENDED, NET_STOPPED = "ended without a certificate within the gap asked", "stopped in its change of variables"
+NET_FOR = "ended without a certificate within the gap asked for %d of its %d objectives"     # (several objectives, some of them certified)
+NET_EACH = "ended without a certificate within the gap asked for each of its %d objectives"  # (several objectives, none of them certified)
+# the line on the standard error where the net cannot be started, in front of the reason
+NET_NOT_STARTED = "NOTE: a second attempt on this file, with the file read as under --metric unitarity, could not be started: "
+NET_VARIABLE = "SCONE_METRIC_NET"   # the variable that the program sets for the net
+# the entry of --metric in the usage text
+METRIC_USAGE = (
+    "  --metric WHICH     rows over which the inner product of the change of variables is taken: all | unitarity.",
+    "                     all: every constraint row (for --pmp: the blocks that the reader takes for bounding, as a",
+    "                     unitarity disc bounds, in the frame in which they bound the unknowns, and every other block",
+    "                     with its own rows).  unitarity: the rows of the norm-bounded blocks only (--cone: U, D, C;",
+    "                     --pmp: the blocks taken for bounding).  The exact products of --ortho need the inner product",
+    "                     over all rows: where unitarity leaves rows out, Gram-Schmidt computes the change of",
+    "                     variables.  A matrix file in which the reader takes no block for bounding, or every block, is",
+    "                     read in the same way with either value  [all]")
+
+
+def net_note(blocks, rows, all_rows, unknowns, others, ended):
+    """the NOTE of the net, as the program prints it"""
+    s, k = "" if rows == 1 else "s", "" if others == 1 else "s"
+    see = (", which see%s no more than %d of the %d directions (independent combinations of the unknowns)," % ("s" if rows == 1 else "", rows, unknowns)
+           if rows < unknowns else "")
+    if blocks == 1:
+        what = ("its reader took 1 block of the file for a bounding block (one that bounds the unknowns, as a unitarity disc does), next to %d block%s that it did "
+                "not take for bounding, and the %d row%s of that block%s entered the inner product of the change of variables, which is over all %d rows, in the "
+                "frame in which such a block bounds the unknowns" % (others, k, rows, s, see, all_rows))
+    else:
+        what = ("its reader took %d blocks of the file for bounding blocks (blocks that bound the unknowns, as a unitarity disc does), next to %d block%s that it "
+                "did not take for bounding, and the %d row%s of those blocks%s entered the inner product of the change of variables, which is over all %d rows, in "
+                "the frame in which such blocks bound the unknowns" % (blocks, others, k, rows, s, see, all_rows))
+    return (NET_START + ": %s. The run above relied on that reading and %s, possibly because of it: what it advises (to raise --prec, for one) need not apply. "
+            "A second attempt follows: the same command line from the start, with the file read as under --metric unitarity, where the inner product of the "
+            "change of variables is over the rows of the bounding blocks alone. Everything below this NOTE, to the end of the output of this run, is the output "
+            "that the same command line with --metric unitarity gives, its own second attempt included where it makes one." % (what, ended))
+
+
+def metric_all_files():
+    """The matrix files of the group "second attempt" that the group "metric all" runs under the default, built as that
+    group builds them (the same bytes): name -> (text, the optimum, the room around it in which the printed bounds may
+    fall).  Three hand-made files on which a reading decided while the file was read lost a certificate, and three exact
+    discs written at a far scale (their comments in second_attempt); the file with a direction without end, and the same
+    with its disc written at radius 1e150; and bounding_seed1_K6.json with its false block written twice."""
+    F = Fraction
+    root2 = Decimal(2).sqrt()
+    files = {}
+    t80, x40 = "2e-80", "2e-40"
+    files["second_kept_a_very_elongated_bounding_block"] = (
+        second_file(["1", "1", "1", "0"], [[[("2", "0", "0", "1"), (x40, "1", "0", "0")], [(x40, "1", "0", "0"), ("-" + t80, "0", "0", "1")]],
+                                           SECOND_ROW("0", "0", "-1", "2"), SECOND_ROW("0", "0", "1", "3")]), F(5 * 10 ** 79 - 10 ** 40) + F(5, 2), F(1))
+    nrm = [Decimal("0.1"), Decimal("0.3"), Decimal("0.7"), Decimal("0.9"), Decimal(1)]
+    with decimal.localcontext() as ctx:
+        ctx.prec = 400
+        lifted = lambda const, lin: tuple(format(Decimal(const) * nrm[k] + Decimal(lin[k]), "f") for k in range(4)) + (format(Decimal(const), "f"),)
+        C = "7" * 150
+        e00, e11, e10 = lifted(C, (1, 1, 1, 0)), lifted(C, (-1, -1, -1, 0)), lifted(0, (1, -1, 0, 0))
+        rows = [lifted(10, (0, 0, -1, 0)), lifted(10, (0, 0, 1, 0)), lifted(2, (0, 0, 0, -1)), lifted(3, (0, 0, 0, 1))]
+    files["second_kept_an_exact_disc_under_a_normalisation_that_is_not_a_unit_vector"] = (
+        second_file(["1e-150", "1e-150", "1e-150", "1", "0"], [[[e00, e10], [e10, e11]]] + [[[r]] for r in rows], normalization=[format(v, "f") for v in nrm]),
+        F(int("7" * 150), 10 ** 150) + 2, F(1, 10 ** 100))
+    R = "1e150"
+    files["second_kept_a_disc_to_90_digits"] = (
+        second_file(["1", "1", "1", "0"], [[[(R, "0", "1e60", R), ("0", R, "0", "0")], [("0", R, "0", "0"), ("-" + R, "0", "0", R)]],
+                                           SECOND_ROW("0", "0", "-1", "2"), SECOND_ROW("0", "0", "1", "3")]), F(root2) + 2, F(1, 10 ** 20))
+    for radius in ("1e150", "1e200", "1e-200"):
+        files["second_exact_disc_radius_" + radius] = (
+            second_file(["1", "1", "1", "0"], [SECOND_DISC(3, radius), SECOND_ROW("0", "0", "-1", "2"), SECOND_ROW("0", "0", "1", "3")]), F(root2) + 2, F(1, 10 ** 20))
+    flat = [SECOND_ROW("0", "0", "-1", "0", "2"), SECOND_ROW("0", "0", "1", "0", "2"), SECOND_ROW("0", "0", "0", "1", "2")]
+    files["second_flat_direction"] = (second_file(["1", "1", "1", "0", "0"], [SECOND_DISC(4)] + flat), None, None)
+    files["second_flat_direction_radius_1e150"] = (second_file(["1", "1", "1", "0", "0"], [SECOND_DISC(4, "1e150")] + flat), None, None)
+    text = read_file(os.path.join(REPRO, "bounding_seed1_K6.json")).decode().split("\n")
+    at = [i for i, ln in enumerate(text) if ln.startswith('{"polynomials"')][6]
+    files["second_seed1_block6_twice"] = ("\n".join(text[:at] + [text[at].rstrip(",") + ","] + text[at:]), F(-17, 16), F(1, 10 ** 60))
+    return files
+
+
+def metric_all_lp_with_a_disc():
+    """KEEP_LP, the linear programme as a matrix file whose exact products are kept beyond their first limit, with the disc
+    [[8 + z1, z2], [z2, 8 - z1]] in front of its blocks: a block that the reader takes for bounding next to blocks that it
+    does not, so that the default reads the file over all rows.  The optimum of the programme, 15 at z = (6, 2, 3, 2)
+    (with w1 = z1 - 2 z2 - z3 + z4, w2 = z2 + z3 - 2 z4 and w3 = z3 - z4 the objective is 5 w1 + w2 + 5 w3 + 2 z4, each
+    of them at the upper end of its range), lies inside the disc, and is the optimum of the file."""
+    data = json.loads(KEEP_LP)
+    disc = {"polynomials": [[[["8"], ["1"], ["0"], ["0"], ["0"]], [["0"], ["0"], ["1"], ["0"], ["0"]]],
+                            [[["0"], ["0"], ["1"], ["0"], ["0"]], [["8"], ["-1"], ["0"], ["0"], ["0"]]]]}
+    data["PositiveMatrixWithPrefactorArray"].insert(0, disc)
+    return json.dumps(data) + "\n"
+
+
+def metric_all():
+    """The default reading of a matrix file, --metric all, and the net behind it.  A matrix file whose reader takes some of
+    its blocks for bounding, and not all of them, is read over all rows: the bounding blocks enter the inner product of the
+    change of variables in the frame in which they bound the unknowns, every other block with its own rows, and the exact
+    products modulo primes compute the change of variables where the scales of the file allow it.  A run on such a file
+    that does not end with a certificate is followed by the same command line as --metric unitarity runs it (the net): a
+    NOTE, then the output of that run, whose exit status and files are those of the whole run.
+
+    The cases.  The default on the small files of SDPB's folders: one report, the line that names the rows of the inner
+    product, the exact products, the certificate, and an interval that meets that of --metric unitarity.  The files of the
+    group "second attempt": one attempt where the default certifies them; the net where it does not, with its NOTE word for
+    word, and with everything below that NOTE the output of the same command line under --metric unitarity, line for line
+    but for the times and the places of output, its exit status and its files, and above the NOTE the report of the first
+    attempt alone (SCONE_ONE_ATTEMPT=1, but for the line of the setting); several objectives of which one is certified; a
+    first attempt that stops in its change of variables; the hand-made files on which a reading over all rows could lose a
+    certificate, each certified by its first attempt or by the net.  --gap-rule distance: an estimate under the default,
+    the diameter under --metric unitarity.  A file whose scales lie beyond the first limit of the exact products: a run
+    that reads it over all rows does not keep them beyond it, and Gram-Schmidt computes its change of variables.  The entry
+    of --metric in the usage text.  Where the net is not made: SCONE_ONE_ATTEMPT, --gap-rule distance, a verdict of
+    --eval-y, objectives through a named pipe, the status of the writer of the folder in SDPB's layout; a value of
+    SCONE_METRIC_NET written by hand, which is not read; a net that cannot be started.  And, with SCONE_TEST_MIXED9, the
+    mixed-correlator file in full under both values: the default ends no worse than --metric unitarity.
+
+    Whether a first attempt over all rows is certified on a given file can follow the options of SCONE_TEST_ARGS.  The
+    cases on files where that is so say which end they saw: without SCONE_TEST_ARGS they ask for the end named in the
+    case, and with them they take either end as it comes."""
+    import select
+    import time
+    failed = total = 0
+    F = Fraction
+    bare = not TEST_ARGS   # (a pass without SCONE_TEST_ARGS: the end of every first attempt is asked for)
+
+    def case(ok, name, what, out=""):
+        nonlocal failed, total
+        failed += report(ok, "metric all: " + name, what, out)
+        total += 1
+
+    def start(cmd, env=None):
+        """exit status, standard output, standard error"""
+        res = subprocess.run(cmd, capture_output=True, env=dict(os.environ, **env) if env else None)
+        return res.returncode, res.stdout.decode("utf-8", "replace"), res.stderr.decode("utf-8", "replace")
+
+    def pmp(path, opts=(), env=None, threads="2"):
+        """a run on a matrix file: the default, unless opts name --metric (they come after SCONE_TEST_ARGS)"""
+        return start([SCONE, "--pmp", path, "--quiet", "--threads", threads] + TEST_ARGS + list(opts), env=env)
+
+    def place(name):
+        """a directory for an output place, not there yet"""
+        d = os.path.join(OUT, "metric_all_" + name)
+        shutil.rmtree(d, ignore_errors=True)
+        return d
+
+    first_line = lambda ln: re.match(r"^scone \S+: ", ln) is not None   # the line with which every report begins
+    count_reports = lambda out: sum(first_line(ln) for ln in out.split("\n"))
+    mask = lambda text: re.sub(r"\d+\.\d+(?=s\b)", "T", sdpb_mask(text))   # (the times; also the last column of the iteration tables)
+    without_line = lambda text, k: "\n".join(ln for i, ln in enumerate(text.split("\n")) if i != k)
+    words = "result: optimal to the requested tolerance, certified at high precision"
+    no_certificate = "result: NOT solved: no certificate."
+    auto = ["--ortho", "auto"]   # (named where the end of a first attempt over all rows depends on the route: a variant --ortho gs would change it)
+
+    def hide(text, dirs):
+        """the names of the output places of a run as PLACE0, PLACE1, ..."""
+        for i, d in enumerate(dirs):
+            text = text.replace(d, "PLACE%d" % i)
+        return text
+
+    def bounds(rep):
+        """the printed bounds of a report as exact fractions, in their order: every b.y, every upper bound (None for one that is not a number)"""
+        frac = lambda t: F(Decimal(t)) if re.match(r"^[-+]?[0-9.]+(?:[eE][-+]?[0-9]+)?$", t) else None
+        return ([frac(t) for t in re.findall(r"(?m)^\s*bound: b\.y\s+=\s+(\S+)", rep)],
+                [frac(t) for t in re.findall(r"(?m)^\s*upper bound on the optimum\s+=\s+(\S+)", rep)])
+
+    def certified(rep, optima, slack=F(0)):
+        """the report has one result for each optimum, in their order, each of them certified, with its optimum between its two printed bounds"""
+        lo, up = bounds(rep)
+        results = re.findall(r"(?m)^result: .*$", rep)
+        return (len(results) == len(optima) and all(r.startswith(words) for r in results) and len(lo) == len(up) == len(optima)
+                and all(l is not None and u is not None and l <= o + slack and u >= o - slack and u - l <= F(1, 10 ** 9) * max(F(1), abs(o))
+                        for l, u, o in zip(lo, up, optima)))
+
+    def said(rep):
+        lo, up = bounds(rep or "")
+        show = lambda v: ("%.17g" % float(v)) if v is not None else "none"
+        return "b.y %s, upper bound %s" % (", ".join(show(v) for v in lo) or "-", ", ".join(show(v) for v in up) or "-")
+
+    def overlap(a, b):
+        """two reports of one certified result each, whose intervals [b.y, upper bound] have a point in common"""
+        (lo, up), (lo2, up2) = bounds(a), bounds(b)
+        ok = all(len(v) == 1 and v[0] is not None for v in (lo, up, lo2, up2)) and a.count("\n" + words) == 1 and b.count("\n" + words) == 1
+        return ok and lo[0] <= up2[0] and lo2[0] <= up[0]
+
+    def at_net(out):
+        """the standard output of a run cut at the NOTE of the net: (the text before it, the NOTE, the text after it);
+        (out, None, None) without such a line; (None, None, None) with more than one"""
+        lines = out.split("\n")
+        at = [i for i, ln in enumerate(lines) if ln.startswith(NET_START)]
+        if not at:
+            return out, None, None
+        if len(at) > 1:
+            return None, None, None
+        return "\n".join(lines[:at[0]]) + "\n", lines[at[0]], "\n".join(lines[at[0] + 1:])
+
+    def against_unitarity(tag, path, opts, places):
+        """The default run on `path` with `opts`, the same command line under --metric unitarity, and the default under
+        SCONE_ONE_ATTEMPT=1 (the first attempt alone, which says so in the third line of its report), each with places of
+        its own for the options of `places` (--out, --outDir), whose names are hidden where the texts are compared.
+        Returns the three runs (exit status, standard output, standard error, places), the standard output of the default
+        cut at the NOTE of the net, and what does not hold of the net: below the NOTE, the standard output of the run under
+        --metric unitarity; its standard error at the end of that of the default; its exit status; its files, in every
+        place; above the NOTE one report, that of the first attempt alone but for the line of the setting (not compared
+        where that attempt made a larger start, which the setting does not make)."""
+        runs = {}
+        for kind, extra, env in (("default", [], None), ("unitarity", UNITARITY, None), ("one", [], {"SCONE_ONE_ATTEMPT": "1"})):
+            dirs = [place("%s_%s_%d" % (tag, kind, i)) for i in range(len(places))]
+            runs[kind] = pmp(path, extra + list(opts) + [x for option, d in zip(places, dirs) for x in (option, d)], env=env) + (dirs,)
+        code, out, err, dirs = runs["default"]
+        code_u, out_u, err_u, dirs_u = runs["unitarity"]
+        code_1, out_1, err_1, dirs_1 = runs["one"]
+        parts = at_net(out)
+        before, note, after = parts
+        if note is None:
+            return runs, parts, ["no NOTE of the net" if before is not None else "more than one NOTE of the net"]
+        wrong = []
+        if mask(hide(after, dirs)) != mask(hide(out_u, dirs_u)):
+            wrong.append("below the NOTE another output than that of the run under --metric unitarity")
+        if not mask(hide(err, dirs)).endswith(mask(hide(err_u, dirs_u))):
+            wrong.append("the standard error of the run under --metric unitarity is not at the end of that of the run")
+        if code != code_u:
+            wrong.append("exit status %d, under --metric unitarity %d" % (code, code_u))
+        for d, du in zip(dirs, dirs_u):
+            count, differ = larger_starts_folders(d, du)
+            if not (os.path.isdir(d) and os.path.isdir(du)) or differ:
+                wrong.append("the files of %s are not those of the run under --metric unitarity: %s" % (os.path.basename(d), ", ".join(differ[:4]) or "no folder"))
+        lines_1 = out_1.split("\n")
+        if count_reports(before) != 1:
+            wrong.append("%d reports above the NOTE" % count_reports(before))
+        elif LARGER_STARTS_ANY.search(before) is None and (code_1 != 1 or len(lines_1) < 3 or not lines_1[2].startswith(SECOND_ONE_ATTEMPT)
+                                                           or mask(hide(before, dirs)).rstrip("\n") != mask(hide(without_line(out_1, 2), dirs_1)).rstrip("\n")):
+            wrong.append("above the NOTE another report than that of the first attempt alone (SCONE_ONE_ATTEMPT=1)")
+        return runs, parts, wrong
+
+    # ---- the small files of SDPB's folders: one report, all rows, the exact products, and the interval of --metric unitarity ----
+    for file, line, optimum in (
+            ("tiny.json", "metric from all 5 rows (--metric all: the 4 rows of 2 bounding blocks, in the frame in which they bound the unknowns, and the 1 row of the 1 other "
+                          "block)", F(33, 5)),
+            ("medium.json", "metric from all 129 rows (--metric all: the 78 rows of 39 bounding blocks, in the frame in which they bound the unknowns, and the 51 rows of "
+                            "the 8 other blocks)", None)):
+        path = os.path.join(SDPB_REF, file)
+        code, out, err = pmp(path, auto)
+        code_u, out_u, err_u = pmp(path, auto + UNITARITY)
+        ok = (code == 0 and count_reports(out) == 1 and NET_START not in out and line in out and FAST_LINE in out and (optimum is None or certified(out, [optimum]))
+              and code_u == 0 and "    Gram-Schmidt because the inner product is over " in out_u and overlap(out, out_u))
+        case(ok, "%s: one report, the inner product over all rows, the exact products, and an interval that meets that of --metric unitarity" % file,
+             f"exit {code}, {count_reports(out)} report(s), {said(out)}; under --metric unitarity exit {code_u}, {said(out_u)}   expected 0 and 0, the line of the rows, "
+             "the route, and two certified intervals with a point in common", out + err + out_u)
+
+    # ---- the file whose bounding block bounds nothing, the same file with that block written twice, and its twin ----
+    files = metric_all_files()
+    seed1, seed6 = os.path.join(REPRO, "bounding_seed1_K6.json"), os.path.join(REPRO, "bounding_seed6_K6.json")
+    optimum, slack = F(-17, 16), F(1, 10 ** 60)   # (the numbers of these files are rounded in their 80th digit, and so is their optimum)
+    twice = write("metric_all_second_seed1_block6_twice.json", files["second_seed1_block6_twice"][0])
+    for name, path, line in (
+            ("a block that bounds nothing", seed1,
+             "metric from all 34 rows (--metric all: the 2 rows of 1 bounding block, in the frame in which it bounds the unknowns, and the 32 rows of the 20 other blocks)"),
+            ("the false block written twice", twice,
+             "metric from all 36 rows (--metric all: the 4 rows of 2 bounding blocks, in the frame in which they bound the unknowns, and the 32 rows of the 20 other blocks)")):
+        code, out, err = pmp(path, auto)
+        ok = (code == 0 and count_reports(out) == 1 and NET_START not in out and "NOTE: the reader took " not in out and line in out and FAST_LINE in out
+              and certified(out, [optimum], slack))
+        case(ok, name + ": certified in one attempt", f"exit {code}, {count_reports(out)} report(s), {said(out)}   expected 0, one report, the line of the rows, the exact "
+             "products, and -17/16 between the two bounds", out + err)
+    code, out, err = pmp(seed6)
+    code_u, out_u, err_u = pmp(seed6, UNITARITY)
+    ok = (code == 0 and code_u == 0 and count_reports(out) == 1 and "metric from 0 bounding blocks (0 rows)" in out and certified(out, [optimum], slack)
+          and mask(out) == mask(out_u) and mask(err) == mask(err_u))
+    case(ok, "the twin file, whose block is not taken for bounding: the same run under both values",
+         f"exits {code}, {code_u}; the reports {'the same' if mask(out) == mask(out_u) else 'NOT the same'} but for the times   expected 0, 0 and one report, the same", out + out_u)
+
+    # ---- the net ----
+    # A file without a certificate (the unit disc on y1 and y2, -2 <= y3 <= 2, y4 >= -2, maximise y1 + y2 + y3): under
+    # --metric unitarity it is solved twice without a certificate; under the default the first attempt over all rows, the
+    # NOTE of the net, then those two reports, and no fourth.
+    flat = write("metric_all_second_flat_direction.json", files["second_flat_direction"][0])
+    places = ("--out", "--outDir")
+    seen_flat = net_note(1, 2, 5, 4, 3, NET_ENDED)
+    runs, (before, note, after), wrong = against_unitarity("flat", flat, [], places)
+    code, out, err, dirs = runs["default"]
+    out_u = runs["unitarity"][1]
+    ok = (not wrong and code == 1 and note == seen_flat and count_reports(out) == 3 and before.count(no_certificate) == 1
+          and "metric from all 5 rows (--metric all: the 2 rows of 1 bounding block" in before and count_reports(out_u) == 2
+          and out_u.count(SECOND_NOTE % (2, 2, 4, 2, 2, SECOND_ENDED)) == 1 and out_u.count(SECOND_HEAD) == 1
+          and all(os.path.exists(os.path.join(d, "out.txt"))
+                  and read_file(os.path.join(d, "out.txt")).startswith(b'terminateReason = "not converged: no certificate, no upper bound is established";') for d in dirs))
+    case(ok, "a file without a certificate: the first attempt, the NOTE of the net, and the run under --metric unitarity, with its own second attempt",
+         f"exit {code}, {count_reports(out)} reports; the NOTE {'as it is written' if note == seen_flat else 'NOT as it is written'}" + ("; " + "; ".join(wrong) if wrong else "")
+         + "   expected 1, three reports, and below the NOTE the output, exit status and files of the run under --metric unitarity", out + err)
+    # the same with the disc written at radius 1e150: the second attempt of the run under --metric unitarity is refused
+    # before it writes, and every out.txt is empty
+    far = write("metric_all_second_flat_direction_radius_1e150.json", files["second_flat_direction_radius_1e150"][0])
+    runs, (before, note, after), wrong = against_unitarity("far", far, [], places)
+    code, out, err, dirs = runs["default"]
+    ok = (not wrong and code == 1 and note == seen_flat and count_reports(out) == 3 and before.count(no_certificate) == 1 and before.count("  wrote ") == 2
+          and "result:" not in last_report(out) and "  wrote " not in last_report(out) and "outside the range of the iteration" in err
+          and all(os.path.exists(os.path.join(d, "out.txt")) and os.path.getsize(os.path.join(d, "out.txt")) == 0 for d in dirs))
+    case(ok, "the same, written at radius 1e150: the last attempt is refused before it writes, and every out.txt is empty",
+         f"exit {code}, {count_reports(out)} reports" + ("; " + "; ".join(wrong) if wrong else "") + "   expected 1, three reports, the refusal, and two empty out.txt", out + err)
+    # Two objectives, one certified and one not: the net comes all the same, its NOTE says for how many objectives the run
+    # above ended without a certificate, and below it stands the run under --metric unitarity, with its files.
+    objs = write("metric_all_second_bounded_and_flat.txt", "bounded: 1 1 1 -1 0\nflat: 1 1 1 0 0\n")
+    runs, (before, note, after), wrong = against_unitarity("objectives", flat, ["--objectives", objs], places)
+    code, out, err, dirs = runs["default"]
+    allowed = [net_note(1, 2, 5, 4, 3, NET_FOR % (1, 2))] + ([] if bare else [net_note(1, 2, 5, 4, 3, NET_EACH % 2)])
+    words_of = lambda d, label: read_file(os.path.join(d, label, "out.txt")) if os.path.exists(os.path.join(d, label, "out.txt")) else b""
+    ok = (not wrong and code == 1 and note in allowed and count_reports(out) == 2 and before.count("\nresult: ") == 2
+          and (not bare or (before.count("\n" + words) == 1 and out.rstrip("\n").split("\n")[-1] == SECOND_NOT_AGAIN % (2, 2, 4, 2, 2, 1, 2)
+                            and all(words_of(d, "bounded").startswith(b'terminateReason = "found primal-dual optimal solution";')
+                                    and words_of(d, "flat").startswith(b'terminateReason = "not converged: no certificate') for d in dirs))))
+    case(ok, "two objectives, one certified and one not: the net, with the count of the objectives in its NOTE",
+         f"exit {code}, {count_reports(out)} reports; the NOTE {'as it is written' if note in allowed else 'NOT as it is written'}" + ("; " + "; ".join(wrong) if wrong else "")
+         + "   expected 1, two reports, the NOTE that names 1 of 2 objectives, and below it the run under --metric unitarity with its NOTE of several objectives", out + err)
+    # A first attempt that stops in its change of variables (norm0110_K0_J225.json at --prec 512, --ortho auto: where a
+    # change of variables stops can follow its route): the NOTE says so, and the run under --metric unitarity stops there
+    # as well, twice.
+    runs, (before, note, after), wrong = against_unitarity("norm0110", os.path.join(REPRO, "norm0110_K0_J225.json"), auto + ["--prec", "512"], ())
+    code, out, err, _ = runs["default"]
+    seen = net_note(1, 1, 5, 2, 2, NET_STOPPED)
+    ok = not wrong and code == 1 and note == seen and count_reports(out) == 3 and "result:" not in before and "preconditioning" not in before
+    case(ok, "a first attempt that stops in its change of variables: the net, and its NOTE says so",
+         f"exit {code}, {count_reports(out)} reports; the NOTE {'as it is written' if note == seen else 'NOT as it is written'}" + ("; " + "; ".join(wrong) if wrong else "")
+         + "   expected 1, three reports, no result above the NOTE, and below it the run under --metric unitarity", out + err)
+    # tests/data/repro/norm0013_K80_J100.json: over all rows the first attempt ends with the high-precision checks failed,
+    # and the net certifies the file, with the report and the files of the run under --metric unitarity.
+    norm0013 = os.path.join(REPRO, "norm0013_K80_J100.json")
+    runs, (before, note, after), wrong = against_unitarity("norm0013", norm0013, auto, places)
+    code, out, err, dirs = runs["default"]
+    seen = net_note(1, 1, 4, 2, 3, NET_ENDED)
+    if note is not None or bare:
+        ok = not wrong and code == 0 and note == seen and count_reports(out) == 2 and "the high-precision checks FAILED" in before and certified(after, [F(-5)], F(1, 10 ** 9))
+        saw = "the net"
+    else:
+        ok = code == 0 and count_reports(out) == 1 and certified(out, [F(-5)], F(1, 10 ** 9))
+        saw = "its first attempt, under the options of SCONE_TEST_ARGS"
+    case(ok, "norm0013_K80_J100.json: the first attempt over all rows fails its checks, and the net certifies the file",
+         f"exit {code}, {count_reports(out)} reports, certified by {saw}; {said(last_report(out))}" + ("; " + "; ".join(wrong) if wrong else "")
+         + "   expected 0, the NOTE, -5 between the bounds of the last report, and the files of the run under --metric unitarity", out + err)
+    # (no net under SCONE_ONE_ATTEMPT: that run of the same command line, above)
+    code_1, out_1, err_1, _ = runs["one"]
+    lines_1 = out_1.split("\n")
+    ok = (count_reports(out_1) == 1 and len(lines_1) > 2 and lines_1[2].startswith(SECOND_ONE_ATTEMPT) and NET_START not in out_1 and NET_NOT_STARTED not in err_1
+          and (code_1 == 1 if bare else code_1 in (0, 1)))
+    case(ok, "no net under the developer setting SCONE_ONE_ATTEMPT: norm0013_K80_J100.json ends as its first attempt ends",
+         f"exit {code_1}, {count_reports(out_1)} report(s)   expected 1 (the certificate of the run under --metric unitarity is not reached), one report, the line of the setting", out_1 + err_1)
+
+    # ---- the hand-made files on which a reading over all rows could lose a certificate ----
+    # Each is certified under the default: by its first attempt, or by the net; the optimum lies between the bounds of the
+    # last report.  (Which of the two it was is said in the line.)
+    for label, name in (("a very elongated bounding block", "second_kept_a_very_elongated_bounding_block"),
+                        ("an exact disc under a normalisation that is not a unit vector", "second_kept_an_exact_disc_under_a_normalisation_that_is_not_a_unit_vector"),
+                        ("a disc to 90 digits, written at radius 1e150", "second_kept_a_disc_to_90_digits"),
+                        ("an exact disc written at radius 1e150", "second_exact_disc_radius_1e150"),
+                        ("an exact disc written at radius 1e200", "second_exact_disc_radius_1e200"),
+                        ("an exact disc written at radius 1e-200", "second_exact_disc_radius_1e-200"),
+                        ("norm0013_K80_J100.json", None)):
+        if name:
+            text, exact, room = files[name]
+            path = write("metric_all_%s.json" % name, text)
+        else:
+            path, exact, room = norm0013, F(-5), F(1, 10 ** 9)
+        code, out, err = pmp(path, auto)
+        before, note, after = at_net(out)
+        ok = code == 0 and before is not None and certified(last_report(out), [exact], room) and (note is None) == (count_reports(out) == 1)
+        case(ok, "certified under the default, by the first attempt or by the net: " + label,
+             f"exit {code}, {count_reports(out)} report(s), certified by {'the net' if note else 'the first attempt'}; {said(last_report(out))}   expected 0 and the optimum "
+             "between the two bounds of the last report", out + err)
+
+    # ---- a false bounding block next to a true one, which together see every direction ----
+    two_blocks = os.path.join(REPRO, "bounding_two_blocks_K12.json")
+    code, out, err = pmp(two_blocks, auto)
+    before, note, after = at_net(out)
+    lo, up = bounds(last_report(out))
+    if note is None:
+        ok = (code == 0 and count_reports(out) == 1 and certified(out, [optimum], slack) and "metric from all 50 rows (--metric all: the 4 rows of 2 bounding blocks, in the frame "
+              "in which they bound the unknowns, and the 46 rows of the 24 other blocks)" in out)
+        saw = "certified in one attempt"
+    else:
+        ok = not bare and code == 1 and len(lo) == 1 and lo[0] is not None and lo[0] <= optimum + F(1, 10 ** 9) and up == [None]
+        saw = "not certified, and the net followed (under the options of SCONE_TEST_ARGS)"
+    case(ok, "a false bounding block next to a true one: certified in one attempt", f"exit {code}: {saw}; {said(last_report(out))}   expected 0, one report, and -17/16 between "
+         "the two bounds", out + err)
+
+    # ---- --gap-rule distance: an estimate under the default, the diameter under --metric unitarity ----
+    # Over all rows a file has no radius and the rule rests its gap on an estimated distance; over the rows of bounding
+    # blocks that see every direction, on the diameter of the feasible set.  No net follows either.  tiny.json is solved
+    # under both readings (asked without SCONE_TEST_ARGS); of medium.json only what holds whatever the end is asked.
+    estimate, diameter = "solved by the estimate of --gap-rule distance, not certified", "solved by --gap-rule distance with the diameter of the feasible set, not certified"
+    unsolved = "not converged under --gap-rule distance: no upper bound is established"
+    by_estimate = "result: optimal to the requested tolerance by the ESTIMATE of --gap-rule distance"
+    by_diameter = "result: optimal to the requested tolerance by the rule --gap-rule distance (y verified feasible; the gap rests on the diameter of the feasible set"
+    for file in ("tiny.json", "medium.json"):
+        path = os.path.join(SDPB_REF, file)
+        d, du = place("distance_" + file.split(".")[0]), place("distance_" + file.split(".")[0] + "_unitarity")
+        code, out, err = pmp(path, ["--gap-rule", "distance", "--outDir", d])
+        code_u, out_u, err_u = pmp(path, UNITARITY + ["--gap-rule", "distance", "--outDir", du])
+        reason = lambda folder: (dict(sdpb_out_txt(os.path.join(folder, "out.txt")) or []).get(SDPB_KEYS[0], "").strip('"')
+                                 if os.path.exists(os.path.join(folder, "out.txt")) else "")
+        r, ru = reason(d), reason(du)
+        # (under this rule the folder never has SDPB's words for an optimum)
+        ok = (count_reports(out) == 1 and NET_START not in out and "the gap rests on the diameter" not in out and r in (estimate, unsolved)
+              and count_reports(out_u) == 1 and by_estimate not in out_u and ru in (diameter, unsolved)
+              and (not bare or file != "tiny.json" or (code == 0 and by_estimate in out and r == estimate and code_u == 0 and by_diameter in out_u and ru == diameter)))
+        case(ok, "--gap-rule distance on %s: an estimate under the default, the diameter under --metric unitarity" % file,
+             f"exits {code}, {code_u}; terminateReason \"{r}\" and \"{ru}\"   expected one report each, no diameter under the default and no estimate under "
+             "--metric unitarity" + (", and for this file 0 and 0, the estimate and the diameter" if file == "tiny.json" else ""), out + err + out_u)
+
+    # ---- scales beyond the first limit of the exact products ----
+    # KEEP_LP alone keeps its exact products beyond 2^40; with a disc next to its blocks the default reads it over all
+    # rows and keeps them only within 2^40: Gram-Schmidt computes the change of variables, and the file is certified.
+    lp = write("metric_all_keep_lp.json", KEEP_LP)
+    lp_disc = write("metric_all_keep_lp_with_a_disc.json", metric_all_lp_with_a_disc())
+    code0, out0, err0 = pmp(lp, auto)
+    code, out, err = pmp(lp_disc, auto)
+    ok = (code0 == 0 and KEEP_KEPT72.search(out0) is not None
+          and code == 0 and count_reports(out) == 1 and NET_START not in out and "metric from all " in out and GS_LINE in out and "    Gram-Schmidt because " in out
+          and KEEP_FROZEN.search(out) is not None and KEEP_ANY.search(out) is None and certified(out, [F(15)]))
+    case(ok, "a file read over all rows whose scales lie beyond 2^40: Gram-Schmidt, nothing kept beyond the first limit, certified",
+         f"exits {code0}, {code}; the file without its disc keeps the exact products: {KEEP_KEPT72.search(out0) is not None}; {said(out)}   expected 0 and 0, Gram-Schmidt "
+         "with the sentence of exact products discarded, and 15 between the two bounds", out0 + out + err)
+
+    # ---- the usage text ----
+    code, usage, err = start([SCONE, "--help"])
+    lines = usage.split("\n")
+    at = [i for i, ln in enumerate(lines) if ln.startswith("  --metric WHICH ")]
+    entry = []
+    if len(at) == 1:
+        k = at[0] + 1
+        while k < len(lines) and lines[k].startswith(" " * 21) and lines[k].strip():
+            k += 1
+        entry = lines[at[0]:k]
+    case(code == 0 and tuple(entry) == METRIC_USAGE, "the usage text: the entry of --metric", f"exit {code}; {len(entry)} lines   expected 0 and the {len(METRIC_USAGE)} lines of the entry",
+         "\n".join(entry))
+
+    # ---- where the net is not made ----
+    # --gap-rule distance on a file without a feasible point: no net (and without that rule the net follows)
+    infeasible = os.path.join(SDPB_REF, "tiny_infeasible.json")
+    code, out, err = pmp(infeasible, ["--gap-rule", "distance"])
+    code2, out2, err2 = pmp(infeasible)
+    ok = (code == 1 and count_reports(out) == 1 and NET_START not in out and NET_NOT_STARTED not in err
+          and code2 == 1 and out2.count(NET_START) == 1 and count_reports(out2) >= 2)
+    case(ok, "no net under --gap-rule distance (tiny_infeasible.json)", f"exits {code}, {code2} (the second without that rule); reports {count_reports(out)}, {count_reports(out2)}"
+         "   expected 1 and 1, one report, and the net in the run without the rule", out + err + out2)
+    # a verdict of --eval-y: a y outside the disc of the file without a certificate
+    code, out, err = pmp(flat, ["--eval-y", write_y("metric_all_outside_the_disc.y.txt", ["3", "0", "0", "0"])])
+    ok = code == 1 and count_reports(out) == 1 and NET_START not in out and "--eval-y: this y is NOT shown to satisfy every constraint of the file" in out
+    case(ok, "no net after a verdict of --eval-y", f"exit {code}, {count_reports(out)} report(s)   expected 1, one report and the verdict", out + err)
+    # the status of the writer of the folder in SDPB's layout: a bilinear basis with X asked, certified, exit status 1
+    basis = place("basis")
+    code, out, err = pmp(os.path.join(SDPB_REF, "tiny_basis.json"), ["--gap", "1e-15", "--outDir", basis, "--writeSolution", "x,y,z,X"])
+    ok = (code == 1 and count_reports(out) == 1 and NET_START not in out and "result: optimal" in out
+          and 'the key "bilinearBasis" changes the matrices X and Y of SDPB' in out + err)
+    case(ok, "no net after the status of the writer of the folder (a bilinear basis with X asked)", f"exit {code}, {count_reports(out)} report(s)   expected 1 after a certified "
+         "report, one report", out + err)
+    code, out, err = pmp(norm0013, auto)
+    code_h, out_h, err_h = pmp(norm0013, auto, env={NET_VARIABLE: "1:e:1:1:4:2:3:1:1"})
+    ok = (code_h == code and mask(out_h) == mask(out) and mask(err_h) == mask(err)
+          and (not bare or (code == 0 and out.count(NET_START) == 1 and count_reports(out) == 2)))
+    case(ok, "SCONE_METRIC_NET written by hand with the number of another process is not read: the run is the run without it",
+         f"exits {code_h}, {code} (without the variable); the output {'the same' if mask(out_h) == mask(out) else 'NOT the same'} but for the times   expected the same, with the net",
+         out_h + err_h)
+    # objectives through a named pipe (a file that the net could not read again), and a net that cannot be started (the
+    # executable, a copy, is removed while the first attempt is at work: held as in the group "second attempt")
+    exe = os.path.abspath(SCONE)
+    with open(exe, "rb") as f:
+        magic = f.read(4)
+    binary = magic in (b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xfe\xed\xfa\xce", b"\xca\xfe\xba\xbe")
+    if not binary or not hasattr(os, "mkfifo"):
+        NOT_RUN.append("(2 cases of the group \"metric all\" were not run, which give the objectives through a named pipe or remove the executable while the first "
+                       "attempt is at work: " + ("the solver is started through a script)" if not binary else "this system has no named pipes)"))
+    else:
+        fifo = os.path.join(OUT, "metric_all_input.fifo")
+        if os.path.lexists(fifo):
+            os.remove(fifo)
+        os.mkfifo(fifo)
+        proc = subprocess.Popen([SCONE, "--pmp", flat, "--objectives", fifo, "--quiet", "--threads", "2"] + TEST_ARGS, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        pipe, waited = None, 0.0
+        while pipe is None and proc.poll() is None and waited < 120.0:
+            try:
+                pipe = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+            except OSError:
+                time.sleep(0.01)
+                waited += 0.01
+        if pipe is not None:
+            os.set_blocking(pipe, True)
+            os.write(pipe, b"flat: 1 1 1 0 0\n")
+            os.close(pipe)
+        try:
+            out, err = (t.decode("utf-8", "replace") for t in proc.communicate(timeout=120.0 if pipe is not None else 1.0))
+            code = proc.returncode if pipe is not None else None
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            out, err = (t.decode("utf-8", "replace") for t in proc.communicate())
+            code = None
+        os.remove(fifo)
+        ok = code == 1 and count_reports(out) == 1 and NET_START not in out and out.count("\nresult: ") == 1 and words not in out and err == ""
+        case(ok, "no net where the objectives come through a named pipe", f"exit {code} (None: the run did not end)   expected 1, one report, nothing on the standard error",
+             out[-3000:] + err)
+
+        MANY = 24   # (objectives without a certificate, each of some 9000 bytes of report: more than a pipe holds)
+
+        def held(cmd, change):
+            """Starts the program with its standard output in a pipe, waits until the first bytes of the report can be read,
+            calls change() and reads the output only then: exit status, standard output, standard error, and whether the
+            program was still at work when change() had returned (it is, when its report is longer than a pipe holds)."""
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            arrived = bool(select.select([proc.stdout], [], [], 120.0)[0])
+            if arrived:
+                change()
+            at_work = arrived and proc.poll() is None
+            if not arrived:
+                proc.kill()
+            out, err = (t.decode("utf-8", "replace") for t in proc.communicate())
+            return proc.returncode, out, err, at_work and len(out.encode()) > 2 * 65536
+
+        many = write("metric_all_flat_objectives.txt", "".join("o%d: %d %d %d 0 0\n" % (k, k, k, k) for k in range(1, MANY + 1)))
+        copy = os.path.join(OUT, "metric-all-copy-of-the-solver")
+        if os.path.lexists(copy):
+            os.remove(copy)
+        shutil.copy2(exe, copy)
+        code, out, err, at_work = held([copy, "--pmp", flat, "--objectives", many, "--quiet", "--threads", "2"] + TEST_ARGS, lambda: os.remove(copy))
+        ok = (at_work and code == 1 and count_reports(out) == 1 and NET_START not in out and out.count("\nresult: ") == MANY and words not in out
+              and err.count(NET_NOT_STARTED) == 1 and err.rstrip("\n").endswith(SECOND_NOT_AS_STARTED) and err.count("\n") == 1)
+        case(ok, "a net that cannot be started (the executable is removed): one report, exit status 1, and one line on the standard error",
+             f"exit {code}; the change was made while the first attempt was at work: {at_work}   expected 1, one report, and the line that names the net", out[-3000:] + err)
+        if os.path.lexists(copy):
+            os.remove(copy)
+
+    # ---- the mixed-correlator file, in full under both values ----
+    # (The file of the group "several threads", without --maxit: some minutes.)  The default ends no worse than --metric
+    # unitarity: where the first attempt over all rows is not certified, everything below the NOTE of the net is the output
+    # of that run (its standard error is not compared: on several threads a line that names a block can name another one).
+    path9 = os.environ.get("SCONE_TEST_MIXED9", "")
+    if not (path9 and os.path.isfile(path9) and os.path.getsize(path9) == SEVERAL_THREADS_FILE[0] and hashlib.sha256(read_file(path9)).hexdigest() == SEVERAL_THREADS_FILE[1]):
+        NOT_RUN.append("(1 case of the group \"metric all\" on the mixed-correlator matrix file on a grid of 9 points was not run: the file, 8 MB, is not part of the tests; "
+                       + ("SCONE_TEST_MIXED9 does not name it)" if path9 else "set SCONE_TEST_MIXED9 to the file)"))
+    else:
+        d9, u9 = place("mixed9_default"), place("mixed9_unitarity")
+        t0 = time.time()
+        code, out, err = pmp(path9, ["--no-center", "--out", d9], threads="8")
+        t1 = time.time()
+        code_u, out_u, err_u = pmp(path9, UNITARITY + ["--no-center", "--out", u9], threads="8")
+        t2 = time.time()
+        before, note, after = at_net(out)
+        count, differ = larger_starts_folders(d9, u9)
+        if note is not None:
+            ok = (code == code_u and (code_u != 0 or code == 0) and count_reports(before) == 1 and mask(hide(after, [d9])) == mask(hide(out_u, [u9])) and not differ)
+            saw = "the first attempt over all rows ended without a certificate, and the net followed"
+        else:
+            ok = before is not None and code == 0 and count_reports(out) == 1 and out.count("\n" + words) == 1
+            saw = "the first attempt over all rows certified the file"
+        route = re.search(r"(?m)^  preconditioning: .*$", out)
+        case(ok, "the mixed-correlator file in full: the default ends no worse than --metric unitarity",
+             f"exits {code}, {code_u} (--metric unitarity); {saw}; reports {count_reports(out)}, {count_reports(out_u)}; last report {said(last_report(out))}, under --metric "
+             f"unitarity {said(last_report(out_u))}; {t1 - t0:.0f} and {t2 - t1:.0f} seconds; the route of the first attempt: {route.group(0).strip()[:160] if route else '-'}"
+             + (f"; files that differ: {', '.join(differ[:4])}" if differ else ""), out + err)
     return failed, total
 
 
@@ -5892,10 +6191,8 @@ def main():
         und = re.search(r"(\d+) undecided", out)
         eqs = re.search(r"equalities: (\d+) not satisfied", out)
         got = (int(feas.group(1)) if feas else -1, int(und.group(1)) if und else 0, int(eqs.group(1)) if eqs else 0)
-        # (And the exit status, which follows the check: 0 where nothing is violated or undecided, 1 otherwise.  Some of
-        # these files are ones that the reader does not take for solving, after the check: no record depends on y, a
-        # variable is not told from the others at this precision, the file is infeasible.  The run then ends with the
-        # reader's message and its status, 1 or 3, without the line "--eval-y: this y ...", and never with 0.)
+        # (The exit status follows the check, 0 or 1; where the reader then refuses the file for solving, the run ends
+        # with its message and status, 1 or 3, without the line "--eval-y: this y ...".)
         want_code = 0 if want == (0, 0, 0) else 1
         fine = code == want_code if "\n  --eval-y: this y " in out else code in (1, 3)
         failed += report(got == want and fine, name, f"violated, undecided, equalities not satisfied: {got}   expected {want}; exit {code}", out)
@@ -5924,9 +6221,8 @@ def main():
             ("metric_unknown_word", ["--metric", "All"], 2, "bad value 'All' of --metric"),
             ("schur_unknown_word", ["--schur", "Tiles"], 2, "bad value 'Tiles' of --schur (tiles | dot)"),
             ("feas_not_positive", ["--feas", "0"], 2, "bad value '0' of --feas"),
-            # a residual that double-double cannot reach: not a success, and the report says by how much
-            # (under the rule that has this tolerance, --gap-rule distance; the default rule does not use --feas,
-            # which the group "stopping rule" tests: "--feas is not used by the rule metric")
+            # a residual that double-double cannot reach: not a success, and the report says by how much (under
+            # --gap-rule distance, the rule that has this tolerance)
             ("feas_out_of_reach", ["--gap-rule", "distance", "--feas", "1e-60", "--work", "dd"], 1, "ABOVE --feas 1.0e-60"),
             ("objectives_file_empty", ["--objectives", empty], 1, "no objective in this file")):
         code, out = run([SCONE, "--cone", disc, "--quiet", "--threads", "2"] + TEST_ARGS + cmd)
@@ -5981,6 +6277,7 @@ def main():
     failed, total = map(sum, zip((failed, total), larger_starts_same_run()))
     failed, total = map(sum, zip((failed, total), several_threads()))
     failed, total = map(sum, zip((failed, total), kept_beyond()))
+    failed, total = map(sum, zip((failed, total), metric_all()))
 
     print(f"\n{total - failed} of {total} passed" + (f"   (SCONE_TEST_ARGS: {' '.join(TEST_ARGS)})" if TEST_ARGS else ""))
     if not py:
@@ -5990,33 +6287,15 @@ def main():
     sys.exit(1 if failed else 0)
 
 
-# ---- the output folder in SDPB's layout (--outDir, --writeSolution; src/sdpb_out.hpp) ------------------------------
-# scone on a matrix file writes, on request, the folder that SDPB writes for it, so that scripts which read SDPB's
-# folder read scone's.  The cases below put scone's folder next to folders that SDPB 3.0.0-90-g72ad4d8b wrote for the
-# same files (tests/data/sdpb_ref; the README.txt there says how they were made): the same file names; the same layout,
-# line by line; every number in SDPB's notation, with SDPB's count of digits; the numbers themselves to what the gaps of
-# the two solvers allow; and the same blocks "binding" by two rules with which an outer loop around SDPB reads
-# c_minus_By.  Nothing here needs python-flint: what is decided on a sign is decided in exact rational arithmetic.
-#
-# The data:
-#   - small matrix files that are part of the tests, each with SDPB's complete output folders (sdpb_small.tar.xz): the
-#     hand-written problem tiny.json (three blocks, the exact answer known) and its variants, and medium.json (48 blocks
-#     of the kinds a bootstrap problem has: unitarity discs, larger blocks, linear rows, a block of constants);
-#   - three more variants of tiny.json, each with a constraint that has no interior (an equality as two opposite rows, a
-#     block with a row and a column of zeros, a singular block of constants), with what SDPB made of them at two settings
-#     (sdpb_boundary.tar.xz): on these scone ends "not converged" where SDPB at its default thresholds reports an optimum;
-#   - of three large matrix files (111, 167 and 333 unknowns: 60, 111 and 384 MB, not part of the tests) SDPB's
-#     out.txt, y.txt, z.txt and c_minus_By.json, in a third archive that is not part of every copy of the tests.
-#     Their cases run when that archive is there and the environment variable SCONE_SDPB_REF_PMP names the
-#     directories that hold the files (separated by ':'), each file recognised by its size and its SHA-256; the
-#     cases of a file that is not found are skipped, and the summary says so.  (They take long on two threads,
-#     which is why they are not looked for unasked.)
-#
-# What "the same numbers" means for two solvers that both stop at a relative gap of 1e-15.  The objectives agree to
-# twice the gap.  y does not: the objective fixes it to the gap along one direction, and along the others it is fixed
-# by the boundary it touches, to the square root of the gap at worst (measured against SDPB: 1.6e-8 of the largest
-# component on medium.json, 4.8e-12 to 7.0e-9 on the three large files); so are the entries of c_minus_By and the
-# multipliers x.  The cases ask for 1e-6 there, and for the binding blocks to be the same blocks, one by one.
+# ---- the output folder in SDPB's layout (--outDir, --writeSolution) ------------------------------------------------
+# scone's folder next to the folders that SDPB wrote for the same files (tests/data/sdpb_ref; its README.txt says what
+# they are and how they were made): the same file names and layout, every number in SDPB's notation with SDPB's count of
+# digits, the numbers to what the gaps of the two solvers allow, and the same binding blocks.  A relative gap of 1e-15
+# fixes the objectives to twice the gap, but y, c_minus_By and x only to its square root at worst: the cases ask 1e-6
+# there.  What is decided on a sign is decided in exact rational arithmetic.  The cases of the three large matrix
+# files (60, 111 and 384 MB, not part of the tests) run when their archive of SDPB's files is there and the environment
+# variable SCONE_SDPB_REF_PMP names the directories that hold the files (separated by ':'), each recognised by its size
+# and its SHA-256.
 import decimal
 import hashlib
 import json
@@ -6026,8 +6305,8 @@ from fractions import Fraction
 
 SDPB_REF = os.path.join(ROOT, "tests", "data", "sdpb_ref")
 SDPB_OPTIMAL = "found primal-dual optimal solution"
-# What scone writes as terminateReason (src/sdpb_out.hpp, namespace reason), each with: the exit status that goes with it for
-# a run with one objective, and whether primalObjective and dualityGap are numbers (an upper bound is given) or "inf".
+# What scone writes as terminateReason, each with the exit status of a run with one objective, and whether
+# primalObjective and dualityGap are numbers (an upper bound is given) or "inf".
 SCONE_REASONS = {
     SDPB_OPTIMAL: (0, True),
     "not converged: the bounds are proved, the gap is not reached": (1, True),
@@ -6242,12 +6521,41 @@ def sdpb_strings(folder, bits):
                 yield rel, value, P1 - 1
 
 
-def sdpb_layout(mine, theirs, prec, same_bits, only=None):
+def sdpb_binary(text):
+    """the number is a binary fraction: the denominator of its value is a power of two, and its decimal digits end where its binary digits end"""
+    d = Fraction(text).denominator
+    return d & (d - 1) == 0
+
+
+# The fewest digits of a file of binary fractions printed whole that sdpb_layout takes in place of SDPB's count: such
+# files of the small files have 176 to 185 digits at 768 bits, a y held in double or double-double about 53 or 106.
+SDPB_BINARY_LEAST = 150
+
+
+def sdpb_layout(mine, theirs, prec, same_bits, only=None, exact=None, least=0):
     """scone's folder against SDPB's for the same file and the same --writeSolution: what is not laid out as SDPB lays it out
     (a list of findings; empty if nothing).  only: the files that scone's folder must hold, if SDPB's folder was written with
-    another list or is not kept in full."""
+    another list or is not kept in full.
+    exact: None, or a list.  With a list, y.txt, z.txt or c_minus_By.json with fewer digits than SDPB's at the same precision,
+    but not fewer than least, is no finding where every number of the file is a binary fraction (sdpb_binary), and the file
+    is named in the list.  The writer prints a number with all its digits up to SDPB's count, and a binary fraction of fewer
+    digits ends before it: under the default, on a matrix file with blocks of both kinds whose change of variables the
+    exact products modulo primes compute, the solver holds y as a binary fraction of about 180 bits, whose 232 digits at
+    768 bits end in zeros that SDPB's notation leaves out; z, and c - B.y of a file whose numbers are binary fractions, are
+    then such numbers too.  A number that is no binary fraction is rounded to SDPB's count, and that count is asked of the
+    file."""
     P1 = sdpb_digits(prec)
     wrong = []
+
+    def count_differs(rel, values, theirs_values):
+        """the counts of digits of the two files differ, other than as a file of binary fractions printed whole (see above)"""
+        a, b = max(map(sdpb_significant, values)), max(map(sdpb_significant, theirs_values))
+        if a == b:
+            return False
+        if exact is not None and least <= a < b and all(sdpb_binary(v) for v in values):
+            exact.append("%s (%d digits, SDPB's %d)" % (rel, a, b))
+            return False
+        return True
     names = sdpb_files(mine)
     expected = sorted(only) if only else [n for n in sdpb_files(theirs) if not SDPB_NOT_WRITTEN.match(n)]
     if names != expected:
@@ -6284,7 +6592,7 @@ def sdpb_layout(mine, theirs, prec, same_bits, only=None):
                 wrong.append("c_minus_By.json: other blocks than SDPB's, or of other sizes")
             elif not all(isinstance(v, str) and canonical(v, P1) for b in data["c_minus_By"] for v in b):
                 wrong.append("c_minus_By.json: a number that is not a string in SDPB's notation")
-            elif same_bits and max(sdpb_significant(v) for b in data["c_minus_By"] for v in b) != max(sdpb_significant(v) for b in theirs_blocks for v in b):
+            elif same_bits and count_differs("c_minus_By.json", [v for b in data["c_minus_By"] for v in b], [v for b in theirs_blocks for v in b]):
                 wrong.append("c_minus_By.json: another count of digits than SDPB's")
         elif rel == "iterations.json":
             with open(path) as f:
@@ -6309,7 +6617,7 @@ def sdpb_layout(mine, theirs, prec, same_bits, only=None):
                 wrong.append("%s: not SDPB's lines" % rel)
             elif not all(canonical(v, P1 - 1) for v in a[2]):
                 wrong.append("%s: a number that is not in SDPB's notation" % rel)
-            elif same_bits and rel in ("y.txt", "z.txt") and max(map(sdpb_significant, a[2])) != max(map(sdpb_significant, b[2])):
+            elif same_bits and rel in ("y.txt", "z.txt") and count_differs(rel, a[2], b[2]):
                 wrong.append("%s: another count of digits than SDPB's" % rel)
     return wrong
 
@@ -6491,8 +6799,12 @@ def sdpb_folder():
         if code != 0 or not os.path.exists(os.path.join(out_dir, "out.txt")):
             case(False, name, f"exit {code}   expected 0 and the folder", out)
             continue
-        wrong = sdpb_layout(out_dir, theirs, prec, prec == bits)
-        case(not wrong, name + ": files and layout", f"{len(sdpb_files(out_dir))} files against SDPB's folder {label}" + ("; " + "; ".join(wrong) if wrong else ""), out)
+        # (a file of binary fractions printed whole can have fewer digits than SDPB's, but not fewer than SDPB_BINARY_LEAST:
+        # sdpb_layout, exact; it is named in the line)
+        shorter = []
+        wrong = sdpb_layout(out_dir, theirs, prec, prec == bits, exact=shorter, least=SDPB_BINARY_LEAST)
+        case(not wrong, name + ": files and layout", f"{len(sdpb_files(out_dir))} files against SDPB's folder {label}"
+             + ("; binary fractions printed whole, with fewer digits than SDPB's: " + ", ".join(shorter) if shorter else "") + ("; " + "; ".join(wrong) if wrong else ""), out)
         # Y_matrix is the block without its sample scaling: for it the scales are those of the unscaled blocks
         block_scales = sdpb_scales(ref_file(file), sdpb_table(os.path.join(theirs, "y.txt"))[2], scalings.get(file))
         wrong, seen = sdpb_numbers(out_dir, theirs, exact, block_scales)
@@ -6510,6 +6822,17 @@ def sdpb_folder():
         lines = sdpb_table(os.path.join(out_dir, "y.txt"))[2] + sdpb_table(os.path.join(out_dir, "z.txt"))[2]
         case(not any("e" in ln.lower() for ln in lines) and mine_out[SDPB_KEYS[0]] == '"%s"' % SDPB_OPTIMAL, name + ": y.txt and z.txt in plain notation",
              f"{len(lines)} lines, {sum('e' in ln.lower() for ln in lines)} with an exponent", out)
+    # The two files at 768 bits under --metric unitarity (Gram-Schmidt at --prec over the rows of the bounding blocks): y,
+    # z and c_minus_By are numbers of 768 bits with SDPB's count of digits, asked of every file (no exception for binary
+    # fractions).
+    for name, file, label in (("tiny", "tiny.json", "t_strict"), ("medium", "medium.json", "m_strict")):
+        out_dir = os.path.join(work, label + "_unitarity")
+        code, out = pmp(ref_file(file), ["--gap", "1e-15", "--prec", "768", "--outDir", out_dir, "--writeSolution", "x,y,z,X,Y"] + UNITARITY)
+        theirs, bits = refs[label]
+        folder_there = code == 0 and os.path.exists(os.path.join(out_dir, "out.txt"))
+        wrong = sdpb_layout(out_dir, theirs, 768, bits == 768) if folder_there else ["exit %d, or no folder" % code]
+        case(not wrong and bits == 768, name + ", --metric unitarity: files and layout, with SDPB's count of digits",
+             f"{len(sdpb_files(out_dir)) if folder_there else 0} files against SDPB's folder {label} ({bits} bits)" + ("; " + "; ".join(wrong) if wrong else ""), out)
     tiny = ref_file("tiny.json")
 
     # ---- the list of --writeSolution, and the spellings of the two options ----
@@ -6540,7 +6863,6 @@ def sdpb_folder():
          f"exit {code}   expected 2 and one line", out)
     code, out = run([SCONE])
     case(code == 2 and " --outDir " in out and " --writeSolution " in out and " -o " in out, "the usage text lists the two options", f"exit {code}", out)
-    # a native file: both options are accepted and nothing is written
     disc = write("sdpb_out_disc.cone", DISC)
     plain, with_options = solve(disc, []), solve(disc, ["--outDir", out_dir, "--writeSolution", "y,z"])
     # (the run says, in one line on the standard error, that the folder is for a matrix file; the report is the same)
@@ -6598,7 +6920,7 @@ def sdpb_folder():
     case(code == 1 and 'block 0 (counting from 0): the key "bilinearBasis" changes the matrices X and Y of SDPB' in out and unfinished(out_dir),
          "a bilinear basis: no X and Y", f"exit {code}   expected 1, the block and the key, and a folder with nothing but an empty out.txt", out)
     code, out = pmp(ref_file("tiny_basis.json"), ["--gap", "1e-15", "--outDir", out_dir, "--writeSolution", "x,y,z"])
-    want = [["0"], ["56/5", "28/5", "14/5"], ["56/5", "12/5", "44/5", "-4/5", "32/5", "92/5"]]   # the blocks times 1, 7 and 4 (measured on SDPB: refC/c_basis)
+    want = [["0"], ["56/5", "28/5", "14/5"], ["56/5", "12/5", "44/5", "-4/5", "32/5", "92/5"]]   # the blocks times 1, 7 and 4
     got = sdpb_blocks(out_dir) if code == 0 and os.path.isdir(out_dir) else []
     ok = [len(b) for b in got] == [1, 3, 6] and all(abs(Fraction(u) - Fraction(v)) <= Fraction(1, 10 ** 12) for x, y in zip(got, want) for u, v in zip(x, y))
     xs = [Fraction(v) for v in sdpb_table(os.path.join(out_dir, "x_1.txt"))[2]] if ok else []
@@ -6625,9 +6947,8 @@ def sdpb_folder():
     case(marked != text and code == 1 and "block 1 (counting from 0): its sample scaling" in out and "is -1, not a positive number" in out and "result: optimal" in out and unfinished(out_dir),
          "a sample scaling that is not positive", f"exit {code}   expected 1 after the report, the block, and a folder with nothing but an empty out.txt", out)
 
-    # ---- a file from which the solver removes a common scale: its blocks are brought to unit size twice, and the multipliers
-    # of the blocks of the file come out all the same.  A linear program written at 1e155: max y1 + y2 with
-    # 1e155 (1 - y_k) >= 0 and 1e155 (3 + y_k) >= 0; y = (1, 1), multipliers 1e-155, 1e-155, 0, 0 ----
+    # ---- a file from which the solver removes a common scale: a linear program written at 1e155, max y1 + y2 with
+    # 1e155 (1 - y_k) >= 0 and 1e155 (3 + y_k) >= 0; y = (1, 1), and the multipliers of its blocks 1e-155, 1e-155, 0, 0 ----
     cell = lambda c, p1, p2: '{"polynomials": [[[["%s"], ["%s"], ["%s"]]]]}' % (c, p1, p2)
     text = '{"objective": ["0", "1", "1"], "normalization": ["1", "0", "0"], "PositiveMatrixWithPrefactorArray": [%s]}\n' % ", ".join(
         [cell("1e155", "-1e155", "0"), cell("1e155", "0", "-1e155"), cell("3e155", "1e155", "0"), cell("3e155", "0", "1e155")])
@@ -6651,16 +6972,10 @@ def sdpb_folder():
     case(ok, "an infeasible file: the folder of a run that did not converge", f"exit {code}; terminateReason {mine_out.get(SDPB_KEYS[0])}, SDPB's {theirs_out[SDPB_KEYS[0]]}; the files of SDPB's folder: {ok}", out)
 
     # ---- files in which a constraint has no interior ----
-    # An equality written as two opposite rows (the usual way to give one to SDPB), a block with a row and a column of zeros, a
-    # constant block that is singular: such a file has no point at which every block is positive definite, which the iteration
-    # needs, and no precision decides a slack that is zero for every y, which the final check asks.  Where scone does not call
-    # such a run solved (exit status 1, words that begin "not converged" in out.txt), the folder is written all the same and
-    # holds the optimum.  (The block with a row and a column of zeros is solved: the reader takes the row out.)  SDPB with
-    # the options of an outer loop (448 bits, error thresholds of 1e-30) stops near such a point and calls it optimal;
-    # at 768 bits with error thresholds of 1e-150 it ends two of the three files with an error of its own (the last case).
-    # What is asked holds whether or not the solver solves these files: the exit status and out.txt say the same thing; the
-    # folder is laid out as SDPB's; the objective is the exact one (33/5) to twice the gap, y (3/5, 4/5) and c_minus_By to 1e-6,
-    # in scone's folder and in SDPB's.  (tests/data/sdpb_ref/gen_boundary.py writes the three files.)
+    # An equality as two opposite rows, a block with a row and a column of zeros, a singular constant block: whether or
+    # not scone solves them, its exit status and out.txt say the same thing, the folder is laid out as SDPB's, and the
+    # objective (33/5, to twice the gap), y (3/5, 4/5) and c_minus_By (to 1e-6) are the exact ones, in scone's folder and
+    # in SDPB's (that of an outer loop, 448 bits).  tests/data/sdpb_ref/gen_boundary.py writes the three files.
     boundary = (("an equality as two opposite rows", "tiny_equality.json", "b_eq"), ("a block with a row and a column of zeros", "tiny_padded.json", "b_pad"),
                 ("a constant block that is singular", "tiny_singular.json", "b_sing"))
     for name, file, label in boundary:
@@ -6702,10 +7017,8 @@ def sdpb_folder():
          f"exit status and out.txt of SDPB's own runs on the three files: {[e[1:3] for e in ends]}   expected an error (exit 1, an empty out.txt) on the first and the third")
 
     # ---- whose out.txt it is ----
-    # As SDPB does, the folder is made and its out.txt emptied when the run starts, before the file is read, and the seven lines
-    # are written last.  The out.txt of an earlier run must not outlive a run that names the folder, however that run ends:
-    # not with "found primal-dual optimal solution" after a file that is refused, cut off, infeasible as it is read
-    # or missing, nor after a run that is stopped while it reads.
+    # As SDPB does, the folder is made and its out.txt emptied when the run starts, before the file is read, and the seven
+    # lines are written last: the out.txt of an earlier run does not outlive a run that names the folder, however it ends.
     out_dir = os.path.join(work, "earlier")
     os.makedirs(out_dir)
     res = pmp(tiny, ["--gap", "1e-15", "--outDir", out_dir, "--writeSolution", "y,z"])
@@ -6732,7 +7045,6 @@ def sdpb_folder():
     code, out = pmp(tiny, ["--outDir", out_dir, "--writeSolution", "y,q"])
     case(code == 2 and state(os.path.join(out_dir, "out.txt")) == kept["out.txt"] != b"", "the out.txt of an earlier run, after a command line that is refused",
          f"exit {code}   expected 2; out.txt {'as it was' if state(os.path.join(out_dir, 'out.txt')) == kept['out.txt'] else 'CHANGED'}", out)
-    # a new folder and a file that is refused: the folder with an empty out.txt, as SDPB leaves it
     out_dir = os.path.join(work, "new_and_refused")
     code, out = pmp(cut_off, ["--outDir", out_dir, "--writeSolution", "y,z"])
     case(code == 1 and unfinished(out_dir), "a new folder and a file that is refused: an empty out.txt", f"exit {code}; the folder holds {sdpb_files(out_dir) if os.path.isdir(out_dir) else None}", out)
@@ -6757,10 +7069,8 @@ def sdpb_folder():
     code, out = pmp(tiny, ["--eval-y", write_y("sdpb_out_given.y.txt", ["0.5", "0.25"]), "--outDir", out_dir])
     ok = res[0] == 0 and code == 0 and sdpb_files(out_dir) == ["c_minus_By/c_minus_By.json", "iterations.json", "y.txt", "z.txt"] and sdpb_table(os.path.join(out_dir, "y.txt"))[2] == ["0.5", "0.25"]
     case(ok, "--eval-y into the folder of an earlier solve: no out.txt", f"exit {code}; the folder holds {sdpb_files(out_dir) if os.path.isdir(out_dir) else None}", out)
-    # A folder that cannot be written to is said before the file is read, for one objective and for several, and also when
-    # an out.txt of an earlier run is there and can be emptied: the folder is tested as that of --out is, by making a
-    # file in it, and the out.txt is emptied all the same, since the run names the folder and ends without a result.
-    # (Not as root, for whom no folder is closed.)
+    # A folder that cannot be written to is said before the file is read, for one objective and for several, and the
+    # out.txt of an earlier run there is emptied all the same.  (Not as root, for whom no folder is closed.)
     locked, frozen = os.path.join(work, "locked"), os.path.join(work, "frozen")
     os.makedirs(locked)
     os.makedirs(frozen)
@@ -6793,12 +7103,14 @@ def sdpb_folder():
     # ---- what out.txt says, in the folder of --outDir and in the directory of --out, for every way a run can end ----
     # SDPB's words for an optimum stand there only after a run that ends as solved under the rule of the certificate (or
     # with nothing to optimise); primalObjective is a number only where the report prints an upper bound, and then that
-    # number; without one it is "inf", and so is dualityGap; dualObjective is the b.y of the report; and the two files say
-    # the same.  (Two people who tried the program found, in the out.txt of a run without certificate on an objective that
-    # has no bound, a primalObjective next to the dualObjective and a dualityGap of 3e-20.)
+    # number, otherwise "inf", as is dualityGap; dualObjective is the b.y of the report; and the two files say the same.
     def what_is_said(code, out, folders):
-        """the lines of the out.txt of each folder against the report of the run: what is wrong (a list), and the words"""
+        """the lines of the out.txt of each folder against the report of the run: what is wrong (a list), and the words.
+        The report is the last one, which wrote the files and set the exit status: a run on a file with blocks of both
+        kinds that the default does not certify is followed by the run under --metric unitarity ("the reports of one
+        run", at the top of this file)."""
         wrong, words = [], None
+        out = last_report(out)
         result = re.search(r"^result: (.*)$", out, re.M)
         result = result.group(1) if result else ""
         lower = re.search(r"bound: b\.y\s+=\s+(\S+)", out)
@@ -6873,9 +7185,8 @@ def sdpb_folder():
         if code != want or words not in allowed:
             wrong.append("exit status %d with the words '%s'" % (code, words))
         case(not wrong, "out.txt, " + name, f"exit {code}, terminateReason \"{words}\"" + ("; " + "; ".join(wrong) if wrong else ""), out)
-    # A run that ends before it has a result, here a file that is found infeasible while it is read (exit status 3), in two
-    # directories in which an earlier run has left SDPB's words for an optimum: both out.txt are empty afterwards, and a
-    # script that looks for those words finds them in neither.  A command line that is refused touches neither.
+    # A run that ends before it has a result (a file found infeasible while it is read, exit status 3) leaves both out.txt
+    # empty, where an earlier run had left SDPB's words for an optimum; a command line that is refused touches neither.
     one, two = os.path.join(work, "said_0_out"), os.path.join(work, "said_0_outDir")
     before = [read_file(os.path.join(d, "out.txt")) if os.path.exists(os.path.join(d, "out.txt")) else b"" for d in (one, two)]
     refused = pmp(tiny, ["--out", one, "--outDir", two, "--writeSolution", "y,q"])
@@ -6887,11 +7198,9 @@ def sdpb_folder():
          f"after a command line that is refused (exit {refused[0]}): {'as they were' if untouched else 'CHANGED'}", out)
 
     # ---- no out.txt has text after a run that did not write everything it was asked for ----
-    # A script reads the first line of an out.txt to learn how the run ended, in the directory of --out as in the folder of
-    # --outDir.  The folder is written first and the two files of --out after it, y.txt before out.txt, and whatever ends
-    # the run on the way leaves both out.txt empty: a folder that the program does not give for the file (exit status 1),
-    # a file that cannot be made, or one that is cut short (exit status 5).  Every directory of these cases starts with
-    # the out.txt that a solved run has left there, with SDPB's words for an optimum.
+    # The folder is written first and the two files of --out after it, y.txt before out.txt; whatever ends the run on the
+    # way (a folder that the program does not give for the file, exit status 1; a file that cannot be made, or is cut
+    # short, exit status 5) leaves both out.txt empty.  Every directory starts with the out.txt of a solved run.
     def last(name, both=True):
         """the directories of a case: that of --out and, with `both`, that of --outDir, each with the out.txt of a solved run"""
         dirs = [os.path.join(work, "last_%s_%s" % (name, kind)) for kind in (("out", "outDir") if both else ("out",))]
@@ -6924,10 +7233,9 @@ def sdpb_folder():
         case(ok, "no out.txt with text, " + name, f"exit {code}   expected 1 after the report; the out.txt of --out {said(state(os.path.join(one, 'out.txt')))}, "
              f"that of --outDir {said(state(os.path.join(two, 'out.txt')))}   expected both empty, and no y.txt of --out", out)
     # ---- a sample scaling that is not positive, in every run on a matrix file ----
-    # SDPB imposes the block times its sample scaling.  With a scaling that is negative or zero, or a key that cannot be
-    # read as a number, the file is for SDPB another problem than the one that was solved, and the run says so and ends
-    # with exit status 1 after its report: without --outDir, with --out alone (which then writes nothing) and with
-    # --eval-y.  A positive scaling changes nothing.
+    # SDPB imposes the block times its sample scaling: with a scaling that is negative, zero or no number the file is
+    # another problem for SDPB, and the run says so and ends with exit status 1 after its report, without --outDir, with
+    # --out alone (which then writes nothing) and with --eval-y.  A positive scaling changes nothing.
     said_of = "What this run reports is said of the blocks without that factor, and is not a result for the file as SDPB reads it."
     keyed = lambda name, key: write("sdpb_out_scaling_%s.json" % name, read_file(tiny).decode().replace(
         '{\n      "polynomials": [\n        [ [["3"]', '{\n      %s,\n      "polynomials": [\n        [ [["3"]' % key, 1))
@@ -6972,13 +7280,10 @@ def sdpb_folder():
         code, out = run(start + ["--quiet", "--threads", "2"] + ([] if preset else TEST_ARGS) + ["--out", one])
         ok = code == 5 and "result: " in out and os.path.join(one, "y.txt") + ": Is a directory\n" in out and "wrote " not in out and empty(one)
         case(ok, "no out.txt with text, --out alone and y.txt cannot be made: " + name, f"exit {code}   expected 5 after the report; out.txt {said(state(os.path.join(one, 'out.txt')))}   expected empty", out)
-    # A file that is cut short.  A limit on the size of a file makes a write fail as a full disk does: what fits is written
-    # and the rest is refused.  (The limit is that of the process, RLIMIT_FSIZE, with the signal that goes with it ignored;
-    # the report goes through a pipe, which has no such limit.)  Both runs are made at --prec 4096, where the file that
-    # the limit cuts is longer than two kilobytes, and no limit below two kilobytes is set: the limit must cut a file of the result and nothing else.  (The OpenMP
-    # runtime of some systems writes, when a program starts, a file of one kilobyte of its own into the temporary folder,
-    # named after the process; under a smaller limit that file stays empty and is left there, and a program that later
-    # gets the same process number stops on it.)
+    # A file that is cut short: a limit on the size of a file (RLIMIT_FSIZE, its signal ignored) makes a write fail as a
+    # full disk does.  No limit below two kilobytes is set (the runs are at --prec 4096, so the file that is cut is longer):
+    # the OpenMP runtime of some systems writes a file of one kilobyte of its own at the start, which a smaller limit
+    # leaves empty in the temporary folder, and a later program with the same process number stops on it.
     try:
         import resource
         import signal
@@ -7027,10 +7332,9 @@ def sdpb_folder():
         NOT_RUN.append("(2 cases on an out.txt that is cut short were not run: this system has no limit on the size of a file to set)")
 
     # ---- nor after a run that ends at its start because one of its two places cannot be prepared ----
-    # With --out and --outDir together the run prepares both places when it starts, and empties the out.txt of both, before
-    # it ends for either: a place that cannot be made or written to ends the run with exit status 5 before the file is
-    # read, and the out.txt that a solved run left in the other place is empty afterwards.  The file of these runs has no
-    # feasible point: the words of the earlier run would speak for another problem.
+    # With --out and --outDir together the run prepares both places when it starts and empties both out.txt before it
+    # ends for either (exit status 5 where a place cannot be made or written to).  The file has no feasible point: the
+    # words of an earlier run would speak for another problem.
     infeasible = ref_file("tiny_infeasible.json")
     blocker = write("sdpb_out_start_a_file", "not a directory\n")
 
@@ -7077,10 +7381,8 @@ def sdpb_folder():
                  f"{said(state(os.path.join(dirs[0], 'out.txt')))}, that of --outDir {said(state(os.path.join(dirs[1], 'out.txt')))}   expected both empty", out)
 
     # ---- nor in the folder of --outDir after a run on a native file ----
-    # No folder is written for a native file, and the run says so.  But the run names the folder: an out.txt with text that
-    # a run on a matrix file has left there is emptied when the run starts, whatever its end: a file without a feasible
-    # point (exit status 3), a file that is refused (exit status 1), a file that is solved (exit status 0, and the out.txt
-    # of --out is that of this run).  Nothing else is changed in the folder and nothing is made there.
+    # No folder is written for a native file, and the run says so; but an out.txt with text that a run on a matrix file
+    # left in the folder is emptied when the run starts, whatever its end, and nothing else is changed or made there.
     note = "NOTE: --outDir is for a matrix file (--pmp): nothing is written to '%s' for a native file. Use --out DIR, which writes out.txt and y.txt.\n"
     for name, text, want in (
             ("a file without a feasible point", "scone-cone-problem 2\nn 1\nobjective 0 1\nL -1 1\nL -1 -1\n", 3),
@@ -7121,10 +7423,9 @@ def sdpb_folder():
              f"the out.txt of --out {said(state(os.path.join(one, 'out.txt')))}   expected empty", out)
 
     # ---- the labels of an objectives file, as the start of the run reads them ----
-    # The out.txt in the folders of the labels are emptied before the problem is read.  The labels are read up to the first
-    # line whose label cannot name a folder (or that holds a control character): the folders of the labels after that line
-    # are not touched.  A line that is refused later for another reason, here a number that cannot be read, does not end
-    # that reading: the out.txt of every label of the file is emptied, also of the labels after that line.
+    # The out.txt in the folders of the labels are emptied before the problem is read, up to the first line whose label
+    # cannot name a folder (or holds a control character); a line refused later, for a number that cannot be read, does
+    # not end that reading.
     for name, second, said_line, emptied in (
             ("a number that cannot be read", "mid: 6 x 5", "line 2: 'x' is not a number (objective 'mid')", ("up", "mid", "last")),
             ("a label that cannot name a folder", "a/b: 6 -4 5", "line 2: the label 'a/b' cannot name a directory", ("up",))):
@@ -7142,11 +7443,9 @@ def sdpb_folder():
              f"   expected empty for {list(emptied)} and as it was for the others", out)
 
     # ---- an equality written as two opposite blocks, in a file whose normalisation is a unit vector ----
-    # The reader takes the two blocks for the equality they state and eliminates a variable with it (it does so only where
-    # the normalisation is a unit vector: the file "an equality as two opposite rows" above, with another one, is left as it
-    # stands).  The run is then solved, y.txt and z.txt hold all the variables of the file, c_minus_By all its blocks, and
-    # the two blocks of the pair get the multipliers that the equation of the eliminated variable asks for: of
-    # 3 - 5 y1 >= 0 and -6 + 10 y1 >= 0 the first has 1/5, as in the problem without the second, and the second has none.
+    # The reader takes the two blocks for the equality they state (only where the normalisation is a unit vector) and
+    # eliminates a variable with it: y.txt and z.txt hold all the variables of the file, c_minus_By all its blocks, and of
+    # 3 - 5 y1 >= 0 and -6 + 10 y1 >= 0 the binding one gets the multiplier that the eliminated variable asks for.
     text = read_file(ref_file("tiny_e1.json")).decode()
     pair = text.replace('{ "polynomials": [ [ [["3"], ["-5"], ["0"]] ] ] },', '{ "polynomials": [ [ [["3"], ["-5"], ["0"]] ] ] },\n    { "polynomials": [ [ [["-6"], ["10"], ["0"]] ] ] },', 1)
     flipped = pair.replace('"objective": ["1", "4", "4"]', '"objective": ["1", "-4", "4"]', 1)   # (maximise 1 - 4 y1 + 4 y2: the multiplier of the equality changes sign)
@@ -7257,10 +7556,13 @@ def sdpb_folder():
             case(False, name, f"exit {code}   expected 0 and the folder", out)
             continue
         names = sdpb_files(out_dir)
-        # (SDPB's folder was written with x,y,z,X,Y and only four of its files are kept with the tests: the files of the list y,z)
-        wrong = sdpb_layout(out_dir, strict, 768, bits == 768, only=["c_minus_By/c_minus_By.json", "iterations.json", "out.txt", "y.txt", "z.txt"])
+        # (SDPB's folder was written with x,y,z,X,Y and only four of its files are kept with the tests: the files of the
+        # list y,z.  A file of binary fractions printed whole can have fewer digits than SDPB's: the line names it.)
+        shorter = []
+        wrong = sdpb_layout(out_dir, strict, 768, bits == 768, only=["c_minus_By/c_minus_By.json", "iterations.json", "out.txt", "y.txt", "z.txt"], exact=shorter)
         ok = not wrong and len(sdpb_blocks(out_dir)) == nblocks and sdpb_table(os.path.join(out_dir, "z.txt"))[2] == ["1"] + sdpb_table(os.path.join(out_dir, "y.txt"))[2]
-        case(ok, name + ": files and layout", f"{names}; {nblocks} blocks; z.txt is 1 and the lines of y.txt" + ("; " + "; ".join(wrong) if wrong else ""), out)
+        case(ok, name + ": files and layout", f"{names}; {nblocks} blocks; z.txt is 1 and the lines of y.txt"
+             + ("; binary fractions printed whole, with fewer digits than SDPB's: " + ", ".join(shorter) if shorter else "") + ("; " + "; ".join(wrong) if wrong else ""), out)
         wrong, seen = sdpb_numbers(out_dir, strict)
         case(not wrong, name + ": numbers", "largest differences from SDPB's: " + seen + ("; " + "; ".join(wrong) if wrong else ""), out)
         mine_v = sdpb_verdicts(out_dir)
@@ -7285,12 +7587,10 @@ def sdpb_folder():
         case(ok, name + ": --eval-y with SDPB's y gives SDPB's c_minus_By", f"exit {code}; every entry agrees with SDPB's to {digits:.0f} digits or more   expected 180; z.txt is 1 and SDPB's y to 2^-766: {ok}", out)
         if len(labels) < 2 or nblocks > 900:
             continue
-        # The multipliers of a real file (the smallest of the three), from the files that are written.  They are complementary to
-        # the blocks to the gap, and they bound the objective at any other feasible point y*, here SDPB's:
+        # The multipliers of a real file, from the files that are written: complementary to the blocks to the gap, and a bound
+        # on the objective at any other feasible point y*, here SDPB's, since
         #     b.y* - b.y = r.(y* - y) + sum_j <L_j, M_j(y)> - sum_j <L_j, M_j(y*)>,   r_n = b_n + sum_j <L_j, dM_j/dy_n>,
-        # in which the last term is not positive and the first, the residual of the multiplier equation along y* - y, is what the
-        # certified gap allows for.  (r itself is small on the scales of the solver's variables, not on those of the file's: its
-        # largest component is reported, and nothing is asked of it.)
+        # where the last term is not positive and the first is what the certified gap allows for.
         out_dir = os.path.join(work, labels[0] + "_x")
         code, out = pmp(path, ["--gap", "1e-15", "--outDir", out_dir, "--writeSolution", "x,y"])
         ok = code == 0 and len([n for n in sdpb_files(out_dir) if n.startswith("x_")]) == nblocks

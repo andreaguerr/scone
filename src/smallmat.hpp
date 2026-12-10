@@ -1,9 +1,6 @@
-// Tiny dense linear algebra on d x d matrices (d = 1, 2, 4, 8, ...), generic in
-// the scalar type.  Matrices are row-major arrays; symmetric matrices travel
-// between routines in packed lower-triangular form:
-//   (0,0), (1,0), (1,1), (2,0), ...      index pk(i,j) = i(i+1)/2 + j, i >= j
-// and the inner product on packed vectors is the trace inner product
-//   <U, V> = sum_i U_ii V_ii + 2 sum_{i>j} U_ij V_ij.
+// Small dense linear algebra on d x d matrices, generic in the scalar type.  Matrices are row-major arrays; a
+// symmetric matrix is packed by the rows of its lower triangle, index pk(i, j) = i(i+1)/2 + j for i >= j, and ip()
+// is the trace inner product of two packed matrices, sum_i U_ii V_ii + 2 sum_{i>j} U_ij V_ij.
 #pragma once
 #include <cmath>
 #include "real.hpp"
@@ -152,7 +149,7 @@ template <class R> void jacobi(int d, R* A, R* w, R* V) {
   for (int i = 0; i < d; ++i) w[i] = A[i * d + i];
 }
 
-// smallest eigenvalue of a packed symmetric matrix (scratch: 2 d^2 + d)
+// smallest eigenvalue of a packed symmetric matrix (scratch: at least d^2 + d)
 template <class R> R min_eig(int d, const R* packed, R* scr) {
   R* F = scr;
   R* w = scr + d * d;
@@ -166,21 +163,10 @@ template <class R> R min_eig(int d, const R* packed, R* scr) {
   return mn;
 }
 
-// Is a symmetric matrix of Balls (packed, destroyed) positive semidefinite?
-//   +1  every matrix inside the balls is;   -1  none is;   0  the precision does not decide.
-//
-// min_eig cannot answer this for the final checks: the Jacobi sweeps stop relative to
-// the largest diagonal entry, so in a block whose entries differ by more than the
-// working precision (a wave near threshold next to one of order one) they return the
-// diagonal and miss a negative eigenvalue.  Here the matrix is eliminated with pivoting
-// on the diagonal, and the pivot is the entry that has kept the largest fraction of its
-// original value (the first such entry when several have): nothing changes when rows
-// and columns are rescaled (S -> D S D), and every block is judged on its own scale.
-// A step first looks for a diagonal entry that is certainly negative.  When no
-// certainly positive pivot is left, what remains is positive semidefinite only if it
-// vanishes; if it does not vanish exactly nothing can be said, unless a 2 x 2 minor is
-// certainly negative.
-// *pivot: the smallest pivot met, or the entry that decided, in the units of the matrix.
+// Is a symmetric matrix of Balls (packed, destroyed) positive semidefinite?  +1 every matrix inside the balls is,
+// -1 none is, 0 the precision does not decide.  *pivot: the smallest pivot met, or the entry that decided.
+// Not min_eig, whose Jacobi sweeps stop relative to the largest diagonal entry and can miss a negative eigenvalue.
+// The pivot is the entry that has kept the largest fraction of its diagonal value, so S -> D S D changes nothing.
 inline int psd_sign(int d, Ball* A, Mp* pivot) {
   std::vector<Mp> first(d);   // the original diagonal: the scale of each row
   std::vector<char> gone(d, 0);

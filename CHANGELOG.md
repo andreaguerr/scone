@@ -1,5 +1,80 @@
 # Changelog
 
+## 0.1.1 (2026-12-10)
+
+What this version changes against version 0.1.0:
+
+- **A matrix file is read over all its rows.** `--metric` applies to matrix files
+  (`--pmp`) as well, and its default, `all`, is the default for both kinds of file. On a
+  matrix file whose reader takes some of its blocks for bounding (blocks that bound the
+  unknowns, as unitarity discs do) and not all of them, the inner product of the change
+  of variables is taken over all rows: the bounding blocks enter it in the frame in which
+  they bound the unknowns, every other block with its own rows. The exact products modulo
+  primes, which 0.1.0 could not use on such a file, then compute its change of variables
+  where the scales of the file lie within 2^40 of each other. The line `preconditioning`
+  of the report says so: `metric from all ... rows (--metric all: ...)` (`docs/OPTIONS.md`,
+  `docs/OUTPUT.md`).
+- **`--metric unitarity` is version 0.1.0.** It reads a matrix file as 0.1.0 read every
+  one, over the rows of the bounding blocks alone. On every call of the tests of 0.1.0 that
+  names a matrix file, 0.1.0 and this version with `--metric unitarity` gave the same
+  output and the same files, but for the version that a report names and what is measured
+  at run time. A native file, and a matrix file whose reader takes no block or every block for
+  bounding, is read as in 0.1.0 under either value.
+- **A second run behind the default.** Nothing tells in advance whether the inner product
+  over all rows serves a given file as well as the one over the bounding blocks, and on
+  one hand-made file of the tests it does not: 0.1.0 certifies that file, and the reading
+  over all rows does not, at 768 bits and at 1024. So a run under the default on a matrix
+  file with blocks of both kinds that does not end with a certificate is made a second
+  time, from the start, as the same command line runs with `--metric unitarity`, and
+  0.1.0's own second attempt follows it where 0.1.0 makes one. A NOTE that begins
+  `NOTE: the run above read this file with its inner product over all rows (--metric all)`
+  stands between the first report and the output of the second run, and everything below
+  it is the output of the run under `--metric unitarity`: its reports, its exit status and
+  its files. Under the rule of the certificate, and with input files that can be read
+  again, such a run therefore ends either with the certificate of the default or exactly
+  as 0.1.0 ends it; the file above ends certified, by the second run (`docs/SDPB.md`, "A
+  second attempt on a matrix file", says where this does not hold).
+- **What the second run costs.** A run that the default does not certify on such a file
+  is solved twice, and three times, with three reports, where 0.1.0 makes its own second
+  attempt: so is a matrix file of that kind that has no solution. The second run is made
+  also after a certificate that is short of the gap, and with `--objectives` where some
+  objectives were certified and others were not: its results then replace those of the
+  first run. It is not made where the exit status 1 is that of the writer of SDPB's
+  output folder, which cannot be given for the file (a sample scaling that is not
+  positive, a bilinear basis with `X` or `Y` asked): the run ends there with exit status
+  1 and nothing written, as 0.1.0 ends it, but with the report of the first run.
+- **Files whose scales lie more than 2^40 apart.** On such a matrix file with blocks of
+  both kinds the exact products are computed, their result is discarded, the file is
+  read a second time, and Gram-Schmidt computes the change of variables over all rows;
+  the exact products of such a file are not kept beyond 2^40, as those of a native file
+  can be (`docs/HOW_IT_WORKS.md`, section 2). A run of this kind can take longer than in
+  0.1.0, which ran Gram-Schmidt over the rows of the bounding blocks alone; it has also
+  certified files that 0.1.0 does not certify.
+- **The digits of y in SDPB's folder.** Where the exact products compute the change of
+  variables, which on a matrix file with blocks of both kinds is now the default, the y
+  that the program holds is a binary number of fewer bits than `--prec`, and it is
+  written exactly as it is held. In most runs of the tests, where the iteration ends in
+  double-double at the default `--prec` of 768 bits, it has about 180 bits (about 54
+  decimal digits of precision), which take about 180 decimal digits to write out:
+  `y.txt` and `z.txt` of the folder of `--outDir`, whose notation drops the zeros at the
+  end of a number as SDPB's does, then hold about 180 digits where 0.1.0 wrote about 232
+  for such a file, and so do the entries of `c_minus_By` where the numbers of the file
+  are binary fractions. Where the iteration goes on to a wider entry of `--work`, the
+  digits go on further (`docs/OUTPUT.md`, "The folder of `--outDir DIR`"). The `y.txt`
+  of `--out` keeps its number of digits, the last of them zeros. This y agrees with the
+  y of 0.1.0 to the digits that the gap fixes (`docs/SDPB.md`, "The solution y"): in
+  the runs of the tests at a gap of 1e-15, relative to its largest component, to about
+  15 digits on a file of 2 unknowns and to about 8, the square root of the gap, on a
+  file of 13. The digits beyond them come from another change of variables.
+- **`--gap-rule distance`**, a rule kept for comparisons, rests on an estimate on a
+  matrix file with blocks of both kinds under the default: the program has no bound on
+  the diameter of its feasible set in the variables of an inner product over all rows.
+  `--metric unitarity` gives the diameter that 0.1.0 gave.
+- **The comments of the source** were shortened. What they told of the history of the
+  code is gone, and what a user needs from them is in `docs/`. No line of code changed:
+  built with the same compiler and flags (GCC 11.4 on Linux), the program is the same,
+  byte for byte.
+
 ## 0.1.0 (2026-12-05)
 
 The first public version. What it contains:

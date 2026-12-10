@@ -80,8 +80,8 @@ The command
 solves it. The exact maximum is 13/5, at y = (4/5, 2/5, 3/5, 13/5). With the default gap
 of 1e-12 the report ends with the two bounds
 
-    bound: b.y                         = 2.599999999999103981654908774515202599887e+00
-    upper bound on the optimum         = 2.600000000000481272622984190258033887190e+00
+    bound: b.y                         = 2.599999999999103981654908728356749644384e+00
+    upper bound on the optimum         = 2.600000000000481272622984212083933186451e+00
 
 and `out/y.txt` holds the four components of y (`docs/OUTPUT.md`). The digits beyond
 the gap differ from one machine to the next.
@@ -212,9 +212,11 @@ file and the line.
   lie between 1 and 64.
 - A number is an optional sign, digits with an optional point (at least one digit) and an
   optional exponent `e` or `E` with its own optional sign: `-0.5`, `3`, `+1`, `1.`, `.5`,
-  `1.25e-170`. It may have any number of digits. A number that is not zero must lie
-  between 1e-100000000 and 1e+100000000 in size. A fraction `1/3`, Mathematica's
-  `1.5*^-5`, `inf`, `nan` and any other text are errors.
+  `1.25e-170`. It may have any number of digits. A number that is not zero, written as
+  d.ddd x 10^E with a first digit d other than 0, needs E between -100000000 and
+  100000000: the solver squares what it reads, and the squares must stay within the
+  range of its arithmetic, about 1e-323228496 to 1e+323228496. A fraction `1/3`,
+  Mathematica's `1.5*^-5`, `inf`, `nan` and any other text are errors.
 - `r > 0` in `D`. The diagonal entries of `H` have zero imaginary parts.
 - Every unknown must appear in a constraint, and at least one inequality must depend
   on y.
@@ -237,6 +239,10 @@ The messages, for a file `p.cone` whose line 4 is the record at fault:
 | a number such as `1e100000001` | `p.cone, line 4: a number outside the range of this program: ...` |
 | an unknown that is in no inequality | `variable 3 of the file (counting from 1): no inequality constraint depends on it. Every variable must appear in a constraint.` |
 | no inequality at all, or none once the equalities are used | `p.cone: no inequality constraint depends on y: nothing bounds the objective` |
+
+In a message, a byte that cannot be printed (a minus sign or a blank that is not ASCII, a
+NUL, a carriage return inside a line) is shown as `\x` and its code, and a long word is
+cut.
 
 A file whose first line is `scone-cone-problem 1`, the version before this one, may hold
 `U` and `L` records only, and is otherwise read in the same way; another record in it
@@ -286,8 +292,8 @@ the same. Three special cases:
 and a file made from an SDPB input writes `c + a.y = 0` as the two records
 `c + a.y >= 0` and `-(c + a.y) >= 0`, possibly with a positive factor between them:
 `L 0 1 -1` and `L 0 -2 2` both say y1 = y2. The reader finds such pairs of `L` records
-(and of `P 1` or `H 1` records, and pairs of opposite matrices of the same kind and
-size), exactly, and the report says which lines they are: `1 pair of opposite
+(and of `P 1` or `H 1` records, and pairs of opposite `P` or `H` matrices of the same
+kind and size), exactly, and the report says which lines they are: `1 pair of opposite
 inequalities is read as an equality, c + a.y >= 0 and -(c + a.y) >= 0 as c + a.y = 0:
 lines 5 and 6`. If the two rows are opposite up to a constant of the wrong sign, as in
 `L 0 1 -1` and `L -1 -2 2`, no y satisfies both and the run ends as infeasible (exit
@@ -396,8 +402,11 @@ linear row divided by its largest coefficient, as inputs for SDPB often have it,
 solved as well.
 
 - An amplitude near threshold can be as small as it is: `S = 1 + i T` with T of size
-  1e-170 keeps its slack, because the constants `r - Re s_0` and their like are formed
-  exactly before anything is rounded.
+  1e-170 keeps its slack, and so does a fixed part s_0 = 1 - 1e-340 next to r = 1,
+  because the constants `r - Re s_0` and their like, in `D`, `Q` and on the diagonal of
+  `C`, are formed exactly before anything is rounded, by the reader and by the final
+  check alike (by the final check in `Q` when its coefficients too can be summed
+  exactly).
 - A factor common to the whole file does no harm: a file written throughout at 1e155 or
   at 1e-300 is solved like the same file at scale one.
 - What is not handled is a direction that only a constraint written at a scale far from
@@ -517,8 +526,11 @@ and with SDPB 3.1.0 `pmp2sdp` converts it and `sdpb` then stops with a failed as
 Matrix files are a path for comparison and for existing pipelines. The native format
 states more (equalities, discs with their two rows, coupled channels), lets the reader
 decide more exactly, and takes the faster of the two ways to compute the change of
-variables (`docs/HOW_IT_WORKS.md`, section 2); `docs/SDPB.md`, "From a matrix file to the
-native format", has the rules to go from one to the other.
+variables in more cases: a matrix file with blocks of both kinds takes it, under the
+default, only where the scales of the file lie within 2^40 of each other, and a native
+file can keep it beyond, up to a limit that its run measures (`docs/HOW_IT_WORKS.md`,
+section 2; `docs/SDPB.md`, "Speed"). `docs/SDPB.md`, "From a matrix file to the native
+format", has the rules to go from one to the other.
 
 ## Two more files that scone reads
 
@@ -526,7 +538,7 @@ native format", has the rules to go from one to the other.
 numbers of an objective as the problem file has them, separated by blanks or tabs. For a
 native file these are n + 1 numbers, the n coefficients and the constant; for a matrix
 file, one number for each variable of the file, N + 1 in all. Lines without a label are
-called `obj0`, `obj1`, ..., counted from 0 over all lines. No two labels may be the
+called `obj0`, `obj1`, ..., counted from 0 over all objectives. No two labels may be the
 same, also not up to the case of their letters, and a label has no `/`. The objective of
 the problem file itself is then not solved. Example, for a native file with n = 2:
 

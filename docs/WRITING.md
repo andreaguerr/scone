@@ -100,8 +100,8 @@ equal diagonal quarters and an antisymmetric lower left quarter B, number by num
   2.5e155 - 1e155 y1 >= 0, scone certifies sqrt 2 from the matrix file and refuses the
   converted file ("... in comparable units"); with `--metric unitarity` it certifies sqrt 2
   from the converted file too.
-- **Both inputs.** Of the nineteen small matrix files of the package, eleven are certified
-  from both with intervals that agree; two are certified, and one is proved infeasible,
+- **Both inputs.** Of the nineteen small matrix files of the package, twelve are certified
+  from both with intervals that agree; one is certified, and one is proved infeasible,
   from the converted file only; five are solved from neither at the default precision:
   with `--prec 900` the five converted files are certified, and so are the five matrix files.
 

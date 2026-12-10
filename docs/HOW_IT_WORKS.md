@@ -34,17 +34,22 @@ complex number that a disc bounds: 1 + i g.y for `U`, s_0 + s.y for `D`, with ra
 | `H d` | [[Re M, -Im M], [Im M, Re M]] | 2d x 2d |
 | `C k` | 1 + [[Re S, Im S], [Im S, -Re S]], with S the k x k matrix of the record | 2k x 2k |
 
-Unitarity, `U`, is 2 Im T >= |T|^2 for the amplitude T = g.y. It is carried in the
-coordinates (2 - u, w, u) with u = Im T and w = Re T, in which a small slack is a small
-number, and rescaled so that u and w are of order one whatever the size of the
-amplitude. A partial wave of high spin near threshold can be as small as 1e-170 and
-keeps all of its digits.
+As S is symmetric, the matrix of `C` has the eigenvalues 1 + s and 1 - s for every
+singular value s of S: it is positive semidefinite exactly when no s exceeds 1.
+
+Unitarity, `U`, is 2 Im T >= |T|^2 for the amplitude T = g.y, that is (2 - u) u >= w^2
+with u = Im T and w = Re T: a rotated second-order cone in three dimensions. It is
+carried in the coordinates (2 - u, w, u), in which a small slack is a small number, and
+rescaled so that u and w are of order one whatever the size of the amplitude. A partial
+wave of high spin near threshold can be as small as 1e-170 and keeps all of its digits.
 
 The numbers of the file are decimal strings, that is exact fractions, and what the
 reader decides before the solve it decides on those fractions: it eliminates the
 equalities, reads two opposite inequalities as the equality they state, drops a record
 that says nothing about y, and ends the run with exit status 3 where the file
-contradicts itself. The head of the report names every such step with its lines
+contradicts itself. Fractions are computed only where they are needed: an ordinary
+record is settled at no cost by a first look at the rounded numbers, each with a bound
+on its error. The head of the report names every such step with its lines
 (`docs/FORMAT.md`; `docs/LIMITS.md`, "What the reader does to the file"). The solver
 then works on rounded numbers at `--prec` bits, and the reader hands on, for every
 number that it has touched, a bound on what the rounded number can differ from the
@@ -92,20 +97,21 @@ constraints of the file are written at scales that the exact products can carry.
 2^40 between the scales of the file they always can. Beyond that scone looks at the
 result that it has computed, in a run with the default rule of the gap, a `--gap` of
 1e-30 or larger, no `--eval-y`, and input files that can be read a second time (see "A
-second attempt" below): it checks that the entries of R^-1 that the zeros of the rows
-show to be zero in exact arithmetic came out zero, and then measures, with one product
-of the new rows with themselves in double-double, how far their columns are from
-orthonormal. The measure gives the limit of this run (2^66 to 2^68 in the runs seen). A
-file whose scales lie within that
-limit keeps the exact products. A file beyond it is read a second time, and the exact
-products are computed again with 120 bits after the binary point of R^-1 in the place
-of 72, checked and measured again (a limit near 2^91 in the runs seen), and kept if that limit holds the
-scales. A scale that the whole file shows, a file written as a whole at 1e155, is
-compared with 2^40 in every case. Otherwise the second way is used; it also takes over
-when the first cannot certify its result, which happens when the cancellation is deeper
-than the routine was built for, about 2^490. The line under `preconditioning` in the
-report says why, and what was measured. No verdict depends on the choice: the y that is
-written is checked against the file either way.
+second attempt" below), on any file but a matrix file with blocks of both kinds read
+under `--metric all` (below), whose exact products are kept within 2^40 only: it checks
+that the entries of R^-1 that the zeros of the rows show to be zero in exact arithmetic
+came out zero, and then measures, with one product of the new rows with themselves in
+double-double, how far their columns are from orthonormal. The measure gives the limit
+of this run (2^66 to 2^68 in the runs seen). A file whose scales lie within that limit
+keeps the exact products. A file beyond it is read a second time, and the exact products
+are computed again with 120 bits after the binary point of R^-1 in the place of 72,
+checked and measured again (a limit near 2^91 in the runs seen), and kept if that limit
+holds the scales. A scale that the whole file shows, a file written as a whole at 1e155,
+is compared with 2^40 in every case. Otherwise the second way is used; it also takes
+over when the first cannot certify its result, which happens when the cancellation is
+deeper than the routine was built for, about 2^490. The line under `preconditioning` in
+the report says why, and what was measured. No verdict depends on the choice: the y that
+is written is checked against the file either way.
 
 **A second attempt.** Exact products that were kept beyond 2^40 are as valid as any:
 the routine has checked the same two things about them, and the certificate decides as
@@ -117,7 +123,7 @@ result where the second way has one. So if a run that kept them ends with exit s
 only within 2^40, and the report holds both attempts: a line that begins `NOTE: the run
 above kept the exact products` stands between them and says that everything below it
 is the second attempt. The exit status and the output files are those of the second
-attempt. A run is made at most twice. A first attempt that kept them makes no larger
+attempt. Such a run is made at most twice. A first attempt that kept them makes no larger
 start (section 3): that is left to the second attempt. Because the second attempt reads
 the files of the command line again, a run whose problem file or `--objectives` file is
 a pipe keeps the exact products within 2^40 only. So does a file named as the standard
@@ -127,11 +133,21 @@ not. If a file of the command line is gone, or is no longer a regular file, by t
 the report of the first attempt and one line on the standard error that names the file
 and `--ortho gs`, which computes the change of variables as the second attempt would.
 
-The inner product is the sum over all constraint rows in the units of the file
-(`--metric all`, the default for the native format), or over the rows of the records
-that bound the size of an amplitude (`--metric unitarity`, and always for a matrix file
-that has blocks of both kinds). After the change of variables every block is brought to
-unit size, and if all constraints show one common scale, that scale is divided out.
+The inner product is the sum over all constraint rows (`--metric all`, the default for
+both kinds of file), or over the rows of the records that bound the size of an amplitude
+(`--metric unitarity`). A native file enters it in its own units. The reader of a matrix
+file takes some of its blocks for bounding, those that bound the unknowns as a unitarity
+disc does: under `--metric all` these enter the sum in the frame in which they bound the
+unknowns, and every other block with its own rows; under `--metric unitarity` the sum is
+over the rows of the bounding blocks alone, as version 0.1.0 took it for every matrix
+file. On a matrix file that has blocks of both kinds, the inner product over all rows is
+what lets the exact products compute the change of variables; a run on such a file that
+does not end with a certificate is made again as under `--metric unitarity`
+(`docs/SDPB.md`, "A second attempt on a matrix file"), and its exact products are kept
+within 2^40 only, so that the run that follows it is always that one and never the
+second attempt of exact products kept beyond 2^40 ("A second attempt", above). After the
+change of variables every block is brought to unit size, and if all constraints show one
+common scale, that scale is divided out.
 
 `--ortho` is not `--qr`. The first is about this one change of variables; the second
 (section 5) is about a factorisation inside the iterations.
@@ -191,8 +207,9 @@ the starting slack 1 again; an objective that follows one whose result came from
 larger start begins with what that start left for it (the deepest feasible point of the
 run, what the entries of `--work` keep), as after any other path. No larger start is
 made under `--gap-rule distance`, nor in a first attempt that kept the exact products
-beyond 2^40 (section 2). On a matrix file that gets a second attempt (`docs/SDPB.md`),
-all of this happens in each attempt by itself.
+beyond 2^40 (section 2). On a matrix file that is run a second or a third time
+(`docs/SDPB.md`, "A second attempt on a matrix file"), all of this happens in each run
+by itself.
 
 Two things can stop the centring for a reason that no precision changes, and both are
 decided in exact fractions on the numbers of the file. If some constraints can hold

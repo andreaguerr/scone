@@ -1,27 +1,7 @@
-// Reader for SDPB "polynomial matrix program" JSON files of degree zero
-// (every matrix entry is a constant: the form S-matrix bootstrap problems take
-// once the unitarity/positivity constraints are sampled on a grid), and the
-// two high-precision preprocessing steps that turn it into the solver's form:
-//
-//   maximize  b.y   subject to   C_j + sum_k y_k M_jk  >= 0   (d_j x d_j, PSD)
-//
-// (1) Block reduction.  Each block's dependence on y is written
-//         svec(sum_k y_k M_jk) = B_j (Abar_j y),
-//     Abar_j: r_j x n,  B_j: p_j x r_j with orthonormal columns in the trace
-//     inner product, p_j = d_j(d_j+1)/2.  r_j is the number of independent
-//     amplitude components the block really depends on: a single-channel
-//     unitarity block is a 2x2 matrix (p = 3) but depends only on Re f and
-//     Im f (r = 2).  The Schur complement is built from the r_j rows only.
-//
-// (2) Preconditioning.  The stacked rows Abar (m x n) are orthonormalised in
-//     high precision, Abar = Q Rp.  In the variables yt = Rp y the constraint
-//     matrix is Q: the huge cancellations of the original basis (coefficients
-//     ~1e50-1e74) are gone, and the iterations can run at low precision.
-//     Two routes compute it (precondition() below): exact integer products modulo
-//     primes (src/ortho_modular.hpp), which give Q and Rp^-1, when the inner product
-//     is over all rows; modified Gram-Schmidt, which gives Q and Rp, otherwise,
-//     whenever the first cannot certify its result, and for a file whose constraints
-//     are written at scales too far apart for the first.
+// SDPB matrix files of degree zero (every entry a constant): the reader (read_blocks) and the final check of a solution
+// against the file (verify).  For both kinds of input: the problem in high precision (HiProblem), each block
+// C_j + sum_k y_k M_jk >= 0 held as svec(sum_k y_k M_jk) = B_j (G_j Abar_j y), and the change of variables
+// yt = Rp y with Abar = Q Rp that brings it to the solver's form (precondition).
 #pragma once
 #include <fcntl.h>
 #include <omp.h>
@@ -43,30 +23,26 @@
 #include "real.hpp"
 #include "smallmat.hpp"
 #include "ortho_modular.hpp"
-#include "syrk_tiles.hpp"   // [keep-beyond] the blocked product in double-double, for pmp::row_mixing
+#include "syrk_tiles.hpp"
 
-// A record of a native file whose matrix vanishes on some directions for every y (for
-// every y that satisfies the equalities, if `by_equalities`): a closed channel, a block
-// padded with zeros, an inequality that repeats an equality.  The reader removes those
-// directions (src/cone.hpp) and leaves this description for the final check, which
-// verifies it at the y that is written instead of taking it on trust.
+// A record, or a 1 x 1 block of a matrix file, that vanishes on some directions for every y (for every y that
+// satisfies the equalities, if by_equalities).  The reader drops those directions; the final check verifies this at
+// the y that it is given.
 struct OnBoundary {
-  long line = 0;                // index of the record's first line
-  bool by_equalities = false;   // the directions are there only where the equalities hold
+  long line = 0;                // index of the record's first line; for a matrix file, the number of the block
+  bool by_equalities = false;
   std::vector<int> keep;        // indices of the record's matrix that the solver keeps, increasing
   // For every other index j, increasing, one coefficient per kept index i:
   // e_j - sum_i null[.] e_i is a direction on which the matrix vanishes.
   std::vector<Mp> null;
 };
 
-// The signature of a record, for the search of pairs of opposite inequalities (src/cone.hpp, "two opposite records: an
-// equality"): the signs and the zeros of its numbers, in their order, relative to the sign of the first that is not
-// zero, which is its side.  Two records of which one is a negative multiple of the other have the same signature and
-// opposite sides, exactly: a number of a file is stored as zero only if it is zero, and its sign is its sign.  It is
-// taken from the numbers as they are read, by both readers.
+// The signature of a record, for the search of opposite pairs: a hash of the signs and zeros of its numbers relative
+// to the first nonzero one, whose sign is its side.  A record and a negative multiple of it get one value and
+// opposite sides.
 struct Signature {
-  unsigned long long plus, minus;   // what it is if the first number that is not zero is positive, and if it is negative
-  int side = 0;                     // the sign of that number; 0: every number is zero so far
+  unsigned long long plus, minus;
+  int side = 0;
   explicit Signature(unsigned long long seed) : plus(seed), minus(seed) {}
   void add(const Mp& x) {
     const int s = mpfr_zero_p(x.v) ? 0 : (mpfr_sgn(x.v) > 0 ? 1 : -1);
@@ -79,115 +55,39 @@ struct Signature {
   unsigned long long value() const { return side > 0 ? plus : minus; }
 };
 
-// The sizes of the numbers that precondition() hands to the iteration.
-//
-// After the change of variables every block is brought to unit size: each diagonal entry,
-// as a function of the new variables, has size one, the larger of its constant and of its
-// row.  What that leaves open is how the constants of a block stand to its rows, the ratio
-//     t = (largest constant of the block) / (largest row of the block).
-//   t >> 1 in every block   the rows are small everywhere: the feasible set is far larger
-//                           than one unit of the new variables, and the Schur complement
-//                           of the rows, of size t^-2, leaves the range of a double at
-//                           t ~ 1e154;
-//   t << 1 in every block   the constants are small everywhere: the feasible set is far
-//                           smaller than the unit by which the starting point is shifted
-//                           into the cone, and the iteration does not get there.
-// Both happen when every number of a file is written at a scale of 1e155, or of 1e-300:
-// the new variables are y times the size of the rows, and the constants have that size
-// too.  One factor for all the variables repairs both and changes no ratio between two
-// constraints: the variables are divided by 2^shift, in MPFR, and the blocks are brought
-// to unit size again.  (A scale per record would be something else: it would change the
-// metric of the change of variables, which is made of the rows in the units of the file.)
-//
-// When, and by how much.
-//   - Every block has t < 2^-64: by the largest t.
-//   - Every block that shows a scale shows one above 2^64: by the smallest of them.
-// In both cases all the constraints agree that a scale is there, and after the division
-// no constant has fallen below the row it stands next to (first case: no row below its
-// constant): an ordinary problem cannot be made worse.
-//
-// The scale that a block shows is the largest factor sigma by which the variables can be
-// divided before one of its rows outgrows what it stands next to.  Divide by sigma and
-// bring the block to unit size again: a diagonal entry with constant c and row r has the
-// size max(c, sigma r), and an off-diagonal entry is measured against the square roots of
-// its two diagonal entries, which bound it (|s_ik|^2 <= s_ii s_kk).  So sigma must leave
-//     sigma r_ii <= c_ii                on a diagonal entry that has a constant and a row,
-//     sigma r_ik <= sqrt(c_ii c_kk)     off the diagonal, between two entries with constants,
-//     sigma r_ik^2 <= c_ii r_kk         between an entry with a constant and one without,
-// and nothing ties two entries without constants: they are homogeneous, and so is the
-// entry between them.  A block without constants (a row through the origin) shows no
-// scale: it is the same constraint in any units.  t is not this measure: a unitarity block
-// has t = 1 whatever the size of its amplitude, because its entry Im g.y has no constant
-// and is of size one by its row alone.  The scale it shows is the smaller of 2 / |Im g|,
-// where 2 - Im g.y vanishes, and 2 |Im g| / |Re g|^2, the size of y at which |g.y|^2 meets
-// 2 Im g.y: of order one for an amplitude of order one, and for one near threshold.  On
-// S-matrix bootstrap files the smallest scale was found at 2^-5 or 2^-6 (2^-33 and 2^-46
-// in the variables of two large matrix files): nothing is touched there.
-// Every r above is the size of a row over all the new variables, which no rotation of
-// these variables alters: the rule does not depend on the axes that the change of
-// variables happened to choose.  (A rule that asks, for a file with unitarity
-// records, for a weak COLUMN of the rows (a direction seen only by rows below 2^-64 that
-// is also a coordinate axis) does depend on them: next to a disc written at 1e300 it finds the scale with
-// the record 'U 1 0 0 1' and not with 'U 0.3 0.4 -0.2 0.5'; and three unitarity records
-// next to rows through the origin written at 1e50, where no direction is weak, are left
-// to an iteration that has to travel 1e50 units.)
-//
-// What one factor cannot repair is a file whose records are at scales too far apart: a
-// direction that is seen only by rows 1e-160 of their constants, next to blocks with
-// t ~ 1.  That is found here (weak, strong, loose) and reported by the driver, with the
-// record, instead of being left to fail in the iteration.  These are sizes of columns,
-// which is what the exponents of the iteration's doubles are about; they do depend on the
-// axes.  `loose` is `weak` for the entries that a constant bounds.  A row through the origin
-// sees a direction at unit size and bounds nothing: with y1 >= 0 at scale one next to
-// 2e170 - 1e170 y1 >= 0 no column is weak, yet the one constraint that says where y1 ends
-// has rows whose squares are below the smallest double.  The iteration did not see it, and
-// neither that the objective grew along it: it stopped at y1 = 0 and reported "optimal".
+// The sizes of the numbers that precondition() hands to the iteration, as floor(log2), with their blocks.
+// t = (largest constant of a block) / (largest row of the block).  The scale that a block shows is the largest
+// sigma with sigma r_ii <= c_ii, sigma r_ik <= sqrt(c_ii c_kk), and sigma r_ik^2 <= c_ii r_kk where only c_ii is there
+// (c: the constants; r: the sizes of the entries as functions of the new variables, where they have rows).  A scale
+// common to all blocks is divided out (shift); weak, strong and loose show constraints too far apart for one common
+// factor (out_of_range()).
 struct Scales {
-  long shift = 0;               // the new variables were divided by 2^shift
-  bool have = false;            // some block has both a constant and a row: lo and hi exist
+  long shift = 0;               // the new variables were divided by 2^shift, a scale that all blocks agree on
+  bool have = false;            // lo and hi exist: some block has both a constant and a row
   long lo = 0, hi = 0;          // floor(log2 t) of the smallest and of the largest t (after the shift)
   long lo_block = -1, hi_block = -1;
-  // The smallest of the scales that the blocks show (floor(log2), after the shift) and the
-  // block that shows it; shown = false if no block shows one.
+  // the smallest scale that a block shows (floor(log2), after the shift) and its block; shown: some block shows one
   bool shown = false;
   long scale = 0, scale_block = -1;
-  // Of the rows as the iteration gets them: the column whose largest entry is smallest
-  // (floor(log2) of that entry, and the block that holds it), and the largest entry of all.
+  // weak: floor(log2) of the largest entry of the column where that is smallest; strong: of the largest entry
   long weak = 0, weak_block = -1, strong = 0, strong_block = -1;
-  // The column that the constraints with constants bound least.  An entry of a block bounds the
-  // variables when a constant stands on its diagonal, or on one of the two diagonal entries
-  // it lies between: with the weight r / c of its row for the first, r / sqrt(c_ii c_kk) between
-  // two constants, r^2 / c next to one constant (there |s_ik|^2 <= s_ii s_kk is a parabola).
-  // loose: floor(log2) of the largest such weight in the column where it is smallest, estimated
-  // from the exponents (the variables can run to 2^-loose there); loose_block: its block.
+  // loose: floor(log2) of the largest weight with which a constant bounds the column where that is smallest (weights
+  // r / c on a diagonal, r / sqrt(c_ii c_kk) between two constants, r^2 / c next to one, from exponents); its block
   long loose = 0, loose_block = -1;
   static constexpr long AGREE = 64;   // the margin, in bits, by which all blocks must agree on a scale
-  // How far apart, in bits, the scales of a file may lie for the change of variables by exact
-  // products to be kept (see "which route computes the change of variables" below).
+  // how far apart, in bits, the scales of a file may lie for the exact products to be kept (far_apart)
   static constexpr long FAST = 40;
-  // The squares of these numbers, and the inverses of the squares, must be doubles: with a
-  // margin for the sums and products the iteration forms of them, 2^-480 to 2^480.
+  // the squares of the sizes and their inverses must be doubles, with a margin for the sums of the iteration
   static constexpr long RANGE = 480;
-  // For loose the limit is where the squares stop being normal doubles, 2^-1022, without the
-  // margin: the column is of unit size through another row.  Measured on small files whose
-  // far constraint is written at 1eK (README, "Limits"): up to K = 153 (2^-510) such a file
-  // is solved or not as it is without this measure, and some are solved correctly
-  // there; from 154 on none converged, and from 162 on, where the squares are zero, two of
-  // them ended "optimal" with a wrong bound.
+  // loose: 2^-LOOSEST squared is the smallest normal double; no margin, the column has unit size through another row
   static constexpr long LOOSEST = 511;
   bool out_of_range() const { return (weak_block >= 0 && (weak < -RANGE || strong > RANGE)) || (loose_block >= 0 && loose < -LOOSEST); }
-  // How far, in the solver's variables, the feasible set can extend along the direction that the constraints
-  // with constants bound least: 2^-loose, and 1 when they bound every direction at unit weight or more, or when
-  // no constraint has a constant.  The driver takes it for a distance to which the optimum may lie from a point
-  // that no centring has placed (the residual term of the gap of a generic start).  Like loose it is an estimate
-  // from the exponents of the columns, and depends on the axes: a lower bound on an honest distance, not a
-  // bound on the feasible set.
+  // An estimate, from exponents, of how far the feasible set extends in the solver's variables along the direction
+  // bounded least: 2^-loose, or 1.  It depends on the axes: not a bound on the feasible set.
   double reach() const { return loose_block >= 0 && loose < 0 ? std::ldexp(1.0, (int)std::min<long>(-loose, 1023)) : 1.0; }
 };
 
-// The scales of a file lie more than 2^Scales::FAST apart: which of the measures of Scales
-// shows it, on which block, and by how many bits; and, if there is one, the measure at the
-// other end.  For the report (the driver turns it into a sentence).
+// What far_apart() finds: the measure of Scales that stands too far, its block and bits; `other`: the opposite end.
 struct Apart {
   enum What {
     nothing,
@@ -217,41 +117,27 @@ struct HiProblem {
   std::vector<int> d, r;
   std::vector<long> offR, offS, offB;
   std::vector<Mp> Q;    // m x n, column-major.  Abar before precondition(), Q after
-  // The change of variables yt = Rp y, with Abar = Q Rp and Rp upper triangular.  precondition()
-  // leaves ONE of two triangular matrices, `basis` says which, and the other vector stays empty:
-  //   Basis::R   Rp            modified Gram-Schmidt
-  //   Basis::T   Tp = Rp^-1    exact modular products (src/ortho_modular.hpp): Q = Abar Tp
-  // Neither is ever inverted to get the other (slow at this precision, and it loses digits).
-  // Nothing reads them but four functions, pmp::to_solver, pmp::to_file, pmp::objective_to_solver
-  // and pmp::rescale_solver_variables (and the hash that SCONE_ORTHO_HASH=1 prints).
+  // yt = Rp y with Abar = Q Rp.  precondition() keeps Rp (Basis::R, Gram-Schmidt) or Tp = Rp^-1 (Basis::T, the exact
+  // products), never both, and never inverts one to get the other (slow at this precision, and it loses digits).
   enum class Basis { none, R, T };
   Basis basis = Basis::none;
   std::vector<Mp> Rp;   // n x n upper triangular, row-major
   std::vector<Mp> Tp;   // n x n upper triangular, row-major
-  // How the change of variables was computed, for the report (set by precondition()).
   struct Ortho {
     bool fast = false;         // the exact modular products ran and certified their result
-    double seconds = 0;        // wall-clock time of the change of variables, a failed attempt of the fast routine included
-    double fast_seconds = 0;   // of which in the fast routine (also when it gave up)
+    double seconds = 0;        // wall-clock, a failed attempt of the fast routine included
+    double fast_seconds = 0;   // of which in the fast routine
     std::string why_gs;        // if !fast: why Gram-Schmidt ran; empty if it was asked for (--ortho gs)
-    // The scales of the file are beyond what the fast route is safe for: its result was kept all
-    // the same (--ortho fast), or is to be discarded (precondition() then returns rows_again).
+    // scales too far apart for the fast route: kept under --ortho fast, otherwise precondition() returns rows_again
     Apart apart;
-    // The fast routine was called with developer settings in the environment: the note for the
-    // report (pmp::ortho_developer_note); empty otherwise.
     std::string developer;
-    // [keep-beyond]
-    // The exact products kept beyond their first limit ("the larger limit", in front of pmp::far_apart_within).  What
-    // one computation of the exact products in an eligible run (pmp::OrthoChoice::keep) found: the count of the
-    // entries of its triangular matrix that must be zero and are not, the measure of its rows, the limit that follows,
-    // and the spread of the file on its rows.  Read by the decision of the route in precondition() and by the report
-    // of the driver, and by nothing else: no number of the iteration or of the certificate depends on it.
+    // What one computation of the exact products found in a run with OrthoChoice::keep (see "the larger limit").
     struct Keep {
       bool eligible = false;      // the exact products certified their result in an eligible run: what follows is set
       int t_bits = 72;            // bits after the binary point of their triangular matrix (72; 120 in a second computation)
       long zeros_must = 0;        // Z: entries of that matrix above its diagonal that must be zero (-1: no memory for the count)
       long zeros_lost = 0;        // C: of them, those that are not zero (-1: no memory for the count)
-      double zeros_seconds = 0;   // the time of that count
+      double zeros_seconds = 0;
       bool measured = false;      // the product of the rows with themselves in double-double gave a bound (taken only if C is 0)
       double mix_bits = 0;        // B: the columns of the rows are orthonormal to 2^-B (-log2 of RowMixing::col)
       double seconds = 0;         // the time of that measure
@@ -265,7 +151,6 @@ struct HiProblem {
     };
     Keep keep;
     int beyond = 0;               // 72 or 120: these exact products are kept beyond their first limit, with that many bits
-    // [keep-beyond]
   } ortho;
   // precondition() returned out_of_reach: the block that holds a number it cannot take (-1: the
   // objective) and the exponent of that number.
@@ -273,135 +158,81 @@ struct HiProblem {
   std::vector<Mp> B;    // per block p x r, row-major
   std::vector<Mp> c;    // per block p (packed constant matrix)
   std::vector<Mp> b;    // objective, original variables
-  std::vector<Mp> bt;   // objective, preconditioned variables: bt = Rp^{-T} b (pmp::objective_to_solver)
+  std::vector<Mp> bt;   // objective in the solver's variables, Rp^-T b
   Mp obj_const;
-  // Bounding blocks (unitarity: constant trace in their canonical frame, so they
-  // bound the amplitude and have an intrinsic scale) come first: nblk_metric
-  // blocks, m_metric rows.  The remaining blocks (positivity rows a.y >= 0, ...)
-  // are half-spaces or cones without a scale of their own.
+  // The blocks of the inner product of the change of variables come first: nblk_metric blocks, m_metric rows (0 and 0:
+  // all rows).  --metric unitarity: the bounding blocks; --metric all: every block.
   long nblk_metric = 0, m_metric = 0, n_null_dirs = 0;
-  // In the preconditioned variables two feasible points are at most `radius`
-  // apart: a bounding block is positive semidefinite with trace d in its metric
-  // frame, so two of its values differ by at most sqrt(2) d in the trace norm,
-  // which is the norm of the difference of its (naturally normalised) rows;
-  // radius = 2 sqrt(sum d^2) is a bound with a margin.  (The feasible set itself
-  // need not be near the origin: a fixed part of the amplitude moves it.)
-  // 0 if unknown.
+  // widened: metric_over_all_rows() widened the inner product of a matrix file to all rows; the blocks that its reader
+  // took for bounding are the first nblk_bounding, with m_bounding rows.
+  bool widened = false;
+  long nblk_bounding = 0, m_bounding = 0;
+  // Two feasible points are at most `radius` apart in the solver's variables: 2 sqrt(sum d^2) over the bounding blocks,
+  // each PSD with trace d in its metric frame.  Only for an inner product over bounding rows alone; 0 if unknown.
   double radius = 0;
   std::vector<long> orig;      // index in the input file of each kept block
-  std::vector<Mp> Ginv;        // per bounding block r x r: block rows = Ginv * metric rows
+  std::vector<Mp> Ginv;        // per block of the metric r x r: block rows = Ginv * metric rows (the unit matrix where
+                               // the block enters the metric with its own rows)
   std::vector<long> offG;
-  Scales scales;               // set by precondition()
-  // [sdpb-out]
-  // Per block, the diagonal congruence that precondition() has applied to it, the product of the factors of
-  // its "equilibrate": the block as the solver holds it is D S D, with S the block as the reader left it.
-  // For the multipliers of the blocks of a matrix file (src/sdpb_out.hpp); nothing else reads it.
+  Scales scales;
+  // per block, the diagonal D of the congruence that precondition() applied: the solver holds D S D, S as read
   std::vector<std::vector<Mp>> dscale;
-  // [sdpb-out]
   long n_const_blocks = 0, n_const_violated = 0, n_reduced = 0, rows_saved = 0;
-  // matrix files: the constant blocks whose sign the precision does not decide, and the first block of
-  // each kind (its number in the file, counting from 0; -1: none)
+  // matrix files: constant blocks whose sign the precision does not decide; the first violated and the first undecided
+  // constant block (numbers in the file, from 0; -1: none)
   long n_const_undecided = 0, const_violated = -1, const_undecided = -1;
-  // (the block const_violated depends on the variables in the file, and no longer does once the equalities that pairs
-  // of opposite blocks state are substituted: for the message, which must not say that of a block without variables)
+  // (const_violated became constant only once the equalities of opposite pairs were substituted: for the message)
   bool const_violated_by_equalities = false;
   double cond_estimate = 0;
-  // Equalities of a native problem are eliminated when the file is read (src/cone.hpp).
-  // With n_full > 0 the file has n_full variables, of which n are free:
+  // Equalities that the reader eliminated (a native file's; for a matrix file, those of opposite pairs, its variables
+  // counted without the one that the normalisation fixes).  With n_full > 0 there are n_full variables, n of them free:
   //   y_file[efree[f]] = y[f],   y_file[epiv[p]] = eh0[p] + sum_f eH[p*n + f] y[f].
   int n_full = 0;
   std::vector<int> efree, epiv;
   std::vector<Mp> eh0, eH;
-  // What the rounding of the elimination can do to a substitution: for numbers x of the
-  // file, x_f + sum_p x_p eH[p*n + f] computed at the working precision is off by at most
-  //   1.05 (rank + 10) 2^-prec |result| + sum_p |x_p| eHw[p*n + f],
-  // and sum_p x_p eh0[p] by at most sum_p |x_p| eh0w[p]  (see FILE_ROUNDINGS in src/cone.hpp).
+  // Bounds on what the rounding of the elimination does to a substitution, for numbers x of the file:
+  // x_f + sum_p x_p eH[p*n + f] is off by sum_p |x_p| eHw[p*n + f] plus the rounding of that sum itself, and
+  // sum_p x_p eh0[p] by sum_p |x_p| eh0w[p].
   std::vector<Mag> eHw, eh0w;
   long n_eq = 0, n_eq_dependent = 0;
-  std::vector<OnBoundary> boundary;   // by line
-  // [sdpb-out]
-  // Matrix files: the pairs of opposite 1 x 1 blocks that the reader read as equalities and eliminated (src/cone.hpp,
-  // pmp::read), each as the numbers of its two blocks in the file, counting from 0.  The solver does not hold these
-  // blocks; the writer of the output folder in SDPB's layout gives them their multipliers (src/sdpb_out.hpp).
+  std::vector<OnBoundary> boundary;   // sorted by line
+  // matrix files: the pairs of opposite 1 x 1 blocks read as equalities, by their numbers in the file (from 0)
   std::vector<std::pair<long, long>> eq_pairs;
-  // [sdpb-out]
   std::vector<std::string> notes;     // what the reader dropped, removed or neglected: for the report
   // native file read with the metric of the norm-bounded blocks: bound on the distance between two
   // feasible points in that metric (src/cone.hpp); 0 otherwise
   double native_diam = 0;
-  // ---- for the certificate of the driver (src/main.cpp, "the certificate"); set by precondition() ----
-  // The certificate needs a lower bound sigma on the smallest singular value of the constraint rows,
-  //     ||A u|| >= sigma |u|     (||.||: the trace norm on the blocks, |.|: the 2-norm of the solver's variables),
-  // and it needs to know how far the rows that the solver holds are from the rows of the file.
-  //
-  // sigma.  The blocks that the iteration gets are brought to unit size (equilibrate() in precondition()), so their
-  // rows are not orthonormal and nothing simple bounds their smallest singular value.  Before that step they are:
-  // the change of variables leaves rows Q with Q^T Q = 1 (over the rows of its inner product), and block j is
-  //     S0_j(yt) = c0_j + B0_j (G_j Q_j yt)        (G_j: the map from the metric rows to the block's own rows)
-  // so that  ||A0 u||^2 = sum_j (Q_j u)^T W_j (Q_j u) >= wmin |Q u|^2 >= wmin (1 - dev) |u|^2,  with
-  // W_j = G_j^T B0_j^T [trace product] B0_j G_j, wmin a lower bound on the smallest eigenvalue of every W_j (ball
-  // arithmetic), and dev a bound on the largest row sum of |Q^T Q - 1| (Gershgorin).  Call this "frame 0".  Bringing
-  // the blocks to unit size is a congruence S_j = D_j S0_j D_j with D_j diagonal and positive, under which the
-  // multipliers go over as x0_j = D_j x_j D_j and x.S, A^T x are unchanged.  So the certificate keeps the
-  // multipliers, the slacks and the residual of the multiplier equation as the solver holds them, and takes
-  //     sigma = sqrt(sig2),      lam = smallest eigenvalue over the blocks of scale_j x_j scale_j,
-  // where scale_j is D_j times a power of two that holds the common scale, if one was removed (the rows are then
-  // 2^shift Q; shift = 2 h + odd, scale = 2^h D, sig2 = 4^odd wmin (1 - dev)).  All of it at --prec bits.
+  // For the certificate: ||A u||^2 >= sig2 |u|^2 (||.||: the trace norm on the blocks), from "frame 0", the blocks
+  // before they are brought to unit size, where Q^T Q = 1 to within dev and ||A0 u||^2 >= wmin (1 - dev) |u|^2.  The
+  // multipliers go to frame 0 through scale_j: D_j times 2^h, the rows being 2^shift Q with shift = 2 h + odd (sig2
+  // carries 4^odd).
   struct Frame {
     bool ok = false;           // frame 0 exists and sig2 is established
     Mp sig2;                   // sigma^2 >= sig2 > 0
     std::vector<Mp> scale;     // per block, its d numbers scale_j (block j at off[j])
     std::vector<long> off;
-    double dev = 0, wmin = 0;  // for the report
+    double dev = 0, wmin = 0;
     std::string why;           // if !ok: what stood in the way
   } frame;
-  // Row i of Q as it is held differs from the row of the file in the solver's variables (the row of the file times the
-  // triangular matrix of the change of variables, then the block operations in exact arithmetic) by at most
-  // row_err[i] in the 2-norm.  What goes in: the bound of the routine that made the change of variables (2^-261 of
-  // the row for the exact products, certified by that routine; for Gram-Schmidt the backward error of the
-  // orthogonalisation, 2 (n + 2) 2^-prec || |R| |R^-1| ||_F of the row, with that norm measured), the rounding of the
-  // numbers of the file to --prec bits (counted as (n + 2) 2^(depth - prec) of the row: a model, the depth being
-  // measured per column), and the rounding of every block operation that follows, carried along with it.
+  // row_err[i]: a bound, in the 2-norm, on how far row i of Q as held is from the row of the file in the solver's
+  // variables: the error of the change of variables (rel0 of the row) plus what the reader handed on, carried through
+  // every block operation.
   std::vector<Mag> row_err;
-  double rows_rel = 0;         // the relative size of the first of these terms, for the report
+  double rows_rel = 0;         // log2 of rel0, the relative part of row_err, for the report
   double tri_cond = 0;         // Gram-Schmidt: log2 of || |R| |R^-1| ||_F (0 with the exact products)
-  // ---- how far the numbers that a reader hands on are from the numbers of the FILE ----
-  // Entry a of block j is the affine function  c_ja + (B_j G_j Abar_j)_a . y  of the free variables (G_j: the map
-  // from the metric rows to the block's own rows, Ginv; the unit matrix where there is none).  The readers hold these
-  // numbers rounded, and after an elimination (the equalities of a native file, the normalisation of a matrix file,
-  // the equalities that pairs of opposite blocks state) or a block reduction they are no longer the numbers of the
-  // file to one rounding: a coefficient that is what is left of two terms of size 1e209 is known to 1e209 2^-prec,
-  // whatever its own size.  The readers know these bounds (src/cone.hpp carries one with every number it derives)
-  // and must not keep them to themselves: a certificate that counts a model instead, 2^(depth - prec) of each row,
-  // "certifies" a bound of 1 for an optimum of 101.  They are handed on here, as the readers have them:
-  //   err_row   m x n, column-major like Q: ceil(log2) of a bound on |Abar_ik - what the file gives for it|
-  //             (ERR_EXACT: the number is exactly the file's).  Native files, whose B and G are exact.
-  //   err_ent   ptot x n, entry by entry: the same for |(B G Abar)_ak - the file's entry a, coefficient of variable k|.
-  //             Matrix files: what the block reduction leaves of the entries of the file, measured after it
-  //             (pmp::reduce_block), whatever that reduction did or dropped.
-  //   c_err     ptot: for the constants c.
-  //   b_err, obj_const_err: for the objective of the file in the free variables (n numbers and the constant).
-  // precondition() turns the first two into bounds in the solver's variables and frees them:
-  //   row_err   (above) now holds, for each row, the bound of the routine that made the change of variables PLUS
-  //             sum_k 2^err_row[i][k] tau_k, carried through the block operations;
-  //   row_in    the second part alone (what the reader handed on), for the report;
-  //   ent_err   ptot: per packed entry, a bound on the 2-norm of what that entry, as a linear function of the solver's
-  //             variables, differs from the file's by, beyond what row_err says of its rows: sum_k 2^err_ent[a][k] tau_k,
-  //             and the rounding of the operations that bring the blocks to unit size in what they do to B;
-  //   c_err     carried through the same operations;
-  //   tau       n: the 2-norm of row k of Tp (of Rp^-1): an error d in the coefficient of variable k of the file is an
-  //             error of at most d tau_k, in the 2-norm, in the solver's variables (rows and objective alike);
-  //   kappa     sqrt(n) times the Frobenius norm of Rp with column k scaled by tau_k: the rounding of y = Tp yt (of
-  //             Rp y = yt) moves the point of the solver's variables that y stands for by at most
-  //             2 (n + 2) 2^-prec kappa |yt|.
+  // How far the numbers that a reader hands on are from the file's: err_row (m x n, column-major like Q) for Abar and
+  // err_ent (ptot x n) for the entries B G Abar, as ceil(log2) of a bound (ERR_EXACT: exact); c_err, b_err and
+  // obj_const_err as magnitudes.  precondition() turns err_row and err_ent into row_err, row_in (the reader's part of
+  // row_err) and ent_err in the solver's variables, and frees them.  tau_k: the 2-norm of row k of Tp = Rp^-1 (an
+  // error d in coefficient k is at most d tau_k there).  kappa: the rounding of y = Tp yt moves the point by at most
+  // 2 (n + 2) 2^-prec kappa |yt|.
   static constexpr int32_t ERR_EXACT = INT32_MIN;
   std::vector<int32_t> err_row, err_ent;
   std::vector<Mag> c_err, b_err;
   Mag obj_const_err;
   std::vector<Mag> row_in, ent_err, tau;
   Mag kappa;
-  // matrix files: the block whose reduction leaves the largest part of an entry (relative to that entry) and that
-  // part as an exponent of two; -1: no block was reduced
+  // matrix files: the block whose reduction leaves most of an entry (red_bits: log2 of that part, relative); -1: none
   long red_block = -1, red_bits = 0;
 };
 // a bound as the exponent that HiProblem::err_row and err_ent keep: the smallest power of two that is not below it
@@ -473,9 +304,7 @@ inline void skip(Cur& c) {
   while (c.p < c.e && *c.p != ',' && *c.p != '}' && *c.p != ']') ++c.p;
 }
 inline bool key_is(Span s, const char* k) { return (int)strlen(k) == s.len && memcmp(s.p, k, s.len) == 0; }
-// A number of the file into x, rounded to nearest at the precision of x.  Returns whether that rounding
-// changed it: where a sign is decided (a constant block, the final check) the number then carries a
-// bound on its error.  (mpfr_set_str, which this replaces, is the same conversion and does not say.)
+// A number of the file into x, rounded to nearest; returns whether that rounding changed it.
 inline bool set_span(Mp& x, Span s, std::string& buf) {
   buf.assign(s.p, s.len);
   char* end;
@@ -486,16 +315,12 @@ inline bool set_span(Mp& x, Span s, std::string& buf) {
   }
   return inexact != 0;
 }
-// the same as a Ball: the number with the bound on the error of its conversion
 inline Ball ball_span(Span s, std::string& buf) {
   Ball b;
   ball_rounded(b, set_span(b.v, s, buf));
   return b;
 }
-// Is this number of the file zero?  Asked of the coefficients of degree one and above, which must all be
-// zero in a file that this program reads.  Decided on the number itself: asked of a double, 1e-400 is
-// zero and so is text that is no number, and a file of degree one with such coefficients would be read as one
-// of degree zero, to the end and to "certified".
+// Decided on the number itself, not on a double, in which 1e-400 is zero.
 inline bool span_is_zero(Span s) {
   Mp x;
   std::string buf;
@@ -503,13 +328,9 @@ inline bool span_is_zero(Span s) {
   return mpfr_zero_p(x.v) && !rounded;   // (a zero that was rounded is a number too small to hold: not zero)
 }
 
-// Is a symmetric d x d matrix positive semidefinite?  +1 it is, -1 it is not, 0 the precision does not
-// decide.  The answer is that of sm::psd_sign, which eliminates with a bound on the error of every
-// number and judges a block on its own scale.  sm::min_eig, which this replaces wherever a sign decides
-// a verdict, stops its sweeps relative to the largest diagonal entry: it took [[1e300, 2], [2, 1e-300]],
-// of determinant -3, for positive, and an infeasible matrix file ended "certified".
-// M: the matrix, packed (destroyed).  *rel: the smallest pivot met, or the entry that decided, divided
-// by the largest diagonal entry: a slack on the scale of the block.  Negative whenever the answer is -1.
+// Is a symmetric d x d matrix (M, packed, destroyed) PSD?  +1 yes, -1 no, 0 the precision does not decide.  By
+// sm::psd_sign, with error bounds; not sm::min_eig, whose sweeps stop relative to the largest diagonal entry (it takes
+// [[1e300, 2], [2, 1e-300]] for PSD).  *rel: the pivot that decided over the largest diagonal entry, negative for -1.
 inline int block_sign(int d, Ball* M, Mp* rel) {
   Mp dmax(0), piv;
   for (int i = 0; i < d; ++i) {
@@ -531,13 +352,8 @@ inline int block_sign(int d, const Mp* val, const Mp* err, Mp* rel) {
   return block_sign(d, M.data(), rel);
 }
 
-// A lower bound on the smallest eigenvalue of a symmetric d x d matrix known to within balls (packed): true, and
-// *lo > 0 is at most the smallest eigenvalue of EVERY matrix inside the balls; false if none could be established
-// (the matrix is not positive definite, or not far enough above the rounding to show it).
-// An estimate comes from the centres: 1 / tr(X^-1) is at most the smallest eigenvalue and at least a d-th of it
-// (the trace of the inverse is the sum of the inverse eigenvalues).  The proof is the elimination of sm::psd_sign
-// on X - tau, with tau half the estimate, a quarter, ... : if every matrix inside the balls of X - tau is positive
-// semidefinite, tau is a floor.  Nothing is taken from the estimate but the value to try.
+// A floor *lo > 0 under the smallest eigenvalue of every matrix inside the balls M (packed); false if none is shown:
+// tau = 1 / tr(X^-1), halved up to 8 times, until sm::psd_sign proves M - tau PSD.
 inline bool eig_floor(int d, const Ball* M, Mp* lo) {
   if (d == 1) {
     Mp t;
@@ -577,17 +393,14 @@ inline Mag mag_sqrt(const Mag& a) {
 
 struct RawBlock {
   int d = 0;
-  const char* begin = nullptr;   // where the block stands in the file
+  const char* begin = nullptr;
   std::vector<Span> ent;         // lower triangle, packed order, nz spans per entry
-  // [sdpb-out]
-  // the keys of the block other than "polynomials", each with the text of its value: the sample scaling
-  // of SDPB is in them (src/sdpb_out.hpp)
+  // the keys of the block other than "polynomials", with the text of their values
   std::vector<std::pair<Span, Span>> keys;
-  // [sdpb-out]
 };
 struct RedBlock {
   int d = 0, r = 0;
-  bool bounding = false;   // has a constant-trace frame (see reduce_block): its rows define the metric
+  bool bounding = false;   // has a constant-trace frame (reduce_block): its rows are metric rows
   long orig = -1;          // index of the block in the input file
   std::vector<Mp> Ginv;    // r x r: (block rows) = Ginv (metric rows), bounding blocks only
   std::vector<Mp> Abar;    // r x n
@@ -596,38 +409,35 @@ struct RedBlock {
   // A 1 x 1 block, for the search of pairs of opposite blocks: the signature of its numbers and its side (0: none).
   unsigned long long sig = 0;
   int side = 0;
-  // Set by BlockHook::substitute for a block that the equalities of such pairs reach:
-  //   settled  +1  it does not depend on the variables any more, and it holds;  +2  the same for a 1 x 1 block that vanishes
-  //            there (it repeats an equality: on the boundary of its cone);  +3  one of the two blocks of a pair;
-  //            -1  it does not depend on the variables any more, and it does not hold
-  //   refused  not empty: the run must stop, with this message
+  // settled, set by BlockHook::substitute: +1 constant and holds; +2 a 1 x 1 block that vanishes where the
+  // equalities hold; +3 one of the two blocks of a pair; -1 constant and violated.  refused, not empty: the run stops
+  // with this message.
   int settled = 0;
   std::string refused;
-  // For the certificate (HiProblem::err_ent, c_err): per entry and variable, a bound on what B G Abar differs from the
-  // entry of the file by, as an exponent (p x n; empty if the block does not depend on the variables), and a bound on
-  // each constant.  red_bits: the largest of these bounds relative to the size of its row, as an exponent of two.
+  // For HiProblem::err_ent and c_err: per entry and variable, the bound on |B G Abar - the file's| as an exponent
+  // (p x n; empty for a constant block), and one per constant.  red_bits: log2 of the largest part that the reduction
+  // leaves of an entry, relative to the entry.
   std::vector<int32_t> err;
   std::vector<Mag> cerr;
   long red_bits = LONG_MIN;
 };
 
-// Two opposite 1 x 1 blocks state an equality, which is eliminated before the blocks are reduced.  The search for such
-// pairs, the solution of their equalities and the substitution are with the exact arithmetic of the readers, in
-// src/cone.hpp ("matrix files: two opposite 1 x 1 blocks"); this is what reduce_block and read_blocks know of them.
+// The substitution of the equalities that pairs of opposite 1 x 1 blocks state, before the blocks are reduced
+// (implemented in src/cone.hpp, in exact arithmetic).
 struct BlockHook {
   virtual ~BlockHook() {}
   // the variables that are left
   virtual int columns() const = 0;
-  // Block `number` of the file, its entries as functions of the free variables of the file: constants c (p of them) and
-  // coefficients A (p x n).  On return A has columns() columns, and out.settled or out.refused may be set.
-  // cerr, Aerr: the bounds on c and A against the numbers of the file, on entry and on return (see HiProblem::err_ent).
+  // Block `number` of the file: constants c (p) and coefficients A (p x n) of the free variables of the file.  On
+  // return A has columns() columns and out.settled or out.refused may be set; cerr and Aerr, their bounds, are kept
+  // up to date.
   virtual void substitute(long number, const RawBlock& rb, int nz, int inorm, std::vector<Mp>& c, std::vector<Mp>& A, int& n, RedBlock& out,
                           std::vector<Mag>& cerr, std::vector<Mag>& Aerr) const = 0;
 };
 // what read_blocks keeps of a 1 x 1 block for that search
 struct Single {
-  long number;          // its number in the file
-  size_t offset;        // where it stands in the file: the byte at which it begins
+  long number;
+  size_t offset;        // the byte at which the block begins in the file
   unsigned long long sig;
   int side;
 };
@@ -687,21 +497,17 @@ inline void parse_block(Cur& c, RawBlock& rb, int nz) {
   rb.begin = c.p;
   expect(c, '{');
   bool got = false;
-  // [sdpb-out]
   rb.keys.clear();
-  // [sdpb-out]
   while (true) {
     Span k = str(c);
     expect(c, ':');
     if (key_is(k, "polynomials")) { parse_matrix(c, rb, nz); got = true; }
-    // [sdpb-out] (any other key is kept with the text of its value)
     else {
       ws(c);
       const char* value = c.p;
       skip(c);
       rb.keys.push_back({k, Span{value, (int)std::min<long>((long)(c.p - value), INT_MAX)}});
     }
-    // [sdpb-out]
     if (peek(c, ',')) { ++c.p; continue; }
     expect(c, '}');
     break;
@@ -720,18 +526,12 @@ inline void parse_num_array(Cur& c, std::vector<Span>& out) {
   }
 }
 
-// ---- a coefficient that the substitution of the normalisation leaves in doubt ------------------------------------
-// With a normalisation that is not a unit vector a coefficient of a block, and of the objective, is
-// e_k - n_k (e_i / n_i), computed in rounded numbers with a bound on its error (i: the variable that the normalisation
-// fixes).  Where the two terms cancel, what comes out can be the rounding of the terms and not the number of the file:
-// zero for a coefficient that is 1e-240, or 1e-231 for one that is zero.  A block whose coefficients all come out as
-// zero would then be taken for one that does not depend on the variables, and a file with a feasible point be called
-// infeasible on the sign of its constant.  A coefficient that does not stand DOUBT_BITS above its bound is therefore
-// computed again from the decimal numbers of the file, in fractions: it is then zero exactly, or the number of the
-// file rounded once.  Where the fractions are not to be had the run stops: nothing is concluded from such a number.
+// With a normalisation that is not a unit vector a coefficient is e_k - n_k e_i / n_i.  Where the two terms cancel, the
+// rounded result can be rounding (0 for 1e-240, 1e-231 for 0): a coefficient not DOUBT_BITS above its bound is
+// computed again in fractions from the decimal text of the file (exact_reduced).
 
-// A decimal number of the file as a fraction: a sign, digits with an optional point, an optional exponent.  false if
-// the text has another form, or an exponent beyond `reach` in size (the fraction would have that many digits).
+// A decimal number of the file (sign, digits, optional point and exponent) as a fraction; false for another form, or
+// for a decimal exponent beyond about `reach` in size.
 inline bool span_fraction(Span s, mpq_t out, long reach = 20000) {
   const char* p = s.p;
   const char* const e = s.p + s.len;
@@ -787,20 +587,13 @@ inline int exact_reduced(Span ek, Span nk, Span ei, Span ni, Mp& val) {
   return found;
 }
 const long DOUBT_BITS = 64;
-// Is a number that was computed with the bound `bound` in doubt: zero under a bound that is not zero, or not
-// DOUBT_BITS above its bound?
 inline bool in_doubt(const Mp& v, const Mag& bound) {
   if (bound.m == 0) return false;
   return mpfr_zero_p(v.v) || cmp_abs(v, mag_shift(bound, DOUBT_BITS)) < 0;
 }
 
-// Reduce one block (see the header comment).  tolbits: a row whose residual
-// norm is below 2^-tolbits times the largest row norm counts as dependent.
-// hook, number: see BlockHook; `number` is the number of the block in the file.
-// nrm_text: the numbers of the normalisation as the file writes them (for exact_reduced, above).
-// may_bound: the block is asked whether it bounds the variables ("Metric frame", below).  false: it is not asked, and is
-// handed on by its own rows, as a block that does not bound them is.  (Only the second attempt of the driver on a
-// matrix file reads that way: src/main.cpp, "the second attempt".)
+// Reduce one block.  tolbits: a row whose residual is below 2^-tolbits of its own norm counts as dependent.
+// may_bound false: the block is not tested for a metric frame and is handed on by its own rows.
 inline void reduce_block(const RawBlock& rb, int nz, int inorm, const std::vector<Mp>& nrm, bool unit,
                          long tolbits, RedBlock& out, const BlockHook* hook = nullptr, long number = -1,
                          const std::vector<Span>* nrm_text = nullptr, bool may_bound = true) {
@@ -811,15 +604,13 @@ inline void reduce_block(const RawBlock& rb, int nz, int inorm, const std::vecto
   out.d = d;
   out.c.resize(p);
   Mp val, cst;
-  // What each number that is formed here can differ by from what the file says (HiProblem::err_ent).  A number of
-  // the file is rounded once when it is read, by at most u = 2^-prec of itself.  With a normalisation that is not a
-  // unit vector the constant is a quotient of two such numbers (three roundings), and a coefficient is
-  // e_k - n_k (e / n): the rounding of e_k and of the result, and five roundings of the product that was taken off.
-  // That product can be far larger than what is left: then the bound says so, where the number itself does not.
+  // Bounds against the file (HiProblem::err_ent), in units u = 2^-prec: a number read is rounded once; with a
+  // normalisation that is not a unit vector the constant has three roundings (3.1), and e_k - n_k (e / n) five on the
+  // product (5.3).
   std::vector<Mag> Aerr((size_t)p * n), cerr(p);
   const Mag u = mag_2exp(-(long)Mp::prec);
-  // A 1 x 1 block is an inequality.  Its signature: of its row, the numbers of the variables that are free, when the
-  // normalisation is a unit vector (the number of the variable it fixes is the constant); of all its numbers otherwise.
+  // The signature of a 1 x 1 block: of its free coefficients under a unit normalisation (the number of the fixed
+  // variable is the constant), of all its numbers otherwise.
   Signature sg(unit ? 1 : 2);
   for (int a = 0; a < p; ++a) {
     set_span(cst, rb.ent[(size_t)a * nz + inorm], buf);
@@ -838,7 +629,6 @@ inline void reduce_block(const RawBlock& rb, int nz, int inorm, const std::vecto
         val -= nrm[k] * cst;
         bound = bound + mag_top(val) * u + mag_top(nrm[k]) * cmag * u * 5.3;
         if (in_doubt(val, bound)) {
-          // (what is left of two terms that cancel: from the numbers of the file, in fractions)
           const int exact = nrm_text ? exact_reduced(rb.ent[(size_t)a * nz + k], (*nrm_text)[k], rb.ent[(size_t)a * nz + inorm], (*nrm_text)[inorm], val) : 0;
           if (exact == 1) bound = Mag();
           else if (exact == 2) bound = mag_top(val) * u;
@@ -875,13 +665,10 @@ inline void reduce_block(const RawBlock& rb, int nz, int inorm, const std::vecto
     out.B.assign(1, Mp(1));
     return;
   }
-  // (the entries as they stand, before the reduction works on them in place: it is measured against these at the end)
+  // (a copy: the reduction below works in place, and is measured against these at the end)
   const std::vector<Mp> A0 = A;
-  // The rows (matrix entries as functions of y) can differ in size by hundreds of
-  // orders of magnitude within one block (a unitarity block of spin 26 near
-  // threshold has |Re f| ~ 1e-170 and |Im f| ~ 1e-340) and a diagonal congruence
-  // changes their relative size at will.  Linear dependence must therefore be
-  // judged on the DIRECTIONS of the rows: normalise each row first.
+  // Rows of one block can differ in size by hundreds of orders of magnitude: dependence is judged on their directions,
+  // so each row is normalised first.
   std::vector<Mp> sig(p);
   for (int a = 0; a < p; ++a) {
     Mp v = dot_k(&A[(size_t)a * n], &A[(size_t)a * n], n);
@@ -895,11 +682,8 @@ inline void reduce_block(const RawBlock& rb, int nz, int inorm, const std::vecto
   std::vector<Mp> Qr((size_t)p * n), coef((size_t)p * p);
   int r = 0;
   for (int step = 0; step < p; ++step) {
-    // Rank is judged on directions (normalised residual above the threshold), but
-    // among the rows that qualify the pivot is the one largest in ORIGINAL size:
-    // each column of coef is then dominated by its own pivot row and the Gram
-    // matrix below stays well conditioned (with unit rows the order would be
-    // decided by rounding).
+    // Among the rows whose normalised residual passes, the pivot is the largest in original size: each column of coef
+    // is then dominated by its pivot row and the Gram matrix below stays well conditioned.
     int best = -1;
     Mp bn(0), bsize(0);
     for (int a = 0; a < p; ++a) {
@@ -918,7 +702,7 @@ inline void reduce_block(const RawBlock& rb, int nz, int inorm, const std::vecto
     }
     ++r;
   }
-  for (int a = 0; a < p; ++a)   // undo the row normalisation in the coefficients
+  for (int a = 0; a < p; ++a)
     for (int q = 0; q < r; ++q) coef[(size_t)a * p + q] *= sig[a];
   out.r = r;
   std::vector<int> wt(p);
@@ -942,7 +726,6 @@ inline void reduce_block(const RawBlock& rb, int nz, int inorm, const std::vecto
   };
   std::vector<Mp> L;
   if (!gram_chol(coef, L)) {
-    // (not an error of the program: the entries of the block are independent only to the last digits of --prec)
     fprintf(stderr, "block %ld of the matrix file (counting from 0): at --prec %ld its entries are too close to dependent on one another for the "
             "reduction of the block, which lost positive definiteness; raise --prec\n", number, (long)Mp::prec);
     end_now(1);
@@ -955,15 +738,9 @@ inline void reduce_block(const RawBlock& rb, int nz, int inorm, const std::vecto
       out.B[(size_t)a * r + q] = sacc / L[(size_t)q * r + q];
     }
 
-  // Metric frame.  If a positive definite G is orthogonal (trace inner product) to
-  // every coefficient matrix of the block, then <G, S(y)> = <G, C> is constant: the
-  // block bounds the amplitude.  With G = T T^T the congruent block T^T S T has
-  // constant trace, so all its entries are bounded: it is the disc |S| <= 1 written
-  // as [[1 + Re S, Im S], [Im S, 1 - Re S]].  The rows of the block in THAT frame
-  // (naturally normalised) are what the change of variables is built from: they are
-  // bounded on the feasible set whatever diagonal equilibration was applied upstream.
-  // The block itself stays in its own frame, where a small slack is stored as a small
-  // number rather than as a difference of numbers of order one.
+  // Metric frame.  A positive definite G orthogonal to every coefficient matrix makes <G, S(y)> constant: the block
+  // bounds the amplitude.  With G = T T^T the rows of T^T S T are bounded on the feasible set: these metric rows build
+  // the change of variables, while the block stays in its own frame, where a small slack is a small number.
   std::vector<Mp> Lm;   // Cholesky factor of the Gram matrix in the metric frame
   if (r < p && may_bound) {
     std::vector<Mp> g(p), G((size_t)d * d), T((size_t)d * d);
@@ -976,18 +753,12 @@ inline void reduce_block(const RawBlock& rb, int nz, int inorm, const std::vecto
     sm::unpack<Mp>(d, g.data(), G.data());
     T = G;
     Mp tau = sm::ip<Mp>(d, g.data(), out.c.data());
-    // G must be positive definite and tau positive by a margin: a pivot or a tau at
-    // the level of the rounding (2^-prec/2 of the natural size) means "singular" or
-    // "zero", i.e. the block does not bound the amplitude.
+    // G positive definite and tau positive, by a margin of 2^-(prec/2): at the level of rounding, nothing is bounded.
     Mp margin, gtr(0), cn2(0), gn2(0);
     mpfr_set_ui_2exp(margin.v, 1, -(long)Mp::prec / 2, MPFR_RNDN);
     for (int i = 0; i < d; ++i) gtr += G[(size_t)i * d + i];
     for (int a = 0; a < p; ++a) { cn2 += out.c[a] * out.c[a]; gn2 += g[a] * g[a]; }
-    // G is the identity minus its projection on the coefficient matrices.  When the
-    // identity lies in their span (a block of "positivity" type, such as M(y) >= 0
-    // with equal diagonal entries) G is zero and what is left is rounding noise,
-    // which can be positive definite by chance: G must have a size comparable with
-    // the identity it came from.
+    // (When the identity is in the span of the coefficient matrices, G is rounding noise, maybe positive definite.)
     bool pd = gtr > margin * Mp(d) && sm::chol<Mp>(d, T.data());
     for (int i = 0; pd && i < d; ++i)
       if (!(T[(size_t)i * d + i] * T[(size_t)i * d + i] > margin * gtr)) pd = false;
@@ -1021,21 +792,14 @@ inline void reduce_block(const RawBlock& rb, int nz, int inorm, const std::vecto
     out.Ginv.assign((size_t)r * r, Mp());
     for (int a = 0; a < r; ++a)
       for (int q = a; q < r; ++q) {
-        // (Ginv U_m)[a][q] = U[a][q]  ->  Ginv[a][q] = (U[a][q] - sum_{t<q} Ginv[a][t] U_m[t][q]) / U_m[q][q]
         Mp sacc = L[(size_t)q * r + a];
         for (int t = a; t < q; ++t) sacc -= out.Ginv[(size_t)a * r + t] * Lm[(size_t)q * r + t];
         out.Ginv[(size_t)a * r + q] = sacc / Lm[(size_t)q * r + q];
       }
   }
-  // ---- what the reduction has left of the entries of the file (HiProblem::err_ent) ----
-  // The block that is handed on is c + B (G Abar y).  Its entries as functions of y, B G Abar, are compared here with
-  // the entries as they stood before the reduction, A0, number by number: whatever the reduction did (a row that it
-  // took for dependent on the others and dropped, the rounding of its orthogonalisation and of its two triangular
-  // factors) is in that difference, and nothing has to be known about how it came to be.  (The threshold of the
-  // reduction, 2^-tolbits on the direction of a row, drops what lies below it without a word: uncounted, the block
-  // [[1 + y1, y1 + 1e-80 y2], [., 1 + y1]] loses its y2, and with y2 at 1e85 a run ends "certified" at -99999.5
-  // for an optimum of -49999.5.)  The difference is evaluated at --prec bits with the rounding of its own evaluation
-  // counted: 2 r + 3 operations on terms of size |A0| + |B| |G| |Abar|.
+  // What the reduction left of the entries of the file (HiProblem::err_ent): B G Abar against A0, entry by entry, with
+  // the rounding of this evaluation counted.  What the threshold of the reduction dropped is counted here too: the
+  // certificate must see it.
   {
     const std::vector<Mp>* rows = &out.Abar;
     std::vector<Mp> GA;
@@ -1082,14 +846,9 @@ inline void reduce_block(const RawBlock& rb, int nz, int inorm, const std::vecto
   }
 }
 
-// Read a PMP JSON file into reduced form (not yet preconditioned).
-// again: the file is read a second time because precondition() wants its rows back (see there);
-// nothing that the first reading printed is printed once more.
-// This is one pass over the file.  The reader that the driver calls is pmp::read, in src/cone.hpp: this pass, the search
-// for pairs of opposite 1 x 1 blocks among `singles` (if asked for: every 1 x 1 block that depends on a variable), and,
-// if there are any, a second pass with `hook`, which substitutes the equalities that they state.
-// may_bound: whether a block may be taken for bounding (see reduce_block); if not, P.nblk_metric and P.m_metric come out
-// as zero, and the inner product of the change of variables is over all rows.
+// One pass over a matrix file into reduced form (not yet preconditioned); pmp::read (src/cone.hpp) adds the search for
+// opposite pairs among `singles` and a second pass with `hook`.  again: a later reading, which repeats nothing that
+// the first one printed.
 inline void read_blocks(const std::string& path, HiProblem& P, long tolbits, bool verbose, std::vector<Mp>* nrm_out = nullptr, bool again = false,
                         const BlockHook* hook = nullptr, std::vector<Single>* singles = nullptr, bool may_bound = true) {
   if (again) verbose = false;
@@ -1122,13 +881,13 @@ inline void read_blocks(const std::string& path, HiProblem& P, long tolbits, boo
     fprintf(stderr, "PMP file: objective/normalization missing or of different lengths\n");
     exit(1);
   }
-  const int nz = (int)objS.size(), n = hook ? hook->columns() : nz - 1;   // (n: the variables that are left)
+  const int nz = (int)objS.size(), n = hook ? hook->columns() : nz - 1;
   P.nz = nz;
   P.n = n;
   std::string buf;
   std::vector<Mp> obj(nz), nrm(nz);
   for (int k = 0; k < nz; ++k) { set_span(obj[k], objS[k], buf); set_span(nrm[k], nrmS[k], buf); }
-  // eliminate the variable with the largest normalization component
+  // the variable with the largest |normalization|, the first among equals, as pmp2sdp does
   int inorm = 0, nnz = 0;
   for (int k = 0; k < nz; ++k) {
     if (mpfr_zero_p(nrm[k].v) == 0) ++nnz;
@@ -1139,7 +898,6 @@ inline void read_blocks(const std::string& path, HiProblem& P, long tolbits, boo
   P.unit_norm = (nnz == 1 && mpfr_cmp_ui(nrm[inorm].v, 1) == 0);
   P.obj_const = obj[inorm] / nrm[inorm];
   P.b.clear();
-  // (the objective with the bound on each of its numbers, as the entries of the blocks have theirs: reduce_block)
   P.b_err.clear();
   {
     const Mag u = mag_2exp(-(long)Mp::prec), cmag = mag_up(P.obj_const);
@@ -1150,8 +908,7 @@ inline void read_blocks(const std::string& path, HiProblem& P, long tolbits, boo
       Mag bound = mag_up(obj[k]) * u;
       if (!P.unit_norm && mpfr_zero_p(nrm[k].v) == 0) {
         bound = bound + mag_up(P.b.back()) * u + mag_up(nrm[k]) * cmag * u * 5.3;
-        // (a coefficient that is what two terms leave when they cancel: from the numbers of the file, in fractions, where
-        // these are to be had; otherwise it keeps its bound, which the certificate counts.  See exact_reduced.)
+        // (in doubt: recomputed in fractions where possible, else it keeps its bound, which the certificate counts)
         if (in_doubt(P.b.back(), bound)) {
           const int exact = exact_reduced(objS[k], nrmS[k], objS[inorm], nrmS[inorm], P.b.back());
           if (exact == 1) bound = Mag();
@@ -1162,8 +919,8 @@ inline void read_blocks(const std::string& path, HiProblem& P, long tolbits, boo
     }
   }
 
-  std::vector<RedBlock> kept;   // reduced blocks that depend on y
-  long refused = -1;            // a block that the substitution of the hook cannot take, and why
+  std::vector<RedBlock> kept;
+  long refused = -1;
   std::string refused_msg;
   const int BATCH = 512;
   std::vector<RawBlock> batch(BATCH);
@@ -1191,9 +948,8 @@ inline void read_blocks(const std::string& path, HiProblem& P, long tolbits, boo
         continue;
       }
       if (rb.settled) {
-        // Decided where the equalities of the pairs were substituted, on the numbers of the file (BlockHook).  The two
-        // blocks of a pair are not constraints any more; a 1 x 1 block that vanishes where they hold is handed to the
-        // final check, which judges it as an equality (OnBoundary: `line` is the number of the block).
+        // Settled by the substitution (BlockHook).  The two blocks of a pair (3) and a 1 x 1 block that vanishes
+        // where the equalities hold (2) go to the final check, which judges them as equalities.
         if (rb.settled >= 2) {
           OnBoundary h;
           h.line = rb.orig;
@@ -1208,13 +964,8 @@ inline void read_blocks(const std::string& path, HiProblem& P, long tolbits, boo
         fprintf(stderr, "  [debug] block %ld (size %d, %d rows) is treated as norm-bounded\n", rb.orig, rb.d, rb.r);
       const int p = pdim(rb.d);
       if (rb.r == 0) {
-        // A block that does not depend on y just has to be positive semidefinite.  It is the matrix of
-        // the eliminated variable divided by its normalisation, of which only the sign matters here:
-        // the numbers are taken as the file has them, each with the rounding of its conversion.  (With
-        // a normalisation that is not a unit vector, "does not depend on y" is decided on the numbers of
-        // the file, in fractions, wherever the rounded substitution leaves a coefficient in doubt: see
-        // exact_reduced.  The final check evaluates every block of the file at the y that is written,
-        // this one included.)
+        // A block that does not depend on y must be PSD: decided on the numbers of the file for the fixed
+        // variable (signed by the normalisation), each with the rounding of its conversion.
         ++P.n_const_blocks;
         std::vector<Ball> M(p);
         for (int a = 0; a < p; ++a) {
@@ -1268,7 +1019,6 @@ inline void read_blocks(const std::string& path, HiProblem& P, long tolbits, boo
   }
   const long m = P.m;
   P.Q.resize((size_t)m * n);
-  // the bounds on the entries and on the constants, block by block in the order of P (HiProblem::err_ent, c_err)
   P.err_row.clear();
   P.err_ent.assign((size_t)P.ptot * n, HiProblem::ERR_EXACT);
   P.c_err.assign((size_t)P.ptot, Mag());
@@ -1290,15 +1040,27 @@ inline void read_blocks(const std::string& path, HiProblem& P, long tolbits, boo
   if (nrm_out) *nrm_out = nrm;
 }
 
-// ---- the change of variables, as the rest of the program sees it ---------------------------------
-// The solver's variables are yt = Rp y (y: the free variables of the file).  precondition() holds
-// Rp or its inverse Tp, never both (HiProblem::basis): each of the three maps below is a product
-// with the one and a triangular solve with the other.  On both routes the error is of the order of
-// 2^(depth - prec) relative to the result,
-// depth being the cancellation depth of the basis:
-// the same rounding in a different place.
+// --metric all on a matrix file whose reader took some blocks for bounding, not all: the inner product is widened to
+// all rows, the other blocks entering with the unit matrix as Ginv (and no radius: HiProblem::radius).
+inline void metric_over_all_rows(HiProblem& P) {
+  if (!(P.nblk_metric > 0 && P.nblk_metric < P.nblk)) return;
+  P.widened = true;
+  P.nblk_bounding = P.nblk_metric;
+  P.m_bounding = P.m_metric;
+  for (long j = P.nblk_metric; j < P.nblk; ++j) {
+    P.offG.push_back((long)P.Ginv.size());
+    const int r = P.r[j];
+    for (int a = 0; a < r; ++a)
+      for (int b2 = 0; b2 < r; ++b2) P.Ginv.push_back(a != b2 ? Mp(0) : Mp(1));
+  }
+  P.nblk_metric = P.nblk;
+  P.m_metric = P.m;
+}
 
-// yt = Rp y: a product with Rp, or the solution of Tp yt = y by back substitution.
+// The change of variables as the rest of the program sees it: each map is a product with Rp or Tp, or a triangular
+// solve with the other (HiProblem::basis).
+
+// yt = Rp y
 inline std::vector<Mp> to_solver(const HiProblem& P, const std::vector<Mp>& y) {
   const int n = P.n;
   std::vector<Mp> yt(n);
@@ -1317,8 +1079,7 @@ inline std::vector<Mp> to_solver(const HiProblem& P, const std::vector<Mp>& y) {
   } else { fprintf(stderr, "internal error: the change of variables is used before it is computed\n"); exit(1); }
   return yt;
 }
-// y = Rp^-1 yt, the free variables of the file: the solution of Rp y = yt by back substitution,
-// or a product with Tp.
+// y = Rp^-1 yt, the free variables of the file
 inline std::vector<Mp> to_file(const HiProblem& P, const std::vector<Mp>& yt) {
   const int n = P.n;
   std::vector<Mp> yo(n);
@@ -1337,8 +1098,7 @@ inline std::vector<Mp> to_file(const HiProblem& P, const std::vector<Mp>& yt) {
   } else { fprintf(stderr, "internal error: the change of variables is used before it is computed\n"); exit(1); }
   return yo;
 }
-// bt = Rp^-T b, an objective in the solver's variables (b.y = bt.yt): the solution of
-// Rp^T bt = b by forward substitution, or a product with the transpose of Tp.
+// bt = Rp^-T b, so that b.y = bt.yt
 inline std::vector<Mp> objective_to_solver(const HiProblem& P, const std::vector<Mp>& b) {
   const int n = P.n;
   std::vector<Mp> bt(n);
@@ -1357,12 +1117,9 @@ inline std::vector<Mp> objective_to_solver(const HiProblem& P, const std::vector
   } else { fprintf(stderr, "internal error: the change of variables is used before it is computed\n"); exit(1); }
   return bt;
 }
-// A bound on the 2-norm of what rounding has done to bt = objective_to_solver(P, b), for the certificate of the
-// driver.  With Tp, bt_k is a sum of at most n products T_lk b_l, each rounded to nearest, and so is every partial
-// sum: off by at most (n + 2) 2^-prec times the sum of |T_lk| |b_l|.  With Rp, forward substitution: the computed bt
-// solves (Rp + dR)^T bt = b exactly for some |dR| <= (n + 1) 2^-prec |Rp| (to first order), so it differs from the
-// solution by at most that factor times |Rp^-T| |Rp^T| |bt|, which is at most || |R| |R^-1| ||_F |bt| in the 2-norm
-// (the norm that precondition() has measured: HiProblem::tri_cond).
+// A bound on the 2-norm of the rounding in bt = objective_to_solver(P, b).  With Tp: (n + 2) 2^-prec sum_l |T_lk| |b_l|
+// in component k.  With Rp (forward substitution, backward error (n + 1) 2^-prec |Rp|): 2 (n + 2) 2^-prec
+// || |R| |R^-1| ||_F |bt|, from HiProblem::tri_cond.
 inline Mp objective_rounding(const HiProblem& P, const std::vector<Mp>& b, const std::vector<Mp>& bt) {
   const int n = P.n;
   const long prec = (long)Mp::prec;
@@ -1379,16 +1136,13 @@ inline Mp objective_rounding(const HiProblem& P, const std::vector<Mp>& b, const
   const Mag kf = mag_2exp((long)std::ceil(P.tri_cond));
   return mag_mp(mag_shift(mag_sqrt(s2) * kf, -prec) * (2.0 * ((double)n + 2.0)));
 }
-// What the bounds of a reader on the numbers of an objective (one per free variable: HiProblem::b_err) are in the
-// solver's variables: bt = Tp^T b, so an error d in b_k moves bt by d times row k of Tp, at most d tau_k in the 2-norm.
+// The reader's bounds on the objective, b_err, in the solver's variables: an error d in b_k moves bt by <= d tau_k.
 inline Mp objective_input_error(const HiProblem& P, const std::vector<Mag>& b_err) {
   Mag acc;
   for (int k = 0; k < P.n && k < (int)b_err.size() && k < (int)P.tau.size(); ++k) acc = acc + b_err[k] * P.tau[k];
   return mag_mp(acc);
 }
-// The solver's variables are divided by 2^shift (a scale common to all constraints, see Scales):
-// they are then (Rp / 2^shift) y, so Rp is divided by 2^shift and its inverse Tp multiplied by it.
-// (Exact: a change of exponent.  The rows Q are multiplied by 2^shift by the caller.)
+// The solver's variables divided by 2^shift: Rp / 2^shift and Tp 2^shift, exact.  The caller multiplies Q by 2^shift.
 inline void rescale_solver_variables(HiProblem& P, long shift) {
   const size_t nn = (size_t)P.n * P.n;
   if (P.basis == HiProblem::Basis::R) {
@@ -1400,56 +1154,16 @@ inline void rescale_solver_variables(HiProblem& P, long shift) {
   } else { fprintf(stderr, "internal error: the change of variables is used before it is computed\n"); exit(1); }
 }
 
-// ---- which route computes the change of variables (--ortho) -----------------------------------
-// The fast routine (src/ortho_modular.hpp) returns rows of Q that are the product of the rows of
-// the file with Tp to 2^-ROW_BITS of each row's norm (2^-261), whatever --prec is; Gram-Schmidt
-// at --prec bits leaves about 2^-(prec - depth).  The y that is written is checked against the
-// file at --prec bits in either case, so no verdict depends on this.  What does: the slacks and
-// the residual of the multiplier equation that the iteration sees are those of the rows it
-// holds, and they differ from those of the file by 2^-261 times the row, times the size of yt
-// (of the multiplier).  A tolerance below that could be "reached" and mean nothing.  The rule:
-// the fast routine is used only if 2^-261 is at least ORTHO_MARGIN_BITS = 40 bits below the
-// tightest tolerance asked of the solve, the smaller of --gap and --feas, that is for
-// tolerances down to 2^-221 = 3.0e-67 (--gap 1e-60 passes, 1e-75 does not).  The 40 bits are
-// for the sizes of yt and of the multipliers, which the rule cannot know in advance.
-// It is a rule on the tolerances and not on the precisions of --work: an entry that iterates
-// at more bits than Q carries (mp512) works on well-defined numbers, the rows as they are held,
-// and its extra digits serve only to reach the tolerance, which the rule has bounded.
+// First rule of the route (--ortho auto): the fast routine holds the rows to 2^-ROW_BITS, so it is used only for
+// tolerances ORTHO_MARGIN_BITS above that (down to 2^-221 = 3.0e-67); below, a tolerance could be "reached" and
+// mean nothing.
 constexpr int ORTHO_MARGIN_BITS = 40;
 inline double ortho_tightest_tolerance() { return std::ldexp(1.0, -(ortho_modular::ROW_BITS - ORTHO_MARGIN_BITS)); }
 inline bool ortho_fast_allowed(double tol) { return tol >= ortho_tightest_tolerance(); }   // (false for a NaN)
-//
-// A second rule, on the scales of the file.  The fast routine keeps Tp with 72 bits after the
-// binary point of columns scaled to unit size, and its rows come out orthonormal to 2^-70
-// (measured; what it checks before it returns is 2^-ORTH_BITS = 2^-41).  Seen from the variables
-// of Gram-Schmidt, each of its variables carries a little of every other, with weights of that
-// size: an entry of the triangular matrix that is exactly zero there is +-2^-72 here.  Take a
-// constraint with rows of size r and constants of size c in the new variables, so that it bounds
-// its own directions at c / r, and a variable that ranges over rho, which the constraint does
-// not see: the mixing adds to the constraint a term of size r 2^-70 rho, that is 2^-70 times
-// rho / (c / r) of its constants.  While all the scales of a file (the c / r of its constraints,
-// the ranges they leave to the variables) lie within 2^Scales::FAST = 2^40 of each other, this
-// term is at most 2^-30 of the constants of every constraint, and below them even at the 2^-41
-// that the routine guarantees: a small part of the problem as the iteration holds it, which
-// cancels nothing.  At 2^70 it is as large as the constraint, and every bit beyond that is a
-// bit that double-double loses of its 106.  Measured on small files with one record written at
-// another scale than the rest: the fast route solves them up to a factor 2^106 (1e32), and
-// from 2^113 (1e34) on it ends "NOT converged" where Gram-Schmidt, whose zeros are exact,
-// still solves (up to 1e45).
-// The rule: after the fast routine has returned, the sizes that the iteration is going to see
-// are measured, before any common scale is removed (Scales).  Each of them shows a scale: the
-// ratio of the constants of a block to its rows (lo, hi), the scale that a block shows (scale),
-// the range that the weakest column leaves to its direction (1 / weak), the range that the
-// constraints with constants leave to the direction they bound least (1 / loose), the largest
-// row (1 / strong); the unit of the new variables is one more.  If the largest and the smallest
-// of these lie more than 2^40 apart (far_apart() below), the result is not used.
-// precondition() returns rows_again, the driver reads the file once more (the routine has
-// overwritten the rows, and a second copy of them would cost as much memory again), and
-// Gram-Schmidt runs on the rows of the file, exactly as with --ortho gs.  --ortho fast keeps
-// the result, and the report says that the scales are beyond what it is safe for.  On
-// bootstrap files of one amplitude these scales were found between 2^-6 and 2^12: the
-// smallest is the scale that a block shows, the largest the range of the direction that is
-// bounded least (2^10 to 2^12, the larger for a file with its rows in their own units).
+// Second rule: the rows of the fast routine are orthonormal to 2^-ORTH_BITS only, so its variables mix with weights of
+// that size, harmless while the scales of the file lie within 2^Scales::FAST of each other.  far_apart() checks the
+// sizes that the iteration will see, before a common scale is removed; beyond, precondition() returns rows_again
+// (not under --ortho fast).
 static_assert(Scales::FAST < ortho_modular::ORTH_BITS, "the scales allowed to the fast route must stay below what it guarantees of its rows");
 static_assert(Scales::FAST < Scales::AGREE, "a file from which a common scale is removed is one that the fast route leaves to Gram-Schmidt");
 inline Apart far_apart(const Scales& S) {
@@ -1458,10 +1172,8 @@ inline Apart far_apart(const Scales& S) {
   const long F = Scales::FAST;
   const bool scaled = S.shown && S.scale != LONG_MIN, columns = S.weak_block >= 0;
   auto ratio = [](long bits, long block) { return bits >= 0 ? End{Apart::constants, bits, block} : End{Apart::rows, -bits, block}; };
-  // One measure that is too far from the unit by itself: a scale of the whole file first, then
-  // the record that stands apart by the ratio of its block, which does not depend on the axes
-  // (and, for comparison, the block at the other end).  The columns come last: a weak column of
-  // the fast route can be the mixing itself, and the block it names another one.
+  // One measure too far by itself: a scale of the whole file first, then the ratios of blocks (independent of the
+  // axes); the columns last, since a weak column of the fast route can be the mixing itself.
   if (scaled && S.scale > F) a.far = End{Apart::common, S.scale, S.scale_block};
   else if (S.have && S.hi < -F) a.far = End{Apart::common, S.hi, S.hi_block};
   else if (S.have && ((S.hi > F && S.hi >= -S.lo) || S.lo < -F)) {
@@ -1489,53 +1201,15 @@ inline Apart far_apart(const Scales& S) {
   return a;
 }
 
-// [keep-beyond]
-// ---- the larger limit: exact products kept beyond their first limit ------------------------------------------------
-// Nothing below is used unless the driver calls precondition() with OrthoChoice::keep (an eligible run: src/main.cpp,
-// "exact products kept beyond their first limit").
-// The limit of 2^40 of the second rule (the first limit) is not a property of the files.  It is what the fast routine
-// can show of its own result with a product in double precision: columns orthonormal to 2^-41, entry by entry.  The
-// rule keeps the spread of the scales one bit below that, so that the mixing of the variables, of which 2^-41 is all
-// that is known, stays below the constants of every constraint.  The same number bounds what the scales measured on
-// these rows are worth: a column cannot look weaker than the mixing makes it, so a spread that is measured beyond the
-// mixing can be the mixing itself, and the spread of the file anything above it.  Hence the limit cannot simply be
-// raised: beyond the mixing that is KNOWN, nothing that is measured on these rows is the file's.
-// What can be done is to know the mixing better.  The product of the rows with themselves is formed once more, in
-// double-double, by the blocked product of the Schur complement (src/syrk_tiles.hpp), in slabs of rows.  Its error is
-// bounded entry by entry, (1243 + 3 r / 32) 2^-106 sqrt(S_kk S_ll) for a slab of r rows, to which the rounding of the
-// rows to double-double and the sums over the slabs add a few units of 2^-106: the measure sees a deviation down to
-// about 2^-95.  Let E = Q^T Q - 1 and M the upper triangular matrix with M^T M = 1 + E, which takes the variables of
-// these rows to variables in which the columns are orthonormal (those of Gram-Schmidt on the same file): M = 1 + F
-// with F the upper triangle of E to first order, half its diagonal included.  A row q of a constraint is, in these
-// variables, q M; what the mixing adds to its entry in column l is sum_k q_k F_kl, at most |q| times the 2-norm of
-// column l of E.  So with
-//     mix = the largest 2-norm of a column of E, the measure plus what it cannot see (RowMixing::col),
-// a constraint with rows of size r and constants of size c gets, from a variable that ranges over rho, a term of at
-// most r mix rho: mix rho / (c / r) of its constants, and at most mix 2^spread for the two ends of the scales that
-// were measured.  The rule:
-//     the exact products are kept beyond the first limit if   spread <= L = floor(-log2 mix) - ORTHO_KEEP_MARGIN
-// (far_apart_within(S, L) finds nothing): the term is then at most 2^-ORTHO_KEEP_MARGIN of the constants of every
-// constraint, and the weights that were measured are those of the file to that fraction of themselves.  The 3 bits are
-// for the measures of Scales, which are read from exponents.  This is the first limit with 2^-41 replaced by what
-// was measured for the file at hand.  A scale that the whole file shows (Apart::common) is still compared with 2^40.
-// With 72 bits after the binary point of the triangular matrix the entries of E come out near 2^-70 and mix at 2^-66
-// to 2^-72: a limit of 2^63 to 2^69.  Where that does not suffice and a limit of 2^87 to 2^91 would, the driver reads
-// the file again and the fast routine computes with 120 bits there (ortho_modular::Call::t_digits = 5): another
-// triangular matrix and other rows, verified by the routine in the same way; the mixing is then below what the
-// double-double product sees, and the limit is that of a measure that sees nothing (row_mixing_floor).
-// What stands behind this rule, and is not in this file: the result is kept beyond the first limit only if no entry of
-// its triangular matrix that must be zero came out different from zero (keep_cost_ok); only in a run that asked for a
-// gap of 1e-30 or larger under the rule of the certificate; and only in a first attempt behind which the program can
-// start a second one, which keeps the exact products within the first limit alone (src/main.cpp).  The measure and the
-// count decide the route and nothing else: the certificate takes from the exact products what it always took, the two
-// numbers that the fast routine itself establishes of the result that is kept (ROW_BITS, ORTH_BITS).
+// The larger limit.  With OrthoChoice::keep the exact products may be kept beyond 2^Scales::FAST, up to
+// L = floor(-log2 mix) - ORTHO_KEEP_MARGIN, mix being a measured bound on the 2-norm of a column of Q^T Q - 1
+// (row_mixing): the mixing then stays 2^-ORTHO_KEEP_MARGIN below the constants of every constraint (3 bits, as the
+// measures of Scales are read from exponents).  A scale of the whole file is still compared with 2^Scales::FAST.
 constexpr long ORTHO_KEEP_MARGIN = 3;
 constexpr int ORTHO_KEEP_WIDE_DIGITS = 5;   // the digits of 24 bits of the triangular matrix in a second computation: 120 bits
 
-// The two ends of the scales of a file: the scale farthest above the unit of the new variables and the one farthest
-// below it, each with the measure of Scales that shows it and its block, in bits (0, with no measure: nothing lies on
-// that side of the unit).  Their sum is the spread of the scales, the number that the rule compares with its limit.
-// (The statements are those of the last branch of far_apart().)
+// The scales farthest above and below the unit, with their measures and blocks, in bits (0: none on that side); their
+// sum is the spread.  The same statements as the last branch of far_apart().
 inline void scale_ends(const Scales& S, Apart::End& above, Apart::End& below) {
   using End = Apart::End;
   const bool scaled = S.shown && S.scale != LONG_MIN, columns = S.weak_block >= 0;
@@ -1547,14 +1221,8 @@ inline void scale_ends(const Scales& S, Apart::End& above, Apart::End& below) {
   if (columns) { take(above, Apart::weak, -S.weak, S.weak_block); take(below, Apart::row, S.strong, S.strong_block); }
   if (S.loose_block >= 0) take(above, Apart::loose, -S.loose, S.loose_block);
 }
-// far_apart() with the limit as an argument: how far apart, in bits, the scales may lie.  Its statements are those of
-// far_apart() with the limit in the place of Scales::FAST in six tests; with limit = Scales::FAST it finds what
-// far_apart() finds.  (precondition() calls it only with a limit that was measured, after far_apart() has found
-// something: far_apart() itself stands where it always stood.)
-// A scale that the whole file shows is compared with Scales::FAST whatever the limit: the larger limit is about scales
-// that differ within a file, and a file from which a common scale is removed (beyond 2^Scales::AGREE) must stay with
-// Gram-Schmidt, as the second assertion in front of far_apart() says.  What it finds at a limit it finds at every
-// smaller one.
+// far_apart() with `limit` in the place of Scales::FAST, but for a scale of the whole file, which is still compared
+// with Scales::FAST (a file from which a common scale is removed stays with Gram-Schmidt).
 inline Apart far_apart_within(const Scales& S, const long limit) {
   using End = Apart::End;
   Apart a;
@@ -1591,25 +1259,20 @@ struct RowMixing {
   double blind = 0;      // what the measure cannot see of an entry: the bound on the error of the product, the largest
   double seconds = 0;
 };
-// The rows of a slab of the measure: at most 64 MB of double-double numbers (and 1024 rows at least); a function of m
-// and n alone.
+// Rows per slab of the measure: at most 64 MB of double-double numbers, 1024 at least; a function of m and n alone.
 inline long row_mixing_slab(const long m, const int n) {
   return std::min<long>(m, std::max<long>(1024, (long)(((size_t)64 << 20) / ((size_t)16 * (size_t)n))));
 }
-// What the product cannot see of an entry, in units of sqrt(S_kk S_ll): the bound of the kernel for a slab (the sum
-// over the slabs of sqrt(S_kk S_ll) is at most that of the whole, by Cauchy-Schwarz), 2 units for the rounding of the
-// two rows to double-double, 4 for each sum of two slabs and for the 1 that is taken off the diagonal; and one per cent
-// for the second order.  A function of m and n alone.
+// What the product cannot see of an entry, in units of sqrt(S_kk S_ll): the bound of the kernel for a slab, 2 for
+// the rounding of the rows to double-double, 4 per sum of slabs and for the 1 off the diagonal, 1% for second order.
 inline double row_mixing_unit(const long m, const int n) {
   const long per = row_mixing_slab(m, n), slabs = (m + per - 1) / per;
   return (1243.0 + 3.0 * (double)per / 32.0 + 2.0 + 4.0 * (double)slabs) * 0x1p-106 * 1.01;
 }
 // What the measure returns for rows whose columns are orthonormal beyond what it sees: sqrt(n) times that unit.
 inline double row_mixing_floor(const long m, const int n) { return row_mixing_unit(m, n) * std::sqrt((double)n); }
-// Q: m x n, column-major, the rows as the exact products have left them (before any block operation).  Q is read and
-// not written; the function writes its own arrays and its result.  Without memory for the arrays (a slab of at most
-// 64 MB, and about 48 n^2 bytes for the product and its accumulators), or with `fail` (a test of that case), the
-// result is "no measure" (ok is false), as it is when a number of the rows or of the product is not finite.
+// Q: m x n, column-major, as the exact products left it (before any block operation); read, not written.  No memory,
+// `fail` (a test), or a number that is not finite: ok is false.
 inline RowMixing row_mixing(const std::vector<Mp>& Q, const long m, const int n, const bool fail = false) {
   RowMixing R;
   const double t0 = omp_get_wtime();
@@ -1672,84 +1335,52 @@ inline RowMixing row_mixing(const std::vector<Mp>& Q, const long m, const int n,
   R.seconds = omp_get_wtime() - t0;
   return R;
 }
-// The limit that a bound `col` on the mixing gives: floor(-log2 col) - ORTHO_KEEP_MARGIN, the whole bits of the bound
-// less 3.  (The floor from the exponent of col, not from a logarithm: col = f 2^e with 1/2 <= f < 1, so -log2 col lies
-// in (-e, 1 - e], and is 1 - e only for f = 1/2.  col: positive and finite.)
+// floor(-log2 col) - ORTHO_KEEP_MARGIN, from the exponent of col, not a logarithm: col = f 2^e with 1/2 <= f < 1, so
+// floor(-log2 col) is 1 - e for f = 1/2 and -e otherwise.  col: positive and finite.
 inline long ortho_keep_limit(const double col) {
   int e = 0;
   const double f = std::frexp(col, &e);
   return (f == 0.5 ? 1 - (long)e : -(long)e) - ORTHO_KEEP_MARGIN;
 }
-// Whether the result of one computation of the exact products may be kept beyond the first limit for what it costs in
-// the iteration: only if none of the entries of its triangular matrix that must be zero came out different from zero
-// (ortho_modular::structural_zeros; a count that found no memory is -1, and is not zero).  Each such entry puts
-// numbers into the rows where those of Gram-Schmidt hold exact zeros, and every stage of multiple precision then pays
-// more per step: with a count of zero the rows hold no number in such a place.  The decision stands in this one
-// function so that another rule can take its place.
+// Kept beyond the first limit only if no entry of the triangular matrix that must be zero came out nonzero (-1,
+// no memory for the count, is not zero): each such entry fills places of the rows that are exact zeros, and costs
+// every step.
 inline bool keep_cost_ok(const ortho_modular::Result& res) { return res.zeros_lost == 0; }
-// [keep-beyond]
 
-// The numbers that precondition() can take.  It forms products of two of them: the sums of
-// squares of the rows, the squares of the factors that bring a block to unit size, and the
-// same once more after a common scale is removed.  The exponents of MPFR end at 2^+-(2^30),
-// and a product that leaves that range is a zero or an infinity, which the tests below would
-// take for something else: a disc written at 1e-300000000 ended with "no inequality constraint
-// depends on it", one at 1e300000000 with "linearly dependent ... (raise --prec)", and with
-// the exact products both ended in an internal error.  So a number beyond 2^+-REACH_BITS is
-// refused, with its record.  2^+-REACH_BITS, about 1e+-150000000, is the square root of
-// MPFR's range less a margin.  The native format documents a narrower range for the numbers
-// of a file (README, "Input format"): this test stands behind it, for a matrix file, and
-// for what a reader makes of two numbers of a file (a difference that cancels, a row divided
-// by a radius).
+// precondition() forms products of two numbers; beyond the exponents of MPFR, 2^+-(2^30), such a product becomes a
+// zero or an infinity that the tests would misread.  A number beyond 2^+-REACH_BITS (about 1e+-150000000) is refused.
 constexpr long REACH_BITS = 500000000;
 static_assert(2 * REACH_BITS + 64 < (1L << 30), "the square of a number within the reach, summed over the rows, must stay inside the exponent range of MPFR");
 
-// What precondition() ends with.
 enum class Preconditioned {
-  done,          // the problem is ready for the iteration
-  rows_again,    // the exact products were computed and are not to be used (P.ortho.apart says why): P is
-                 // to be read again and preconditioned with Gram-Schmidt
+  done,
+  rows_again,    // the exact products are not to be used (P.ortho.apart says why): read P again, precondition with gs
   out_of_reach   // a number is beyond 2^+-REACH_BITS (P.reach_block, P.reach_exp); nothing was computed
-  // [keep-beyond] (returned only to a caller that set OrthoChoice::keep)
-  , rows_again_wider   // the exact products were computed with 72 bits and their limit does not reach the scales of the file,
-                       // where that of 120 bits would (P.ortho.keep has the numbers): P is to be read again and
-                       // preconditioned with OrthoChoice::wide
+  // (returned only to a caller that set OrthoChoice::keep)
+  , rows_again_wider   // 72 bits do not reach the scales of the file, 120 would: read P again for OrthoChoice::wide
 };
 struct OrthoChoice {
   enum Mode { automatic, fast, gs };
-  Mode mode = automatic;   // automatic: the fast routine where it applies and the rule allows it, Gram-Schmidt otherwise
-                           // fast: the fast routine, or stop;  gs: Gram-Schmidt
-  bool allowed = true;     // ortho_fast_allowed(the tightest of --gap and --feas)
+  Mode mode = automatic;
+  bool allowed = true;     // ortho_fast_allowed() of the tightest tolerance (the first rule)
   std::string why_not;     // if !allowed: the reason, for the report
   bool stages = false;     // the stage times of the fast routine on stderr (--verbose)
-  // [keep-beyond]
-  // keep: this is an eligible run (the driver sets it in one place, and only with mode == automatic): the exact products
-  // may be kept beyond their first limit ("the larger limit" above).  With keep false, which is every other run, no
-  // statement of precondition() that names keep, wide or fault does anything, and the function is what it always was.
-  // wide: the second computation of an eligible run, with 120 bits after the binary point of the triangular matrix; its
-  // result is kept beyond the first limit or the function returns rows_again.
-  // fault: the developer setting SCONE_KEEP_FAULT (docs/DEVELOPING.md), for the tests: the count or the measure of the
-  // first or of the second computation ends as it does without memory, or the second computation gives up, or the
-  // program ends after it as it does where the change of variables stops.  (fault_exit acts in the driver.)
+  // keep: the exact products may be kept beyond the first limit (the larger limit); with keep false, wide and fault
+  // do nothing in precondition().  wide: the second computation, with 120 bits.  fault: SCONE_KEEP_FAULT
+  // (docs/DEVELOPING.md).
   enum Fault { no_fault, fault_exit, fault_count, fault_measure, fault_count2, fault_measure2, fault_giveup2, fault_exit2 };
   bool keep = false;
   bool wide = false;
   Fault fault = no_fault;
-  // [keep-beyond]
 };
 // A residual within RANK_GUARD bits of the roundoff is noise: the column is dependent.
 const long RANK_GUARD = 100;
-// The precisions that --prec may ask for.  Below RANK_GUARD + 1 bits no column passes that rank
-// test, whatever the problem: every run ended "rank deficient at ... bits (raise --prec)".  The
-// upper end is set by the exponents: the tests of this file multiply two numbers within the reach
-// by tolerances such as 2^-(2 prec), and the product must stay inside the exponent range of MPFR.
-// 2^24 bits are five million digits; a disc with two linear rows has been solved at that
-// precision.
+// The range of --prec: below RANK_GUARD + 1 bits no column passes the rank test; above 2^24, numbers within the reach
+// times tolerances such as 2^-(2 prec) leave the exponent range of MPFR.
 constexpr long PREC_MIN = RANK_GUARD + 1, PREC_MAX = 1L << 24;
 static_assert(2 * REACH_BITS + 4 * PREC_MAX + 64 < (1L << 30), "two numbers within the reach times four tolerances of 2^-prec must stay inside the exponent range of MPFR");
 
-// For comparisons between builds, machines and thread counts (SCONE_ORTHO_HASH=1): a hash of the
-// values of a vector.
+// A hash of the values of a vector, for comparisons between builds, machines and thread counts (SCONE_ORTHO_HASH=1).
 inline unsigned long long hash_values(const std::vector<Mp>& v) {
   unsigned long long h = 1469598103934665603ull;
   auto mix = [&](unsigned long long x) {
@@ -1773,18 +1404,12 @@ inline unsigned long long hash_values(const std::vector<Mp>& v) {
   return h;
 }
 
-// The fast routine reads nine environment variables at every call, knobs of its developer for tests
-// and timings (the header of src/ortho_modular.hpp and docs/DEVELOPING.md
-// describe them).  Three of them, ORTHO_ZETA, ORTHO_FY and ORTHO_SROWS, change the sketch or the
-// digits of the refinement, and with them the bits of T and Q: another valid pair, verified like
-// the first, but with other hashes than the reference ones that tests/run.py compares,
-// where another hash is said to mean another build.  So a run in which any of the nine is
-// set says so: this is the note, for standard error at the time of the call and for the report.
-// Empty if none is set.
+// The note for a run with a developer setting of the fast routine in the environment (docs/DEVELOPING.md); empty if
+// none.  ORTHO_ZETA, ORTHO_FY and ORTHO_SROWS change the bits of T and Q, and with them the hashes.
 inline std::string ortho_developer_note() {
   static const char* const names[] = {"ORTHO_VERBOSE", "ORTHO_MB", "ORTHO_R0", "ORTHO_ZETA", "ORTHO_FY", "ORTHO_B1", "ORTHO_SROWS", "ORTHO_FALLBACK", "ORTHO_FAIL_LATE"};
   std::string set;
-  bool bits = false;   // one of the three that change the bits is among them
+  bool bits = false;
   for (const char* name : names) {
     const char* value = getenv(name);
     if (!value) continue;
@@ -1798,26 +1423,15 @@ inline std::string ortho_developer_note() {
                : ".\n    None of these is meant to change the bits that the exact products compute (ORTHO_ZETA, ORTHO_FY and ORTHO_SROWS do).");
 }
 
-// Modified Gram-Schmidt (right-looking so that the trailing columns update in
-// parallel):  Abar = Q Rp, with Q in place of Abar and Rp in P.Rp.
-//
-// The inner product is taken over the rows of the BOUNDING blocks only (the
-// first m_metric rows).  In their canonical frame those blocks have constant
-// trace (unitarity: |S| <= 1), so in the new variables the whole feasible set
-// lies in a ball of radius ~ sqrt(number of bounding blocks).  The other rows
-// (a.y >= 0: positivity) carry no scale of their own; they are transformed
-// along and then normalised block by block.  A direction the bounding blocks
-// do not see at all falls back to the inner product over all rows (the
-// feasible set is then unbounded along it).
-// A column that is dependent on the previous ones at the working precision ends
-// the run, with the variable named.
+// Modified Gram-Schmidt, right-looking so that the trailing columns update in parallel: Abar = Q Rp, Q in place of
+// Abar.  The inner product is over the first m_metric rows (all rows if 0); a column that those rows do not see falls
+// back to all rows (n_null_dirs).  A column dependent at the working precision ends the run, naming the variable.
 inline void gram_schmidt(HiProblem& P, bool verbose) {
   const long m = P.m;
   const int n = P.n;
   const long mu = P.m_metric > 0 ? P.m_metric : m;
   P.Rp.assign((size_t)n * n, Mp());
-  // reference size of each original column: over the metric rows (so that the scale
-  // of a non-metric row decides nothing), and over all rows for the fallback
+  // the size of each column over the metric rows (the scale of another row decides nothing), and over all rows
   std::vector<Mp> orig(n), orig_all(n);
 #pragma omp parallel for schedule(static)
   for (int k = 0; k < n; ++k) {
@@ -1825,11 +1439,10 @@ inline void gram_schmidt(HiProblem& P, bool verbose) {
     orig_all[k] = dot_k(&P.Q[(size_t)k * m], &P.Q[(size_t)k * m], m);
   }
   double worst = 0;   // log2 of the largest norm reduction of a column
-  // A residual within GUARD bits of the roundoff is noise: the column is dependent.
   const long GUARD = RANK_GUARD;
   Mp floor_ratio, null_ratio;
   mpfr_set_ui_2exp(floor_ratio.v, 1, -((long)Mp::prec - GUARD), MPFR_RNDN);
-  mpfr_set_ui_2exp(null_ratio.v, 1, -(long)(3 * Mp::prec) / 2, MPFR_RNDN);   // norm^2 below 2^-(0.75 prec) of the column
+  mpfr_set_ui_2exp(null_ratio.v, 1, -(long)(3 * Mp::prec) / 2, MPFR_RNDN);   // norm below 2^-(0.75 prec) of the column's
   P.n_null_dirs = 0;
   for (int k = 0; k < n; ++k) {
     Mp* ck = &P.Q[(size_t)k * m];
@@ -1843,17 +1456,15 @@ inline void gram_schmidt(HiProblem& P, bool verbose) {
       ++P.n_null_dirs;
     }
     if (!(nr2 > ref * floor_ratio * floor_ratio)) {
-      // Name the variable by its place in the file: after an elimination (equalities of a
-      // native file, the normalisation of a matrix file) column k is another variable there.
-      // (P.efree counts the variables of the file without the one that the normalisation of a matrix file fixes)
+      // Name the variable by its place in the file: after an elimination column k is another variable there (P.efree
+      // counts without the variable that the normalisation of a matrix file fixes).
       const int free_k = P.n_full ? P.efree[k] : k, in_file = (free_k < P.inorm ? free_k : free_k + 1) + 1;
       const char* eq = P.n_full ? " once the equalities are imposed" : "";
-      if (mpfr_zero_p(orig_all[k].v))   // a column of zeros: no precision will change that
+      if (mpfr_zero_p(orig_all[k].v))
         fprintf(stderr,
                 "variable %d of the file (counting from 1): no inequality constraint depends on it%s. "
                 "Every variable must appear in a constraint.\n", in_file, eq);
       else
-        // (a column can be this small against the others because the file says so: the last sentence)
         fprintf(stderr,
                 "variable %d of the file (counting from 1) is linearly dependent on the previous ones%s: "
                 "the problem is rank deficient at %ld bits (raise --prec). What is left of its column once the previous ones are "
@@ -1886,20 +1497,12 @@ inline void gram_schmidt(HiProblem& P, bool verbose) {
     if (verbose && (k % 16 == 15 || k == n - 1)) { fprintf(stderr, "\r  orthogonalised %d / %d columns", k + 1, n); fflush(stderr); }
   }
   if (verbose) fprintf(stderr, "\n");
-  P.cond_estimate = worst;   // bits of cancellation between the basis functions
+  P.cond_estimate = worst;
 }
 
-// ---- two measurements for the certificate of the driver (HiProblem::frame, HiProblem::row_err) ----
-// || |R| |R^-1| ||_F for the triangular matrix R that Gram-Schmidt has left (P.Rp), as a magnitude.  It is what
-// the backward error of the orthogonalisation is multiplied by: the computed Q and R satisfy, entry by entry,
-// |Abar - Q R| <= gamma |Q| |R| with gamma = (n + 1) 2^-prec to first order (each entry of Q is the end of a
-// recurrence of at most n products, n differences and one division, all rounded to nearest), so the rows that are
-// held differ from the rows of the file in the variables R y, which are Abar R^-1, by (Abar - Q R) R^-1: row i by
-// at most gamma |q_i|^T |R| |R^-1| entry by entry, hence by gamma |q_i| || |R| |R^-1| ||_F in the 2-norm.  The
-// product |R| |R^-1| does not change when the columns of Abar are rescaled.  R^-1 is computed here at the working
-// precision, where it has the digits that the rank test has left (100 bits or more), and only its sizes are used.
-// *tau (if asked for): the 2-norm of each row of R^-1, from the same magnitudes, with a margin for the digits
-// that the computed inverse does not have (HiProblem::tau).  *rcol2: the squares of the 2-norms of the columns of R.
+// || |R| |R^-1| ||_F for R = P.Rp: row i of Q as held is off by at most (n + 1) 2^-prec |q_i| times this (the
+// backward error of Gram-Schmidt).  R^-1 at the working precision, of which only the sizes are used.  *tau: the
+// 2-norms of the rows of R^-1, with a margin; *rcol2: the squared 2-norms of the columns of R.
 inline Mag triangular_condition(const HiProblem& P, std::vector<Mag>* tau = nullptr, std::vector<Mag>* rcol2 = nullptr) {
   const int n = P.n;
   std::vector<Mag> aR((size_t)n * n), aX((size_t)n * n);
@@ -1948,9 +1551,8 @@ inline Mag triangular_condition(const HiProblem& P, std::vector<Mag>* tau = null
   }
   return mag_sqrt(f2);
 }
-// The largest row sum of |Q^T Q - 1| over the first `rows` rows of the rows Q, from a product in double
-// precision, with the rounding of that product (m terms each, and the two factors rounded to doubles): by
-// Gershgorin's circles every eigenvalue of Q^T Q is within that of 1.  Infinite if an entry is no double.
+// The largest row sum of |Q^T Q - 1| over the first `rows` rows, in double precision with its rounding counted: by
+// Gershgorin, every eigenvalue of Q^T Q is within that of 1.  Infinite if an entry is no double or beyond 2^400.
 inline double gram_deviation(const HiProblem& P, long rows) {
   const int n = P.n;
   const long m = P.m;
@@ -1985,23 +1587,10 @@ inline double gram_deviation(const HiProblem& P, long rows) {
   return worst * (1.0 + 0x1p-40) + (double)n * ((double)rows + 4.0) * 0x1p-52 * 1.01 * top;
 }
 
-// Change of variables  yt = Rp y,  Abar = Q Rp:  Q replaces the rows in P.Q, and the
-// triangular matrix is kept as Rp or as its inverse (HiProblem::basis); then every block is
-// brought to unit size in the new variables.
-//
-// Two routes.  When the inner product is over all rows (m_metric == m: the default for native
-// files, --metric all) the exact modular products of src/ortho_modular.hpp are tried: they
-// either return Q and Tp = Rp^-1 with all their checks passed, or report that they cannot
-// certify the result, having written nothing.  In that case, and whenever the inner product is
-// over a part of the rows, modified Gram-Schmidt runs as it always did; it alone has the rank
-// test and the messages that name a variable.  P.cond_estimate is the same quantity on both
-// routes: max_k log2(|a_k| / (Rp)_kk) = max_k log2(|a_k| (Tp)_kk), |a_k| the norm of column k
-// of Abar over the rows of the inner product.
-//
-// The result of the exact products is kept only if the scales of the file allow it (the second
-// rule of "which route computes the change of variables" above).  If they do not, and the route
-// was not forced, the function returns rows_again: the rows in P.Q are then those of the fast
-// route, of no use, and the caller reads the file again and calls with OrthoChoice::gs.
+// Change of variables yt = Rp y, Abar = Q Rp, Q in place of the rows; then every block is brought to unit size.  The
+// exact products are tried where the inner product is over all rows and the first rule allows them (never under
+// --ortho gs): they return Q and Tp = Rp^-1, or write nothing.  Gram-Schmidt otherwise; it alone has the rank test.
+// P.cond_estimate is max_k log2(|a_k| / (Rp)_kk) on both routes.  rows_again: the file is to be read again.
 inline Preconditioned precondition(HiProblem& P, bool verbose, const OrthoChoice& oc = OrthoChoice()) {
   const long m = P.m;
   const int n = P.n;
@@ -2020,10 +1609,8 @@ inline Preconditioned precondition(HiProblem& P, bool verbose, const OrthoChoice
   P.kappa = Mag();
   P.rows_rel = P.tri_cond = 0;
   {
-    // Numbers beyond the reach of the products that follow (REACH_BITS).  One pass over the
-    // exponents; what is reported is the same at every run: the objective if it holds such a
-    // number, otherwise the block that comes first in the input, and of it the number that is
-    // farthest out.
+    // Numbers beyond REACH_BITS.  What is reported does not depend on the threads: the objective first, else the first
+    // block in the input, and of it the number farthest out.
     struct Far {
       long place = LONG_MAX, block = -1, exp = 0;   // place: HiProblem::orig of the block
       void take(long p, long j, long e) {
@@ -2059,9 +1646,8 @@ inline Preconditioned precondition(HiProblem& P, bool verbose, const OrthoChoice
       return Preconditioned::out_of_reach;
     }
   }
-  // The squares of the norms of the columns of the rows as they stand, over all rows (for HiProblem::kappa on the
-  // route that does not keep Rp: with Abar = Q Rp and the columns of Q orthonormal to within dev, column k of Rp is
-  // at most |column k of Abar| / sqrt(1 - dev) long).
+  // The squared norms of the columns of Abar, taken before Q replaces them, for kappa on the route without Rp:
+  // column k of Rp is at most |column k of Abar| / sqrt(1 - dev) long.
   std::vector<Mag> acol2(n);
 #pragma omp parallel for schedule(static)
   for (int k = 0; k < n; ++k) {
@@ -2085,51 +1671,38 @@ inline Preconditioned precondition(HiProblem& P, bool verbose, const OrthoChoice
     } else if (!oc.allowed) {
       P.ortho.why_gs = oc.why_not;
     } else {
-      // The routine applies the rank test of Gram-Schmidt before it writes anything: a depth
-      // within RANK_GUARD bits of the precision of the data is left to Gram-Schmidt to judge
-      // (one bit earlier, so that the two never disagree by rounding).
+      // A depth within RANK_GUARD + 1 bits of the precision is left to Gram-Schmidt to judge: one bit early, so that
+      // the two never disagree by rounding.
       ortho_modular::Call call;
       call.verbose = oc.stages;
       call.max_depth = (double)((long)Mp::prec - RANK_GUARD - 1);
-      // [keep-beyond] (An eligible run: the fast routine also counts the entries of its triangular matrix that must be
-      // zero and are not, which changes no bit of what it returns; in a second computation it keeps that matrix with 120
-      // bits after the binary point, 72 otherwise.)
       if (oc.keep) {
         call.zeros = true;
         call.zeros_fail = oc.fault == (oc.wide ? OrthoChoice::fault_count2 : OrthoChoice::fault_count);
         if (oc.wide) call.t_digits = ORTHO_KEEP_WIDE_DIGITS;
       }
-      // [keep-beyond]
       ortho_modular::Result res;
       P.Tp.assign((size_t)n * n, Mp());
       tried = true;
       P.ortho.developer = ortho_developer_note();
       if (!P.ortho.developer.empty()) fprintf(stderr, "  NOTE: %s\n", P.ortho.developer.c_str());
       P.ortho.fast = ortho_modular::orthonormalise(P.Q, m, n, P.Tp, call, res);
-      // [keep-beyond] (a test: the second computation taken as one that could not certify its result)
       if (oc.keep && oc.wide && oc.fault == OrthoChoice::fault_giveup2 && P.ortho.fast) {
         P.ortho.fast = false;
         res.why = "SCONE_KEEP_FAULT=giveup2 is set (a test)";
       }
-      // (a test: the program ends here, after the second computation, as it does at every exit(1) of this function)
       if (oc.keep && oc.wide && oc.fault == OrthoChoice::fault_exit2) {
         printf("NOTE: SCONE_KEEP_FAULT=exit2: this attempt ends here with exit status 1, in the change of variables, after its second computation of the exact "
                "products.\n");
         exit(1);
       }
-      // [keep-beyond]
       P.ortho.fast_seconds = res.seconds;
       if (P.ortho.fast) {
         P.basis = HiProblem::Basis::T;
         P.n_null_dirs = 0;
         P.cond_estimate = res.depth > 0 ? res.depth : 0;   // (Gram-Schmidt starts its maximum at 0 as well)
-        // [keep-beyond]
         if (oc.keep) {
-          // What this computation found, for the decision after the scales are measured and for the report.  The count
-          // came with the result.  The measure is taken now, on the rows as the exact products left them (the block
-          // operations below change the rows), and only where the count allows the result to be kept at all
-          // (keep_cost_ok): it reads the rows and writes its own arrays.  (Its time is counted with the change of
-          // variables.)
+          // Measured now, on the rows as the exact products left them: the block operations below change them.
           HiProblem::Ortho::Keep& K = P.ortho.keep;
           K.eligible = true;
           K.t_bits = 24 * res.t_digits;
@@ -2158,7 +1731,6 @@ inline Preconditioned precondition(HiProblem& P, bool verbose, const OrthoChoice
             fprintf(stderr, " (a measure that sees nothing gives the limit 2^%ld)\n", K.wide_limit);
           }
         }
-        // [keep-beyond]
       } else {
         std::vector<Mp>().swap(P.Tp);
         snprintf(buf, sizeof buf, "the exact products modulo primes could not certify their result after %.2f s (%s)", res.seconds, res.why.c_str());
@@ -2169,19 +1741,14 @@ inline Preconditioned precondition(HiProblem& P, bool verbose, const OrthoChoice
       fprintf(stderr, "--ortho fast: %s. With --ortho auto, the default, modified Gram-Schmidt is used in this case.\n", P.ortho.why_gs.c_str());
       exit(1);
     }
-    // (said at once when the routine was tried and gave up: Gram-Schmidt may take minutes, or stop on a dependent column)
     if (verbose && tried && !P.ortho.fast) fprintf(stderr, "  %s: modified Gram-Schmidt at %ld bits instead\n", P.ortho.why_gs.c_str(), (long)Mp::prec);
   }
-  // [keep-beyond] (A second computation that has no exact products to offer, because the fast routine could not certify
-  // its result with 120 bits, is not followed by Gram-Schmidt on these rows: the driver goes on as it does when the
-  // exact products of the first reading are discarded.  P.ortho.keep.gave_up says why there are none.)
   if (oc.keep && oc.wide && !P.ortho.fast) {
     P.ortho.keep.t_bits = 24 * ORTHO_KEEP_WIDE_DIGITS;
     P.ortho.keep.gave_up = P.ortho.why_gs;
     P.ortho.seconds = omp_get_wtime() - t_begin;
     return Preconditioned::rows_again;
   }
-  // [keep-beyond]
   if (!P.ortho.fast) {
     gram_schmidt(P, verbose);
     P.basis = HiProblem::Basis::R;
@@ -2192,23 +1759,22 @@ inline Preconditioned precondition(HiProblem& P, bool verbose, const OrthoChoice
             P.ortho.fast ? "T" : "Rp", hash_values(P.ortho.fast ? P.Tp : P.Rp), hash_values(P.Q));
   const double t_basis = omp_get_wtime();
   P.radius = 0;
-  if (P.nblk_metric > 0 && P.n_null_dirs == 0) {
+  // (not where the inner product of a matrix file was widened to all rows: HiProblem::radius)
+  if (P.nblk_metric > 0 && P.n_null_dirs == 0 && !P.widened) {
     double sd = 0;
     for (long j = 0; j < P.nblk_metric; ++j) sd += (double)P.d[j] * P.d[j];
     P.radius = 2.0 * std::sqrt(sd);
   }
-  // ---- for the certificate of the driver: frame 0, and how far the rows are those of the file (see HiProblem) ----
+  // For the certificate: frame 0, and how far the rows are from those of the file (HiProblem::frame, row_err).
   const long prec_now = (long)Mp::prec;
   Mp wmin_frame;        // the smallest eigenvalue of W_j over the blocks of the inner product (a lower bound)
   double wtrace = 0;    // the largest trace of a W_j (an upper bound on its largest eigenvalue)
   Mag frob_rows2, frob_ent2;   // the squares of the Frobenius norms of the bounds on the rows and on the entries, in frame 0
-  bool frame0 = true;   // frame 0 exists
+  bool frame0 = true;
   {
-    // (1) Q^T Q against the unit matrix, over the rows of the inner product.  The exact products have checked it
-    //     entry by entry in a product of m terms in double precision (ORTH_BITS); after Gram-Schmidt it is
-    //     measured here in the same way.  Where Gram-Schmidt met a direction that the metric rows do not see, its
-    //     columns are orthonormal over two different sets of rows and no such statement holds: no frame 0 then,
-    //     and the certificate takes its sigma from a factorisation of the rows as they are held (Ipm::rows_floor).
+    // (1) dev bounds |Q^T Q - 1| over the rows of the inner product: from ORTH_BITS for the exact products, measured
+    // after Gram-Schmidt.  No frame 0 where Gram-Schmidt fell back to all rows: its columns are orthonormal over two
+    // sets of rows.
     if (P.ortho.fast) P.frame.dev = (double)n * (std::ldexp(1.0, -ortho_modular::ORTH_BITS) + 2.0 * (double)m * 0x1p-53);
     else if (P.n_null_dirs == 0) P.frame.dev = gram_deviation(P, mu);
     else { frame0 = false; P.frame.why = "the change of variables met directions that the rows of its inner product do not see"; }
@@ -2216,14 +1782,8 @@ inline Preconditioned precondition(HiProblem& P, bool verbose, const OrthoChoice
       frame0 = false;
       P.frame.why = "the rows of the change of variables are not orthonormal to the accuracy that the certificate asks (Gershgorin)";
     }
-    // (2) the first bound on the rows.  Two parts.  What the routine that made the change of variables leaves,
-    //     relative to each row: the rows that are held against the rows that were handed to it, times the triangular
-    //     matrix that is kept.  And what the reader handed on: the rows as it holds them against the rows of the file
-    //     (HiProblem::err_row, err_ent).  An error d in the coefficient of variable k of a row is, in the new variables,
-    //     d times row k of that triangular matrix (Tp, or the inverse of Rp): at most d tau_k in the 2-norm.  So row i
-    //     is off by at most sum_k 2^err_row[i][k] tau_k, a bound and not a model: it counts every entry of Tp, where
-    //     the "2^(depth - prec) of the row" that stood here knew its diagonal only, and it takes from the reader what
-    //     a cancellation in the elimination of the equalities has left of a number.
+    // (2) The bound on the rows: the error of the routine (rel0, relative to each row) plus the reader's,
+    // sum_k 2^err_row[i][k] tau_k, since an error d in coefficient k is d times row k of Tp.
     Mag rel0;
     std::vector<Mag> rcol2;   // the squares of the norms of the columns of Rp, or a bound on them
     if (P.ortho.fast) {
@@ -2248,17 +1808,14 @@ inline Preconditioned precondition(HiProblem& P, bool verbose, const OrthoChoice
       rel0 = mag_shift(kf, -prec_now) * (2.0 * ((double)n + 2.0));
     }
     {
-      // kappa (HiProblem): y = Tp yt is computed with a rounding of at most 2 (n + 2) 2^-prec tau_k |yt| in its
-      // component k (tau_k: the length of row k of Tp), and that moves the point of the solver's variables which y
-      // stands for by Rp times it: at most sqrt(n) times the Frobenius norm of Rp with its columns scaled by tau_k.
-      // (Column by column, and not ||Rp|| ||Tp||: with one row of a file written at 1e150 the first is of order one
-      // and the second 1e150.)
+      // kappa = sqrt(n) || Rp diag(tau) ||_F, column by column: not ||Rp|| ||Tp||, which a single row written at 1e150
+      // would make 1e150.
       Mag t2;
       for (int k = 0; k < n; ++k) t2 = t2 + P.tau[k] * P.tau[k] * rcol2[k];
       P.kappa = mag_sqrt(t2) * std::sqrt((double)n);
     }
     if (P.err_row.size() != (size_t)m * n && P.err_ent.size() != (size_t)P.ptot * n) {
-      // (no reader has said how far its numbers are from the file's: the model that stood here, for what it is worth)
+      // No reader handed on its bounds: a model instead, 2^(depth - prec) of each row.
       const long depth = (long)std::ceil(std::max(0.0, P.cond_estimate));
       rel0 = rel0 + mag_2exp(depth - prec_now) * (4.0 * ((double)n + 2.0));
     }
@@ -2303,8 +1860,7 @@ inline Preconditioned precondition(HiProblem& P, bool verbose, const OrthoChoice
     std::vector<int32_t>().swap(P.err_ent);
     if ((long)P.c_err.size() != P.ptot) P.c_err.assign((size_t)P.ptot, Mag());
     {
-      // What these bounds take from the floor under the rows (sigma, below): the Frobenius norm, in frame 0, of the
-      // difference between the rows of the file and the rows that are held, over the blocks of the inner product.
+      // Frobenius norms, over the blocks of the inner product, of the bounds on the rows and the entries (frame 0).
       const long rows_used = mu, ent_used = (P.m_metric > 0 && P.nblk_metric < P.nblk) ? P.offS[P.nblk_metric] : P.ptot;
       for (long i = 0; i < rows_used; ++i) frob_rows2 = frob_rows2 + P.row_err[i] * P.row_err[i];
       long j = 0;
@@ -2338,11 +1894,8 @@ inline Preconditioned precondition(HiProblem& P, bool verbose, const OrthoChoice
           const int d = P.d[j], r = P.r[j];
           const Mp* Bj = &P.B[P.offB[j]];
           {
-            // A block of a native file: every entry of the matrix is one row, with the sign it has (B has one number
-            // that is not zero in each of its rows), and the map G is a multiple of the unit matrix.  Then W_j is
-            // diagonal, W_qq = g_q^2 sum_a wt_a B_aq^2: its eigenvalues are read off, and nothing of the size of r^3
-            // is computed.  (The general way below is costly for a large dense block: for one of 32 x 32, r = 528, it
-            // takes longer at 768 bits than all the rest of the preconditioning.)
+            // B with one nonzero per row and a diagonal G (as the blocks of a native file have them): W_j is diagonal,
+            // W_qq = g_q^2 sum_a wt_a B_aq^2, and its eigenvalues are read off instead of the O(r^3) way below.
             bool simple = true;
             for (int a = 0; a < pdim(d) && simple; ++a) {
               int nnz = 0;
@@ -2438,8 +1991,8 @@ inline Preconditioned precondition(HiProblem& P, bool verbose, const OrthoChoice
       }
     }
   }
-  // the bounds on the rows, through a block operation rows <- M rows (M: r x r, entry (a, q) at Mrow(a, q)); the
-  // products and sums of the new row a are rounded by less than (r + 2) 2^-prec times the sum of |M_aq| |row q|
+  // The bounds on the rows through rows <- M rows (weight: |M|, r x r): the new row a is rounded by less than
+  // (r + 2) 2^-prec sum_q |M_aq| |row q|.
   auto rows_through = [&](long j, const std::vector<Mag>& norm_before, const std::vector<Mag>& weight) {
     const int r = P.r[j];
     std::vector<Mag> next(r);
@@ -2459,21 +2012,20 @@ inline Preconditioned precondition(HiProblem& P, bool verbose, const OrthoChoice
     for (int a = 0; a < r; ++a) { P.row_err[P.offR[j] + a] = next[a]; P.row_in[P.offR[j] + a] = next_in[a]; }
   };
   if (P.ortho.fast) {
-    // The bounds on the distance between two feasible points (P.radius, P.native_diam) are bounds
-    // on |Q (yt* - yt)| and take the columns of Q for orthonormal.  The fast routine has checked
-    // Q^T Q = 1 to 2^-ORTH_BITS entry by entry, in a double-precision product of m terms: the
-    // smallest eigenvalue of Q^T Q is at least 1 - dev, and the distance at most (1 + dev) times
-    // the bound.  (With Gram-Schmidt the deviation is of the order of 2^-RANK_GUARD at worst, and is neglected.)
+    // radius and native_diam bound |Q (yt* - yt)| for orthonormal columns; those of the fast routine are orthonormal to
+    // dev only, hence the factor 1 + dev (dev < 1/4).  The deviation of Gram-Schmidt, about 2^-RANK_GUARD at worst, is
+    // neglected.
     const double dev = (double)n * (std::ldexp(1.0, -ortho_modular::ORTH_BITS) + 2.0 * (double)m * 0x1p-53);
     for (double* rad : {&P.radius, &P.native_diam}) *rad = dev < 0.25 ? *rad * (1.0 + dev) : 0.0;
   }
-  // bounding blocks: metric rows -> the block's own rows
+  // The blocks of the metric: metric rows -> the block's own rows, through Ginv (the unit matrix for one that does not
+  // bound).
 #pragma omp parallel for schedule(dynamic, 16)
   for (long j = 0; j < P.nblk_metric; ++j) {
     const int r = P.r[j];
     const Mp* Gi = &P.Ginv[P.offG[j]];
     std::vector<Mp> tmp(r);
-    {   // (the bounds on these rows go through the same map; nothing changes, and nothing is rounded, where it is the unit matrix)
+    {   // (the bounds go through the same map; nothing to do where it is the unit matrix)
       bool unit_map = true;
       for (int a = 0; a < r && unit_map; ++a)
         for (int q = 0; q < r && unit_map; ++q)
@@ -2504,17 +2056,10 @@ inline Preconditioned precondition(HiProblem& P, bool verbose, const OrthoChoice
       for (int a = 0; a < r; ++a) col[a] = tmp[a];
     }
   }
-  // Re-equilibrate every block in the new variables.  A diagonal congruence
-  // S -> D S D is an automorphism of the cone, so the problem is unchanged; D is
-  // chosen so that each diagonal entry of the block, as a function of yt, has
-  // size one (the larger of its constant and of the norm of its row).  For a
-  // 1x1 block this is the normalisation of the row; for a unitarity block it
-  // balances the "1 - ..." entry against the "Im f" entry, whatever their
-  // relative size in the original basis.  Afterwards B is re-orthonormalised.
+  // Bring every block to unit size: S -> D S D, an automorphism of the cone, with D making each diagonal entry, as a
+  // function of yt, of size one (the larger of its constant and its row norm).  Then B is orthonormalised again.
   auto equilibrate = [&]() {
-    // [sdpb-out]
     P.dscale.resize(P.nblk);
-    // [sdpb-out]
 #pragma omp parallel for schedule(dynamic, 16)
     for (long j = 0; j < P.nblk; ++j) {
       const int d = P.d[j], p = pdim(d), r = P.r[j];
@@ -2536,17 +2081,13 @@ inline Preconditioned precondition(HiProblem& P, bool verbose, const OrthoChoice
         Mp rho = abs(cj[pk(i, i)]);
         if (nn > Mp(0)) { Mp rn = sqrt(nn); if (rn > rho) rho = rn; }
         dl[i] = (rho > Mp(0)) ? Mp(1) / sqrt(rho) : Mp(1);
-        P.frame.scale[P.frame.off[j] + i] *= dl[i];   // (for the certificate: the congruence S -> D S D of this block, see HiProblem::frame)
+        P.frame.scale[P.frame.off[j] + i] *= dl[i];   // (frame 0 of the certificate: HiProblem::frame)
       }
-      // [sdpb-out]
       if (P.dscale[j].empty()) P.dscale[j] = dl;
       else
         for (int i = 0; i < d; ++i) P.dscale[j][i] *= dl[i];
-      // [sdpb-out]
-      // What this step does to the bounds of the block (HiProblem::c_err, ent_err).  The congruence is the one of the
-      // numbers dl as they are held, exactly: S -> D S D with D = diag(dl).  A constant and an entry of B are
-      // multiplied by f = dl_i dl_k, with the rounding of f and of the product: three roundings of the result; the
-      // bounds they came with are multiplied by |f|.  aBs: |B| after this step.
+      // The bounds of the block under S -> D S D, D = diag(dl) as held: times |f|, f = dl_i dl_k, plus three
+      // roundings of each constant (of f and of the product).  aBs: |B| after this step.
       const Mag unit = mag_2exp(-prec_now);
       std::vector<Mag> aBs((size_t)p * r);
       for (int i = 0; i < d; ++i)
@@ -2572,7 +2113,6 @@ inline Preconditioned precondition(HiProblem& P, bool verbose, const OrthoChoice
           K[(size_t)q * r + q2] = acc;
         }
       if (!sm::chol<Mp>(r, K.data())) {
-        // (not an error of the program: the rows of the block are independent only to the last digits of --prec)
         fprintf(stderr, "block %ld of the solver (counting from 0; block %ld of the file): at --prec %ld its rows are too close to dependent on one "
                 "another to be brought to unit size a second time, which lost rank; raise --prec\n", j, j < (long)P.orig.size() ? P.orig[j] : -1L, (long)Mp::prec);
         end_now(1);
@@ -2589,13 +2129,9 @@ inline Preconditioned precondition(HiProblem& P, bool verbose, const OrthoChoice
           norm[q] = mpfr_number_p(Gq[(size_t)q * r + q].v) ? mag_sqrt(mag_up(Gq[(size_t)q * r + q])) : mag_2exp(LONG_MAX / 8);
           for (int q2 = q; q2 < r; ++q2) weight[(size_t)q * r + q2] = mag_up(K[(size_t)q2 * r + q]);
         }
-        // The entries of the block are B times its rows, and in exact arithmetic B U^-1 times U rows is the same
-        // product: the block is the same function of the variables whatever U is.  What rounding does to it: the
-        // rows (rows_through, next), and B.  The B that is held satisfies B' U = Bs + dB with |dB| <= 2 (r + 2) u
-        // |B'| |U| entry by entry (the backward error of the substitution), and Bs is the scaled B to three
-        // roundings (above); so entry a of the block is off by at most
-        //     sum_q (3 u |Bs|_aq + 2 (r + 2) u (|B'| |U|)_aq) (|row q| + its bound)
-        // in the 2-norm, with the rows as they stood before this step.  That goes to the bound on the entry.
+        // B U^-1 times U rows is the block exactly; the rounding adds to entry a at most
+        // sum_q (3 u |Bs|_aq + 2 (r + 2) u (|B'| |U|)_aq) (|row q| + its bound), the rows as before this step
+        // (the backward error of the substitution).
         for (int a = 0; a < p; ++a) {
           Mag acc;
           for (int q = 0; q < r; ++q) {
@@ -2625,7 +2161,7 @@ inline Preconditioned precondition(HiProblem& P, bool verbose, const OrthoChoice
     }
   };
   equilibrate();
-  // ---- the sizes that go to the iteration, and a scale common to all blocks (see Scales) ----
+  // The sizes that go to the iteration, and a scale common to all blocks (Scales).
   Scales& S = P.scales;
   auto measure = [&]() {
     S = Scales();
@@ -2655,7 +2191,7 @@ inline Preconditioned precondition(HiProblem& P, bool verbose, const OrthoChoice
           const Mp cv = abs(cj[pk(i, k)]);
           if (cv > cmax) cmax = cv;
           const Mp* v = &Bj[(size_t)pk(i, k) * r];
-          Mp nn(0);   // the square of that size
+          Mp nn(0);
           for (int q = 0; q < r; ++q)
             for (int q2 = 0; q2 < r; ++q2) nn += v[q] * Gq[(size_t)q * r + q2] * v[q2];
           if (!(nn > Mp(0))) continue;
@@ -2754,26 +2290,17 @@ inline Preconditioned precondition(HiProblem& P, bool verbose, const OrthoChoice
   };
   measure();
   if (P.ortho.fast) {
-    // The second rule of the route: these are the sizes that the fast route would hand to the
-    // iteration.  (On return P.scales holds them, for the report.)
+    // The second rule of the route, on the sizes that the fast route would hand to the iteration.
     P.ortho.apart = far_apart(S);
-    // [keep-beyond]
-    // An eligible run in which the first limit discards these exact products (or the second computation of such a run,
-    // whatever the first limit finds on its rows).  They are kept all the same if the measure of these very rows gave
-    // a bound (which it is asked for only where their count of lost zeros is zero: keep_cost_ok) and the scales lie
-    // within the limit L that follows from it: then nothing stands apart for the statements below, and
-    // P.ortho.beyond says with how many bits the result was computed.  Else, in a first computation: where a second
-    // one, with 120 bits, would have a limit that reaches these scales with one bit to spare (the spread measured on
-    // the 120-bit rows can be a bit or two above the one measured here), the driver is asked for it; in every other
-    // case the next statement, which always stood here, discards the result.  A second computation that is not kept
-    // is discarded here.
+    // Kept beyond the first limit where the measured limit L holds the scales.  Otherwise a second computation is
+    // discarded, and a first one asks for a second with 120 bits where the limit of that one (wide_limit), less one
+    // bit to spare, would hold them.
     if (oc.keep && P.ortho.keep.eligible && (oc.wide || P.ortho.apart.far.what != Apart::nothing)) {
       HiProblem::Ortho::Keep& K = P.ortho.keep;
       Apart::End above, below;
       scale_ends(S, above, below);
       K.judged = true;
-      // (Neither end is negative.  A number of the rows that is not a number gives the end LONG_MAX (S.strong), for which
-      // far_apart() returns before its own sum: the sum here is then that end, as far apart as can be.)
+      // (an end can be LONG_MAX, from a number of the rows that is not a number: no overflow)
       K.spread = below.bits > LONG_MAX - above.bits ? LONG_MAX : above.bits + below.bits;
       K.above = above;
       K.below = below;
@@ -2787,7 +2314,6 @@ inline Preconditioned precondition(HiProblem& P, bool verbose, const OrthoChoice
         return Preconditioned::rows_again_wider;
       }
     }
-    // [keep-beyond]
     if (P.ortho.apart.far.what != Apart::nothing && oc.mode != OrthoChoice::fast) return Preconditioned::rows_again;
   }
   {
@@ -2800,12 +2326,11 @@ inline Preconditioned precondition(HiProblem& P, bool verbose, const OrthoChoice
       for (int k = 0; k < n; ++k)
         for (long i = 0; i < m; ++i) mpfr_mul_2si(P.Q[(size_t)k * m + i].v, P.Q[(size_t)k * m + i].v, shift, MPFR_RNDN);
       rescale_solver_variables(P, shift);
-      // (a bound on the distance between two feasible points shrinks with the variables)
       for (double* rad : {&P.radius, &P.native_diam}) {
         *rad = std::ldexp(*rad, (int)-shift);
         if (!std::isnormal(*rad)) *rad = 0;
       }
-      for (long i = 0; i < m; ++i) {   // (the rows were multiplied by 2^shift, and with them every entry as a function of the variables)
+      for (long i = 0; i < m; ++i) {   // (the rows, and every entry with them, were multiplied by 2^shift)
         P.row_err[i] = mag_shift(P.row_err[i], shift);
         P.row_in[i] = mag_shift(P.row_in[i], shift);
       }
@@ -2823,10 +2348,9 @@ inline Preconditioned precondition(HiProblem& P, bool verbose, const OrthoChoice
     if (h != 0)
       for (Mp& v : P.frame.scale) mpfr_mul_2si(v.v, v.v, h, MPFR_RNDN);
     if (frame0) {
-      // sigma >= sqrt(wmin (1 - dev)) for the rows as they are held.  The rows of the file differ from them by at most
-      // row_err, row by row (as it stood in frame 0: frob_rows2 is the sum of the squares), which the blocks see with
-      // the root of their largest trace at most; and the entries by ent_err beyond that (frob_ent2).  The smallest
-      // singular value moves by at most the Frobenius norm of the difference.
+      // sigma >= sqrt(wmin (1 - dev)) for the rows as held, less what the rows of the file differ from them
+      // (row_err, seen through at most sqrt(wtrace), and ent_err): a singular value moves by at most the Frobenius
+      // norm of the difference.
       Mp keep, sig, lost;
       mpfr_set_d(keep.v, P.frame.dev, MPFR_RNDU);
       mpfr_ui_sub(keep.v, 1, keep.v, MPFR_RNDD);
@@ -2845,46 +2369,32 @@ inline Preconditioned precondition(HiProblem& P, bool verbose, const OrthoChoice
     if (!P.frame.ok)   // (no frame 0: the multipliers are taken as the solver holds them, and sigma comes from Ipm::rows_floor)
       for (Mp& v : P.frame.scale) v = Mp(1);
   }
-  P.bt = objective_to_solver(P, P.b);   // bt = Rp^{-T} b
+  P.bt = objective_to_solver(P, P.b);
   if (debug)
     fprintf(stderr, "  [debug] preconditioning: change of variables %.3f s (of which the exact products %.3f s), blocks to unit size and their scales %.3f s, "
             "the pass over the sizes of the numbers before them %.3f s\n", P.ortho.seconds, P.ortho.fast_seconds, omp_get_wtime() - t_basis, t_begin - t_reach);
   return Preconditioned::done;
 }
 
-// Independent check of a solution against the matrix file: the file is read
-// again and every block  sum_k z_k M_jk  is evaluated from its own numbers at the
-// current precision (z: the file's variables; y fills them except the one fixed
-// by the normalisation).  Nothing derived by the solver is used.
-//
-// Every entry of a block carries a bound on its error (the rounding of the numbers of the
-// file when they are read, and that of the sums), and the sign of the block is decided by
-// block_sign: satisfied or violated only where the bound allows it, undecided otherwise.
-// (Not the sign of sm::min_eig as a double: see block_sign.)
+// Independent check of a solution against the matrix file: the file is read again and every block evaluated at z
+// from its own numbers, with error bounds; nothing derived by the solver is used.  Signs are those of block_sign.
 struct FileVerdict {
   long n_blocks = 0, n_violated = 0, n_undecided = 0;
   long first_violated = -1, first_undecided = -1;   // blocks by their number in the file, counting from 0
-  // The 1 x 1 blocks that hold as an equality does (see verify): the two blocks of a pair of opposite blocks, and blocks
-  // that repeat such an equality.  Their numbers in the file, increasing.
+  // the 1 x 1 blocks judged as equalities (see verify), by their numbers in the file, increasing
   std::vector<long> as_equalities;
-  // the smallest slack of a block on its own scale (block_sign), as text: it can be far below the
-  // range of a double; and its block
+  // the smallest slack of a block on its own scale (block_sign), as text, since it can be below the range of a double
   std::string worst_text = "none";
   long worst_block = -1;
   Mp objective;
 };
 
-// [sdpb-out]
-// What verify() evaluates, kept when the caller passes one of these, for the output folder in SDPB's layout
-// (src/sdpb_out.hpp): z, the variables of the file, and for every block of the file, in the order of the
-// file, its entries at z (packed, the values that the check then judges with the bounds on their error)
-// and its keys other than "polynomials" with the text of their values.
+// What verify() evaluates, for the output folder in SDPB's layout: z, and every block of the file at z (packed, in the
+// order of the file) with its other keys.
 struct Evaluated {
   std::vector<Mp> z;
-  // Set by the caller before verify() is called, and left as it is: variables of the file, as indices of z, of which
-  // the numbers of the file are kept as well, rounded to the working precision: for every block the coefficient of
-  // each of them in each entry (Block::coef), and their coefficients in the objective (objective).  Empty: none.
-  // (For the multipliers of the blocks that the reader read as equalities, src/sdpb_out.hpp.)
+  // Set by the caller: variables of the file (indices of z) whose coefficients are kept too, in every entry
+  // (Block::coef) and in the objective; empty: none.
   std::vector<int> columns;
   std::vector<Mp> objective;
   struct Block {
@@ -2906,21 +2416,13 @@ struct Evaluated {
     }
   }
 };
-// [sdpb-out]
 
-// y_rounded (for a y that was read from a text file): the components that were rounded on
-// conversion; their rounding then enters the bounds like that of the numbers of the file.
-//
-// boundary: the 1 x 1 blocks that the reader found to vanish for every y that satisfies the equalities of the file,
-// which a matrix file states as pairs of opposite 1 x 1 blocks (src/cone.hpp): the two blocks of such a pair, and blocks
-// that repeat it.  `line` is the number of the block.  At a rounded y the value of such a block is rounding, of either
-// sign, and the test above can only call it undecided or violated.  It is an equality, and is judged as one: it holds
-// when its value is zero to 2^-(prec/2) of the size of its terms, the tolerance of the equalities of a native file.
-// That is tested here, at y, and not taken on trust; a block that the plain test finds satisfied needs no such rule.
-// [sdpb-out] (the last argument)
+// y_rounded: the components of y that were rounded on conversion; their rounding enters the bounds.
+// boundary: 1 x 1 blocks that the reader found to vanish where the equalities hold (OnBoundary; `line`: the number of
+// the block).  At a rounded y such a block is rounding of either sign, so it is judged as an equality: zero to
+// 2^-(prec/2) of the size of its terms.
 inline FileVerdict verify(const std::string& path, const std::vector<Mp>& y, int inorm, const std::vector<char>* y_rounded = nullptr,
                           const std::vector<OnBoundary>* boundary = nullptr, Evaluated* keep = nullptr) {
-// [sdpb-out]
   FileVerdict V;
   int fd = open(path.c_str(), O_RDONLY);
   if (fd < 0) { perror(path.c_str()); exit(1); }
@@ -2949,8 +2451,7 @@ inline FileVerdict verify(const std::string& path, const std::vector<Mp>& y, int
     fprintf(stderr, "%s: the file is not what it was when it was first read\n", path.c_str());
     exit(1);
   }
-  // z, the variables of the file: y fills them, exactly, except the one that the normalisation
-  // n.z = 1 fixes.  That one is computed, and carries the bound on its rounding.
+  // z: y fills it exactly, except the variable that n.z = 1 fixes, which is computed with a bound on its rounding
   std::string buf;
   std::vector<Ball> z(nz);
   {
@@ -2965,7 +2466,6 @@ inline FileVerdict verify(const std::string& path, const std::vector<Mp>& y, int
     }
     z[inorm] = acc / ball_span(nrmS[inorm], buf);
   }
-  // [sdpb-out]
   if (keep) {
     std::vector<int> columns;
     columns.swap(keep->columns);
@@ -2977,7 +2477,6 @@ inline FileVerdict verify(const std::string& path, const std::vector<Mp>& y, int
     keep->objective.resize(keep->columns.size());
     for (size_t q = 0; q < keep->columns.size(); ++q) set_span(keep->objective[q], objS[keep->columns[q]], buf);
   }
-  // [sdpb-out]
   Mp t;
   for (int k = 0; k < nz; ++k) { set_span(t, objS[k], buf); V.objective += t * z[k].v; }
   const int BATCH = 512;
@@ -2994,9 +2493,7 @@ inline FileVerdict verify(const std::string& path, const std::vector<Mp>& y, int
       if (peek(bc, ',')) ++bc.p;
       else { expect(bc, ']'); done = true; }
     }
-    // [sdpb-out]
     if (keep) keep->blocks.resize(base + nb);
-    // [sdpb-out]
 #pragma omp parallel
     {
       std::string lbuf;
@@ -3036,10 +2533,7 @@ inline FileVerdict verify(const std::string& path, const std::vector<Mp>& y, int
             mpfr_add(out.e.v, out.e.v, w.v, MPFR_RNDU);
           }
         }
-        // [sdpb-out]
         if (keep) keep->take(base + i, rb, mat, nz, lbuf);
-        // [sdpb-out]
-        // (a 1 x 1 block on the list of the reader: what its value and the bound on it can be at most, against the tolerance)
         bool as_equality = false;
         if (d == 1 && boundary) {
           const auto it = std::lower_bound(boundary->begin(), boundary->end(), base + i, [](const OnBoundary& b, long number) { return b.line < number; });

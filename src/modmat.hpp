@@ -1,32 +1,8 @@
-// Exact products of integer matrices through residues modulo 24-bit primes, in double precision.
-//
-// Everything in this file is plain C++17 with OpenMP pragmas.  The only floating-point facts
-// used are: sums, products and fused multiply-adds of integers are exact while every result
-// stays below 2^53 in absolute value.  That holds whether or not the compiler contracts
-// a*b+c, so the code gives the same bits with clang (contraction on) and with
-// g++ -ffp-contract=off.
-//
-// Conventions
-//   digit     balanced base-2^24 digit, |d| <= 2^23, stored in int32_t
-//   DM        fixed-point matrix: entry = sum_q d[q] 2^(24 (lo+q)), column-major
-//   residue   balanced residue modulo a prime p < 2^24, |r| <= (p+1)/2 < 2^23, stored in a double
-//   a-packed  [k][MR]: for each summation index k, MR consecutive entries of the left operand
-//   b-packed  [k][NR]: for each summation index k, NR consecutive entries of the right operand
-//
-// The micro-kernel adds KC = 128 products of two residues (each < 2^46) before it reduces:
-// 128 * 2^46 = 2^53.  The conversions (digits -> residues, residues -> digits) are the same
-// micro-kernel applied to small tables: no multi-limb arithmetic anywhere in the hot paths.
-//
-// Contents: primes and Chinese-remainder tables; the two micro-kernels; conversions; fixed-point
-// matrices (DM) with exact products dm_mul (X B, B upper triangular) and dm_gram (X^T X); the
-// inverse Cholesky factor in fixed point (recursive, built on those two products).
-//
-// Used by src/ortho_modular.hpp, the change of variables of scone.  The message of an allocation
-// that fails names the option of the solver that avoids the routine.  Global state: the pool of
-// buffers (pool_clear() empties it), the profile counters (prof().clear()), and two tables that
-// are filled once and never change (the primes, the Chinese-remainder contexts).  A failed
-// internal check or allocation ends the process (abort) with a message that starts with
-// "ortho_modular:".
+// Exact products of integer matrices through residues modulo 24-bit primes, in double precision, for
+// src/ortho_modular.hpp: fixed-point matrices (DM), dm_mul, dm_gram and the inverse Cholesky factor in fixed point.
+// Exact because sums, products and fmas of integers are exact while every result stays below 2^53 in absolute value,
+// whether or not the compiler contracts a*b+c.  Digits are balanced base 2^24, |d| <= 2^23, in int32_t; residues
+// are balanced modulo p < 2^24, |r| <= (p+1)/2, in doubles; a DM entry is sum_q d[q] 2^(24 (lo+q)), column-major.
 #pragma once
 #include <gmp.h>
 #include <mpfr.h>
@@ -43,11 +19,8 @@
 namespace modmat {
 
 // ---- what this file takes for granted about the machine, checked when it is compiled ----
-// All of it holds on x86-64 and on ARM64 under Linux and macOS, the machines the solver runs
-// on.  On another target a build stops here instead of computing other bits without a word.
-// (Not checked, because it cannot be at compile time: the layout of an MPFR mantissa, which is
-// (precision + 63) / 64 limbs, the least significant first, with the leading bit of the number
-// in the top bit of the last limb.  MPFR 3 and 4 store it so.  These assertions add no code.)
+// Not checkable here: an MPFR mantissa is (precision + 63) / 64 limbs, the least significant first, with the leading
+// bit of the number in the top bit of the last limb (so in MPFR 3 and 4).
 static_assert(GMP_NUMB_BITS == 64 && sizeof(mp_limb_t) == 8,
               "modmat.hpp reads and builds the mantissa of an MPFR number as limbs of 64 bits (mpfr_to_udigits, digits_to_mpfr): it needs a GMP with 64-bit limbs and no nail bits");
 static_assert(sizeof(long) == 8 && sizeof(unsigned long) == 8,
@@ -58,14 +31,8 @@ static_assert((-1L >> 1) == -1L && (-(1L << 30) >> 24) == -64L,
               "modmat.hpp takes the carries of balanced digits by shifting negative numbers to the right: the shift must keep the sign (an arithmetic shift)");
 
 // ---- tunables ---------------------------------------------------------------------------
-// Register block of the micro-kernel: MR x NR accumulators (doubles).  The compiler must keep
-// MR*NR/V accumulators, MR/V vectors of the left operand and NR broadcast entries of the right
-// operand in registers at the same time (V doubles per vector register), so
-//     MR*NR/V + MR/V + NR  <=  number of vector registers  (with a couple to spare):
-//   NEON (32 registers of 2 doubles):                  8 x 5  -> 20 + 4 + 5 = 29
-//   AVX-512 (32 registers; 4 or 8 doubles):            16 x 5 -> 20 + 4 + 5 = 29  (ymm), 10 + 2 + 5 (zmm)
-//   AVX2 and anything else (16 registers of 4 doubles): 8 x 4 -> 8 + 2 + 4 = 14
-// (8 x 6 on NEON needs 34: g++ then spills two accumulators and the kernel runs at half speed.)
+// Register block of the micro-kernel, MR x NR accumulators: MR*NR/V + MR/V + NR must fit in the vector registers (V
+// doubles each), e.g. 8 x 5 on NEON: 29 of 32; 8 x 6 needs 34, and g++ then spills and runs at half speed.
 #ifndef MM_MR
 #if defined(__AVX512F__)
 #define MM_MR 16
@@ -88,9 +55,8 @@ enum {
   QMAX = 96      // digits per entry accepted by the digit -> residue conversion (96 * 2^46 < 2^53)
 };
 
-// a*b + c in the micro-kernels.  std::fma where the target has the instruction (so that
-// -ffp-contract=off still gives one operation instead of two); a*b + c elsewhere, where
-// std::fma would be a library call.  The results are the same integers either way.
+// std::fma where the target has the instruction (one operation even under -ffp-contract=off), a*b + c elsewhere,
+// where std::fma would be a library call; the results are the same integers either way.
 #if defined(__FP_FAST_FMA) || defined(__FMA__) || defined(__aarch64__) || defined(__AVX512F__)
 #define MM_MADD(a, b, c) std::fma((a), (b), (c))
 #else
@@ -132,9 +98,8 @@ static inline int bitlen64(uint64_t x) {
 }
 
 // ---- pool of large buffers ----------------------------------------------------------------------
-// Large temporaries are recycled instead of being returned to the system: a fresh allocation of
-// tens of megabytes costs a page fault per page each time (and, with many threads, contention
-// in the kernel).  pool_clear() gives everything back.
+// Large temporaries are recycled: a fresh allocation of tens of megabytes costs a page fault per page each time (and
+// contention in the kernel with many threads).  pool_clear() gives everything back.
 struct PoolItem {
   void* p;
   size_t bytes;
@@ -143,11 +108,9 @@ static inline std::vector<PoolItem>& pool_items() {
   static std::vector<PoolItem> v;
   return v;
 }
-enum { POOL_MIN = 1 << 18 };   // smaller blocks go straight to malloc
-// [keep-beyond] What a caller wants called where the allocator refuses a block (below), before the routine says so and
-// ends the process: nullptr, which is every call but one, means nothing, and the statement that reads it is reached
-// only where the process is about to be ended.  (src/main.cpp sets it for the second computation of the exact products
-// in a run that may keep them beyond their first limit, and takes it back after: second::refused.)
+enum { POOL_MIN = 1 << 18 };   // smaller blocks are not pooled
+// If set, called where the allocator refuses a block, before the message and abort() below; it returns unless it has
+// started the program again (src/main.cpp sets it around some computations of the exact products).
 static void (*pool_refused)() = nullptr;
 static inline void* pool_take(size_t bytes, size_t& cap) {
   if (bytes < 64) bytes = 64;
@@ -170,7 +133,7 @@ static inline void* pool_take(size_t bytes, size_t& cap) {
   if (!r) {
     cap = (bytes + 63) / 64 * 64;
     r = std::aligned_alloc(64, cap);
-    if (!r && pool_refused) pool_refused();   // [keep-beyond] (it returns unless it has started the program again)
+    if (!r && pool_refused) pool_refused();
     if (!r) { fprintf(stderr, "ortho_modular: out of memory (%zu bytes); scone --ortho gs avoids this routine\n", cap); abort(); }
   }
   return r;
@@ -350,13 +313,9 @@ static inline const Crt& crt_ctx(int P) {
 }
 
 // ---- micro-kernels ------------------------------------------------------------------------
-// c[j][i] = sum_{k < kc} a[k*MR + i] * b[k*NR + j],  i < MR, j < NR, then added to C.
-// The accumulators are a local array.  Both compilers keep them in vector registers when the
-// loops are written exactly like this (clang through its SLP vectoriser, seeded by the "+="
-// stores of the epilogue; GCC through the loop vectoriser, complete unrolling and store motion).
-// The shape is fragile: after a change of compiler or of these few lines, look at the
-// assembly.  The loop over k must consist of MR*NR/V fused multiply-adds on registers, MR/V
-// loads of a, NR loads of b and nothing else.
+// c[j][i] = sum_{k < kc} a[k*MR + i] * b[k*NR + j] (a-packed, b-packed), then added to C.  The compilers keep the
+// local array c in vector registers only for loops written exactly like these: after a change of them or of the
+// compiler, check in the assembly that the loop over k is MR*NR/V fmas on registers, MR/V loads of a and NR of b.
 
 // C[j*ldc + i] += (c[j][i] mod p), balanced.
 static MM_NOINLINE void mk_mod(const double* MM_RESTRICT a, const double* MM_RESTRICT b, int kc, double* MM_RESTRICT C, long ldc, double p, double pinv) {
@@ -442,12 +401,9 @@ static inline void conv_strip(const double* dgt, int nd, const double* tab, int 
 }
 
 // ---- residues -> digits (Chinese remainders) ------------------------------------------------
-// For an integer x, |x| < M/2, with residues r_j:  x = sum_j r'_j (M/p_j) - k M,
-// r'_j = r_j c_j mod p_j, k = round(sum_j r'_j / p_j).  The digits of M/p_j are tabulated, so
-// the digits of x are P-term sums of products below 2^46 (exact), followed by carries.
-// Only the digits from `dlo` upwards are formed; the digits [dlo, dlo+2) of the result are
-// then polluted by the missing carries (by less than 2^30 units of digit dlo) and are dropped
-// by the callers when dlo > 0.
+// For |x| < M/2 with residues r_j: x = sum_j r'_j (M/p_j) - k M, r'_j = r_j c_j mod p_j, k = round(sum_j r'_j / p_j),
+// with the digits of M/p_j tabulated (P-term sums of products below 2^46: exact).  Only the digits from dlo up are
+// formed: digits [dlo, dlo+2) then miss carries (less than 2^30 units of digit dlo), and callers drop them if dlo > 0.
 struct CrtTab {
   const Crt* ctx = nullptr;
   int P = 0, dlo = 0, ndig = 0;   // digits dlo .. dlo+ndig-1 (ndig = Dm - dlo)
@@ -746,7 +702,7 @@ struct TPack {
   // rows of the chunk kc that can be non-zero in the column strip js
   int kuse(int kc, int js) const {
     if (!tri) return kcnt[kc];
-    const long last = (long)(js + 1) * NR - 1;        // last column of the strip
+    const long last = (long)(js + 1) * NR - 1;
     if (last >= K) return kcnt[kc];                    // dense columns after the triangle
     const long k = last - (long)kc * KC + 1;
     return (int)std::min<long>(kcnt[kc], k);
@@ -922,9 +878,8 @@ static inline bool dm_gram(const DM& Xt, int cut, DM& G) {
   if (g < 1) g = 1;
   const int ngroups = (P + g - 1) / g;
   const long nchunk = (r + KC - 1) / KC;
-  // Tasks: (group of g primes) x (range of rows), about four per thread so that the dynamic
-  // schedule balances.  With one range per group a task adds straight into Gres; otherwise
-  // each task has its own accumulators, which are added up afterwards (in parallel).
+  // Tasks: (group of g primes) x (range of rows), about four per thread for the dynamic schedule.  With one range per
+  // group a task adds straight into Gres; otherwise into accumulators of its own, added up afterwards.
   long nrange = par ? (4L * nth + ngroups - 1) / ngroups : 1;
   if (nrange > nchunk) nrange = nchunk;
   const long cap = (long)((size_t)1 << 27) / (long)std::max<size_t>(1, gsize * (size_t)ngroups * g);   // at most 1 GB of accumulators
@@ -1020,12 +975,9 @@ static inline bool dm_gram(const DM& Xt, int cut, DM& G) {
 }
 
 // ---- inverse Cholesky factor in fixed point ---------------------------------------------------
-// T upper triangular with T^T S T = I, all quantities kept with f fractional digits (24 f bits,
-// absolute): every rounding is an absolute perturbation of S of that size, so the result is
-// the exact factor of a matrix S + dS, |dS| of the order of n^2 2^(-24 f).  The caller decides
-// from the size of T whether that is accurate enough.
-// Recursion on halves with exact modular products; MPFR at or below MM_NB columns (serial there:
-// the smaller the blocks, the smaller the part of the routine that does not use the threads).
+// T upper triangular with T^T S T = I, every quantity kept to f fractional digits (24 f bits, absolute): T is the
+// exact factor of some S + dS, |dS| of order n^2 2^(-24 f), and the caller judges from the size of T.  Recursion on
+// halves with exact products, MPFR at or below MM_NB columns.
 #ifndef MM_NB
 #define MM_NB 24
 #endif

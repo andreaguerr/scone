@@ -36,14 +36,14 @@ tests need Python 3.
     macOS:          xcode-select --install; brew install libomp gmp mpfr
     Debian/Ubuntu:  sudo apt-get install g++ make libgmp-dev libmpfr-dev python3
 
-    tar -xzf scone-0.1.0.tar.gz
-    cd scone-0.1.0
+    tar -xzf scone-0.1.1.tar.gz
+    cd scone-0.1.1
     make            # about a minute; the program is build/scone
     make check      # the tests: a few minutes
 
 Every command of this page is typed in that folder. `docs/INSTALL.md` has other systems
 and clusters, the compiler flags that matter, and what to do when a test fails.
-`build/scone --version` prints `scone 0.1.0`, and `build/scone --help` prints
+`build/scone --version` prints `scone 0.1.1`, and `build/scone --help` prints
 the options.
 
 ## A first run
@@ -55,7 +55,7 @@ the options.
 Two threads are plenty for it; without `--threads` scone uses every processor. The
 report, shortened, with `...` where text is left out:
 
-    scone 0.1.0: problem.cone
+    scone 0.1.1: problem.cone
       threads 2; --prec 768 bits: the precision of the data and of the final checks (and of Gram-Schmidt, if it computes the change of variables)
       native cone problem; metric from all constraint rows, in the units of the file
       1 equalities eliminated 1 of the 4 variables
@@ -67,7 +67,7 @@ report, shortened, with `...` where text is left out:
       bound: b.y                         = 2.599999999999103981654908...
       upper bound on the optimum         = 2.600000000000481272622984...
       relative gap 2.649e-13 ...
-      certificate at 768 bits: eta = 1.10e-16 (limit 0.5), lam = 5.82e-15, sigma = 1.00e+00, |e| = 6.40e-31, ...
+      certificate at 768 bits: eta = 5.77e-17 (limit 0.5), lam = 5.82e-15, sigma = 1.00e+00, |e| = 3.36e-31, ...
       feasibility of y, re-evaluated from the input file at 768 bits: 0 of 4 constraints violated
       multipliers: 0 of 4 outside the cone
       wrote out/out.txt and y.txt
@@ -79,7 +79,7 @@ clang). Two more lines, about the reading of the file, go to the standard error.
 
 Line by line (`docs/OUTPUT.md` explains every line and every column):
 
-- `scone 0.1.0: problem.cone`: the version of the program and the file, so
+- `scone 0.1.1: problem.cone`: the version of the program and the file, so
   that a report says which program wrote it.
 - `threads 2; --prec 768 bits`: the threads of the run and the precision of the data and
   of the final checks, 768 bits or 231 decimal digits by default.
@@ -175,9 +175,14 @@ the report prints (`docs/FORMAT.md`, "Numbers written with few digits").
 **SDPB matrix files** (`--pmp FILE`) are the JSON files that SDPB's `pmp2sdp` reads,
 with every polynomial a constant. They are read so that an existing input can be tried
 unchanged. For a new problem the native format is shorter and says more: it has
-equalities, and a disc is a disc and not a matrix. It is also the format to time: a
-matrix file of a bootstrap problem takes the slower of the two ways in which scone
-computes its change of variables (`docs/SDPB.md`, "What differs from SDPB").
+equalities, and a disc is a disc and not a matrix. It is also the format to time. A
+matrix file whose discs stand next to other blocks, as those of a bootstrap problem do,
+is read with the inner product of the change of variables over all its rows (`--metric
+all`, the default), and takes the faster of the two ways in which scone computes that
+change where the scales of the file lie within 2^40 of each other; the native file of
+the same problem takes it in more cases (`docs/SDPB.md`, "What differs from SDPB").
+`--metric unitarity` reads such a file as version 0.1.0 did, over the rows of its discs
+alone, and with the slower way.
 
 ## Using scone in place of SDPB
 
@@ -226,6 +231,12 @@ What a script has to know, because it is not as with SDPB:
   that is refused (exit status 2) touches nothing, and a run that cannot open `out.txt`
   for writing (exit status 5) leaves it as it was: after either, the `out.txt` of an
   earlier run is still in the folder with its text.
+- **The output of a run can hold two or three reports.** On a matrix file whose discs
+  stand next to other blocks, a run that does not end with a certificate is made again,
+  from the start, as with `--metric unitarity`, and a NOTE stands between the reports.
+  The result is the last report: the exit status is that of the run that printed it, and
+  an `out.txt` with text is that run's (`docs/SDPB.md`, "A second attempt on a matrix
+  file").
 - **Exit status 1 does not say whether a file has a solution.** Exit status 3 is given only
   when the file shows the contradiction as it is read. Any other infeasible file ends
   with exit status 1, as a run that did not converge does, and its `out.txt` then says
@@ -260,14 +271,16 @@ what differs.
 - *How many threads?* By default every processor that the job may use, or the value of
   `OMP_NUM_THREADS`. The change of variables and the one matrix product of each
   iteration use them; a small problem gains nothing.
-- *How much memory?* The constraint rows are held at `--prec` bits: about 130 bytes times
-  (rows) times (unknowns) at 768 bits, which is 0.5 GB for 10,000 rows and 400 unknowns.
-  On the problems of the paper, the peak of a run with every core of the node was 2.5 to
-  8.2 times that (`docs/LIMITS.md`, "Sizes and memory"). A problem with 6,000 rows and
-  150 unknowns, 0.12 GB of rows, peaked at 0.3 GB with 4 threads. Part of the peak
-  belongs to the iterations: the fast routine of `--qr` (`docs/OPTIONS.md`) works on a
-  matrix of its own, so one more copy of the rows, in double-double numbers of 16 bytes
-  each, is held for the time of a call.
+- *How much memory?* The constraint rows are held at `--prec` bits: about 130 bytes
+  times (rows) times (unknowns) at 768 bits, which is 0.5 GB for 10,000 rows and 400
+  unknowns. On the problems of the paper, the peak of a run with every core of the node
+  was 2.5 to 8.2 times that with version 0.1.0; under the default of this version a
+  matrix file with blocks of both kinds took up to about 1.45 times the peak of 0.1.0 on
+  the same file (`docs/LIMITS.md`, "Sizes and memory"). A
+  problem with 6,000 rows and 150 unknowns, 0.12 GB of rows, peaked at 0.3 GB with 4
+  threads. Part of the peak belongs to the iterations: the fast routine of `--qr`
+  (`docs/OPTIONS.md`) works on a matrix of its own, so one more copy of the rows, in
+  double-double numbers of 16 bytes each, is held for the time of a call.
 - *Several objectives over the same constraints?* `--objectives FILE` solves them in one
   run and writes each result to `DIR/<label>/`. The `out.txt` there says how that
   objective ended; the exit status is 0 only if every objective is solved.
@@ -329,4 +342,4 @@ the method and `docs/OUTPUT.md` the report. `MANIFEST` has the SHA-256 of every 
 
 A paper that describes scone and its measurements is to appear. Until it has, please
 cite the software itself, as `CITATION.cff` gives it: A. Guerrieri, scone, version
-0.1.0. The licence is MIT; see `LICENSE`. Copyright (c) 2026 Andrea Guerrieri.
+0.1.1. The licence is MIT; see `LICENSE`. Copyright (c) 2026 Andrea Guerrieri.

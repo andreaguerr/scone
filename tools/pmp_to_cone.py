@@ -599,7 +599,7 @@ class Conversion:
             raise Refused("the file has no variable besides the one that the normalization fixes: there is nothing to solve")
         self.normdec = values
         self.items = []
-        self.singles = {}                 # 1 x 1 blocks by the direction of their row: [(side, number of the item)]
+        self.singles = {}                 # 1 x 1 blocks by the direction of their row: [(side, number of the item, row / direction or None)]
         self.notes = []
 
     # a row of the file, the numbers of one entry for all variables, as the numbers of a record

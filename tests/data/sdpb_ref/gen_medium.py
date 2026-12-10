@@ -34,7 +34,7 @@ def block(rows):
 
 rng = random.Random(20261129)
 blocks = []
-# three linear rows first, as the loop writes its constant blocks first
+# three linear rows, as 1 x 1 blocks
 blocks.append(block([[entry(Fr(3, 2), {ip(0): -1, ip(1): Fr(-2, 5)})]]))                  # 1.5 - p0 - 0.4 p1 >= 0
 blocks.append(block([[entry(10, {iq(1): 1})]]))                                             # 10 + q1 >= 0: never active
 blocks.append(block([[entry(Fr(1, 5), {iq(0): 1, iq(1): Fr(1, 2), iq(2): Fr(1, 4)})]]))     # Q(1/2) truncated at degree 2, + 0.2 >= 0

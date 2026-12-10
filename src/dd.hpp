@@ -1,6 +1,6 @@
 // Double-double arithmetic (~106 bits, ~32 significant digits) built from
-// error-free transformations.  Needs a correctly rounded fma (ARM64/x86-FMA).
-// Never compile this with -ffast-math.
+// error-free transformations.  Needs a correctly rounded std::fma (an instruction on ARM64 and x86-FMA, a library
+// call elsewhere).  Never compile this with -ffast-math.
 #pragma once
 #include <cmath>
 

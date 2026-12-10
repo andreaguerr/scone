@@ -22,8 +22,8 @@ word of the iteration that produced the numbers:
 
 The report prints the two numbers that follow from them:
 
-    bound: b.y                         = 2.599999999999103981654908774515202599887e+00
-    upper bound on the optimum         = 2.600000000000481272622984190258033887190e+00
+    bound: b.y                         = 2.599999999999103981654908728356749644384e+00
+    upper bound on the optimum         = 2.600000000000481272622984212083933186451e+00
 
 (these are the two lines of one run of `examples/01_toy`, whose optimum is 13/5; the
 digits beyond the gap differ from one machine to the next). The optimum of the problem

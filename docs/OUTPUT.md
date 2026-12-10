@@ -61,7 +61,7 @@ out the two tables of the iteration.
 
 ## The head
 
-    scone 0.1.0: problem.cone
+    scone 0.1.1: problem.cone
       threads 2; --prec 768 bits: the precision of the data and of the final checks (...)
       native cone problem; metric from all constraint rows, in the units of the file
       1 equalities eliminated 1 of the 4 variables
@@ -72,7 +72,7 @@ out the two tables of the iteration.
 
 | line | what it says |
 |---|---|
-| `scone 0.1.0: problem.cone` | the version of the program, which `build/scone --version` also prints, and the input file as it was named on the command line. Every report begins with this line: keep it with a result |
+| `scone 0.1.1: problem.cone` | the version of the program, which `build/scone --version` also prints, and the input file as it was named on the command line. Every report begins with this line: keep it with a result |
 | `threads`, `--prec` | the number of threads, and the precision at which the file is held and the answer is checked |
 | `native cone problem; metric from ...` | the input format, and the rows over which the change of variables sums its inner product (`--metric`). A matrix file has no such line |
 | `1 equalities eliminated 1 of the 4 variables` | each equality removed one unknown. Lines of the same kind may follow, one for each thing that the reader did to the file: a pair of opposite inequalities read as an equality, a record that does not depend on y and was dropped (`docs/FORMAT.md`, "What is done with the file before the solve") |
@@ -80,9 +80,11 @@ out the two tables of the iteration.
 | `block reduction` | how many blocks are built from fewer independent rows than they have entries, and how many rows that saves. A 2 x 2 block of a matrix file that states a disc has three entries and two independent rows. In a native file a disc is stored with its two rows from the start, and the count is 0 |
 | `read + reduce` | the time of the reading |
 | `preconditioning` | the one-time change of variables: its time, and which of the two ways computed it (`docs/HOW_IT_WORKS.md`, section 2). If it was Gram-Schmidt, a line `Gram-Schmidt because ...` gives the reason, and, in a run that measured a limit beyond 2^40, what was measured. A line `exact products kept beyond their first limit of 2^40: ...` says that the exact products were used on a file whose scales lie further apart than 2^40, with the spread of the scales, the line that stands furthest out, the bound that was measured and the limit that it gives; `from a second computation with 120 bits` in it means that the file was read twice |
-| `NOTE: this is the second attempt on this file. ...` | only in the second of two reports (`docs/HOW_IT_WORKS.md`, section 2; `docs/SDPB.md`, "A second attempt on a matrix file"). It stands as the third line, and says what the first attempt did and what this one does differently: `In this attempt no block is taken for bounding` on a matrix file, `In this attempt the exact products of the change of variables are kept only while the scales of the file lie within 2^40` after exact products kept beyond 2^40. Read the result, the exit status and the files from this second report |
+| `NOTE: this is the second attempt on this file. ...` | only in the report of a second attempt (`docs/HOW_IT_WORKS.md`, section 2; `docs/SDPB.md`, "A second attempt on a matrix file"). It stands as the third line, and says what the attempt before it did and what this one does differently: `In this attempt no block is taken for bounding` on a matrix file, `In this attempt the exact products of the change of variables are kept only while the scales of the file lie within 2^40` after exact products kept beyond 2^40. Read the result, the exit status and the files from the last report. The run that follows a run of the default on a matrix file with blocks of both kinds, below the NOTE of the next row, has no such line: it is the run of the same command line under `--metric unitarity`, and only the second attempt of that run, where it makes one, has the line |
+| `NOTE: the run above read this file with its inner product over all rows (--metric all): ...` | a line of its own, before the head of a report, after a run under the default on a matrix file with blocks of both kinds that did not end with a certificate within the gap asked, or stopped in its change of variables: it says which blocks the reader took for bounding and how their rows entered the inner product, and that everything below it is the output of the same command line under `--metric unitarity`, that run's own second attempt included (`docs/SDPB.md`, "A second attempt on a matrix file", quotes it whole). Read the result, the exit status and the files from the last report |
 | `NOTE: the developer setting ... is in force` | a variable of `docs/DEVELOPING.md` was set: the run is not the solver as this page describes it |
-| `metric from 4 bounding blocks (6 rows)` | the blocks and rows over which the inner product of the change of variables is summed. For a native file these are all of them. For a matrix file they are the blocks that bound the size of an amplitude, such as discs (the report also calls them norm-bounded) |
+| `metric from 4 bounding blocks (6 rows)` | the blocks and rows over which the inner product of the change of variables is summed. For a native file these are all of them. For a matrix file they are the blocks that bound the size of an amplitude, such as discs (the report also calls them norm-bounded), as the reader took them for bounding: under `--metric unitarity`, and under the default for a file in which the reader took every block or none (`metric from 0 bounding blocks (0 rows)`: the inner product is then over all rows) |
+| `metric from all 129 rows (--metric all: the 78 rows of 39 bounding blocks, in the frame in which they bound the unknowns, and the 51 rows of the 8 other blocks)` | the same, for a matrix file with blocks of both kinds under the default, `--metric all`: the inner product is over all rows, the bounding blocks in the frame in which they bound the unknowns and every other block with its own rows (`docs/SDPB.md`, "A second attempt on a matrix file"; `docs/OPTIONS.md`, `--metric`) |
 | `cancellation depth of the basis ~ 2^0 (1e0)` | how many bits (in parentheses: decimal digits) the unknowns of the file cancel against each other in the constraint rows. `--prec` must be well above it: a WARNING is printed when the depth is more than 60% of `--prec` |
 
 ## The first table: centring
@@ -190,18 +192,19 @@ The line `N path iterations` counts the start that gave the result (and a path f
 centred point before it); the NOTEs carry the iterations of the other starts. A report
 without these NOTEs is the report of a run in which no larger start was made.
 
-A report can hold two attempts (`docs/HOW_IT_WORKS.md`, section 2; `docs/SDPB.md`, "A
-second attempt on a matrix file"). One NOTE stands between them, and the lines of the
-result are those below the last line that begins `scone 0.1.0:`.
+The output of a run can hold two reports, and on a matrix file three
+(`docs/HOW_IT_WORKS.md`, section 2; `docs/SDPB.md`, "A second attempt on a matrix
+file"). One NOTE stands between two of them, and the lines of the result are those below
+the last line that begins `scone 0.1.1:`.
 
 ## The result
 
     result: optimal to the requested tolerance, certified at high precision: no point that satisfies the constraints has an objective above the upper bound (see below)
-      bound: b.y                         = 2.599999999999103981654908774515202599887e+00
-      upper bound on the optimum         = 2.600000000000481272622984190258033887190e+00
-      relative gap 2.649e-13  (in units of the objective: 1.38e-12 the complementarity xh.s of the certifying multipliers, 1.51e-28 for eta
+      bound: b.y                         = 2.599999999999103981654908728356749644384e+00
+      upper bound on the optimum         = 2.600000000000481272622984212083933186451e+00
+      relative gap 2.649e-13  (in units of the objective: 1.38e-12 the complementarity xh.s of the certifying multipliers, 7.94e-29 for eta
         and for rounding)
-      certificate at 768 bits: eta = 1.10e-16 (limit 0.5), lam = 5.82e-15, sigma = 1.00e+00, |e| = 6.40e-31, 0 correction solves (...)
+      certificate at 768 bits: eta = 5.77e-17 (limit 0.5), lam = 5.82e-15, sigma = 1.00e+00, |e| = 3.36e-31, 0 correction solves (...)
         What is proved.  ...
       feasibility of y, re-evaluated from the input file at 768 bits: 0 of 4 constraints violated
         (2 discs, 2 linear; 2 saturated; smallest relative slack 1.28e-14 at line 13)
@@ -222,7 +225,7 @@ result are those below the last line that begins `scone 0.1.0:`.
 | `certificate at 768 bits` | the four numbers of the certificate (`docs/CERTIFICATE.md`): `eta`, which must be at most 0.5; `lam`, a lower bound on the smallest eigenvalue of every multiplier; `sigma`, a lower bound on the smallest singular value of the constraint rows; `\|e\|`, what the multipliers miss of their equation. A correction solve is one linear solve that moved the multipliers of the iteration closer to their equation |
 | `What is proved.` | the same in words, with the terms that add up to `\|e\|` and the allowances that were added to the upper bound and subtracted from b.y. A line `(eta is \|e\| / mu here ...)` says that the certificate weighed every block with its own multiplier. The paragraph ends by saying where the certifying multipliers xh came from: "those of the iteration, as they are" when the multipliers of the last iterate passed unchanged, or "corrected for what these miss of their equation" when the certificate first moved them closer to their equation. The certificate holds for the xh that came out, whichever it was |
 | `feasibility of y` | the file was read again and every constraint evaluated at the y that is written: how many are violated and, on a further line, how many are undecided because their slack is below what `--prec` resolves |
-| `(2 discs, 2 linear; 2 saturated; smallest relative slack ... at line 13)` | the constraints by kind. `saturated` counts the constraints other than linear rows whose slack is below 1e-6 of their size: they are active at this solution. Then the constraint that is closest to its boundary, with its line in the file |
+| `(2 discs, 2 linear; 2 saturated; smallest relative slack ... at line 13)` | the constraints by kind. `saturated` counts the constraints other than linear rows whose slack is below 1e-6 of their size: they are active at this solution. Then the constraint that is closest to its boundary, with its line in the file. The relative slack is (2 Im T - \|T\|^2) / \|Im T\| for `U`, with T = g.y; 1 - \|S\|^2 / r^2 for `D`; the value over the size of its terms for `L`; (t - \|z\|) / (\|t\| + \|z\|) for `Q`; the smallest pivot over the largest diagonal entry for `P`, `H` and `C` |
 | `1 equalities: 0 not satisfied; ...` | the `E` records at y, with the largest residual relative to the size of its terms |
 | for a matrix file: `0 of 6 blocks violated`, then `(smallest pivot of a block, relative to its largest diagonal entry: ..., in block 4, counting from 0)` | the same check on the blocks of the matrix file. The pivot is the number that decides the sign of a block in an elimination. If two opposite 1 x 1 blocks were read as an equality, two more lines name them and say that they hold as an equality does, to 2^-384 of the size of their terms at 768 bits |
 | `multipliers: 0 of 4 outside the cone` | the multipliers that certify are positive semidefinite, each checked with a bound on its rounding |
@@ -385,11 +388,13 @@ How the folder is handled:
   `DIR` before the run. The `y.txt` of an earlier run is left alone until this run
   writes its own.
 - A second attempt (`docs/HOW_IT_WORKS.md`, section 2; `docs/SDPB.md`, "A second
-  attempt on a matrix file") starts as every run starts: the `out.txt` that the first
-  attempt wrote is emptied before anything is read, and the second attempt writes its
-  own files when it has a result. So after it an `out.txt` with text is that of the
-  second attempt, with its `y.txt` next to it; an empty `out.txt` means that the second
-  attempt ended before it wrote, and the `y.txt` can then be that of the first attempt.
+  attempt on a matrix file"), and the run of a matrix file under `--metric unitarity`
+  that follows a run of the default, start as every run starts: every `out.txt` that
+  the run before wrote, in `DIR`, in the folder of `--outDir` and in the folders of the
+  labels, is emptied before the input file is read, and the new run writes its own
+  files when it has a result. So after them an `out.txt` with text is that of the last
+  run that wrote one, with its `y.txt` next to it; an empty `out.txt` means that the
+  last run ended before it wrote, and the `y.txt` can then be that of an earlier run.
 - The two files are written when the run has a result, whatever the verdict: `y.txt`
   first and `out.txt` last, so that an `out.txt` with text has the `y.txt` of the same
   run next to it. A run that ends before that (a file that is refused, a problem found
@@ -433,11 +438,24 @@ In this section the matrix file has variables z_0, ..., z_N and J blocks, number
 
 The numbers are written as SDPB writes them: in plain decimal notation, `0.5999...`, and
 with an exponent only when they are small, `8.0841...e-05`. At 768 bits a number has
-about 232 digits. z and the blocks are those of the final check, which reads the file
-again and evaluates every block at `--prec` bits at the y that is written: the matrices
-of `c_minus_By` are the ones behind the line `0 of J blocks violated` of the report. A
-block that binds at the optimum has a zero eigenvalue there, which is how a script that
-adds and removes constraints between solves finds the binding ones.
+about 232 digits, and fewer where it ends earlier: as in SDPB's notation, the zeros at
+the end of a number are not written. The y of a run whose change of variables the exact
+products computed is a binary number of fewer bits than `--prec`, written as the program
+holds it, and its digits end where its bits end: after about 180 in most runs of the
+tests, in which the iteration ends in double-double, the first entry of the default
+`--work`, at the default `--prec`; further where the iteration goes on to a wider entry,
+up to all of them (`y.txt` of `--out`, in another notation, writes as many digits as
+always, the last of them zeros where the number ends earlier). So do those of z, and
+those of the blocks where the numbers of the file are binary fractions. Under the default,
+`--metric all`, that includes a matrix file with blocks of both kinds whose scales lie
+within 2^40 of each other, whose change of variables version 0.1.0 computed by
+Gram-Schmidt. The digits of y beyond those that the gap fixes are not part of the result
+(`docs/SDPB.md`, "The solution y"). z and the blocks are those of the final check, which
+reads the file again and evaluates every block at `--prec` bits at the y that is
+written: the matrices of `c_minus_By` are the ones behind the line `0 of J blocks
+violated` of the report. A block that binds at the optimum has a zero eigenvalue there,
+which is how a script that adds and removes constraints between solves finds the binding
+ones.
 
 **What each number of `out.txt` means here, and where that is not SDPB's meaning.**
 

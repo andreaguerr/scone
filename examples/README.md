@@ -37,8 +37,9 @@ and writes neither.) The script compares `out/sdpb/out.txt` with `sdpb_out.txt`,
 to their size. Both solvers were asked for a relative gap of 1e-12, and the two
 objectives of each enclose the optimum, so the objectives of the one can differ from
 those of the other by a few times 1e-12 and no more: ten digits is what the two files
-can share. On `02_toy_sdpb` they differ by 9e-14 and 5e-13, on
-`04_two_particles_2d_sdpb` by 5e-13 and 5e-12.
+can share. On `02_toy_sdpb` they differ by 9e-13 and 9e-13, on
+`04_two_particles_2d_sdpb` by 5e-13 and 3e-12.
+
 
 The script prints one line per check, eight in all, and ends with exit status 0 if
 all eight pass.

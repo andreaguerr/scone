@@ -79,10 +79,16 @@ feasible points.
   a run prints its own (`docs/OUTPUT.md`, "The result").
 - **Memory.** The input is text, and all constraint rows are held in memory at `--prec`
   bits: about 130 bytes for each entry of the matrix (rows) x (unknowns) at the default
-  768 bits. The peak of a whole run was 2.5 to 8.2 times that in the runs of this
-  version on the 31 files above, each with every core of its node (40 or 64 threads):
-  330 to 820 bytes for each entry with native files, and 620 to 1,060 with matrix files
-  (`--pmp`). Five of them, and a file made for this table:
+  768 bits. The peak of a whole run was 2.5 to 8.2 times that in the runs of version
+  0.1.0 on the 31 files above, each with every core of its node (40 or 64 threads): 330
+  to 820 bytes for each entry with native files, and 620 to 1,060 with matrix files
+  (`--pmp`). This version reads a native file as 0.1.0 did. Under its default it reads a
+  matrix file with blocks of both kinds over all its rows, and that can take more
+  memory: on the matrix files of the problems of the paper that both versions solved,
+  each run with 64 threads on the same node as the run of 0.1.0 on the same file, the
+  peak was up to about 1.45 times that of 0.1.0 on the smaller single-scalar files, and
+  at most about 1.15 times on the others. Five of the 31 files, and a file made for this
+  table:
 
   | the problem | unknowns | rows | the rows at 768 bits | peak of the run |
   |---|---|---|---|---|
@@ -123,9 +129,12 @@ feasible points.
 - **No binary format, no checkpoint, no warm start.** A run starts from the text file
   every time, and a run that is stopped leaves nothing to continue from. With
   `--objectives` several objectives share one reading and one change of variables.
-- **Numbers.** A number of the file that is not zero must lie between 1e-100000000 and
-  1e+100000000 in size. `--prec` goes from 101 to 16777216 bits, `--threads` from 1 to
-  4096; a value outside its range ends the run at once with exit status 2.
+- **Numbers.** A number of a native file that is not zero, written d.ddd x 10^E with a
+  first digit d other than 0, needs E from -100000000 to 100000000 (`docs/FORMAT.md`,
+  "What the reader requires"); the program's message gives this range in round terms,
+  between 1e-100000000 and 1e+100000000 in size. `--prec` goes from 101 to 16777216
+  bits, `--threads` from 1 to 4096; a value outside its range ends the run at once with
+  exit status 2.
 
 ## What the reader does to the file
 
@@ -259,7 +268,7 @@ constraints leave no such point is solved only where the reader can restate it.
 - **Exact pairs are restated.** Two inequalities of which one is minus a positive
   multiple of the other are read as the equality they state (above). So are two matrix
   records of the same kind and size of which one is minus a positive multiple of the
-  other, entry by entry.
+  other, entry by entry. `U`, `D`, `Q` and `C` records are never half of a pair.
 - **Other cases are named, and the problem is then not solved.** Three or more
   inequalities of which a positive combination vanishes (y1 >= 0, y2 >= 0,
   -y1 - y2 >= 0), a pair that is opposite only once other equalities are used, a disc
@@ -307,9 +316,11 @@ from the others.
   computation), if the run has the default rule of the gap, a `--gap` of 1e-30 or
   larger and no `--eval-y`, if the problem file and the file of `--objectives` are
   regular files that can be read again from their beginning (not a pipe; the standard
-  input only where the system opens the file behind it anew, as Linux does), and if no
+  input only where the system opens the file behind it anew, as Linux does), if no
   entry of R^-1 that the zeros of the rows show to be zero came out different from
-  zero (`docs/HOW_IT_WORKS.md`, section 2). Otherwise Gram-Schmidt computes the change
+  zero (`docs/HOW_IT_WORKS.md`, section 2), and if the file is not a matrix file with
+  blocks of both kinds read under `--metric all`, whose exact products are kept within
+  2^40 only ("Matrix files", below). Otherwise Gram-Schmidt computes the change
   of variables, and the report says which line stands apart and what was measured:
   "Gram-Schmidt because line 4 stands too far from the other constraints ...". The rule
   looks at sizes only, so a file with one constraint that is never active goes the same
@@ -342,8 +353,9 @@ and the line under `preconditioning` says why, in these cases:
 - a `--gap` below 3e-67;
 - scales further apart than the limit of the run (above);
 - an inner product over a part of the rows: `--metric unitarity` with constraints that
-  do not bound the size of an amplitude, and every matrix file that has blocks of both
-  kinds, as the two matrix files of `examples/` do;
+  do not bound the size of an amplitude, which on a matrix file means every file that
+  has blocks of both kinds, as the two matrix files of `examples/` have (under the
+  default, `--metric all`, such a file has its inner product over all rows);
 - a cancellation of the basis deeper than the routine was built for, which is about
   2^490. `examples/05_cancelling_basis/make_problem.py 250` writes a problem whose
   cancellation depth is 2^603; with `--prec 2400` the report says "Gram-Schmidt
@@ -408,7 +420,7 @@ iteration did.
 - **What was not measured.** Matrices with 128 columns or more are 33,807 of those
   calls, so a failure as rare as the one at 32 columns (5 in 100,000) could not have
   been seen at the sizes of large problems. Only the largest entry of the error was
-  measured. The routine is long, 2,916 lines, and what is known of its accuracy is
+  measured. The routine is long, 2,798 lines, and what is known of its accuracy is
   these measurements, not a proof.
 - **What protects the result.** The solver checks every factor that the routine
   returns and takes the loop where the routine gives none or the check refuses it;
@@ -452,8 +464,12 @@ unchanged (`docs/SDPB.md`). The native format is the better statement of a probl
 - **Equalities are recognised only as pairs of opposite 1 x 1 blocks, and only when
   the normalization is a unit vector** (1, 0, ..., 0). With another normalization the
   report names the two blocks and says that they are left as they stand; the feasible
-  set then has no interior, and the run is not solved. Opposite blocks of size 2 or
-  more are not looked for. Write such a problem in the native format, with `E` records.
+  set then has no interior, and the run is not solved. The same is done, with the reason
+  in the report, when a number of such a pair has a decimal exponent beyond 20000 in
+  size, when the equalities are beyond the allowance of exact work, or when they fix
+  every variable: a matrix file has no elimination in rounded numbers. Opposite blocks
+  of size 2 or more are not looked for. Write such a problem in the native format, with
+  `E` records.
 - **A normalization that is not a unit vector** makes every coefficient a difference
   of two terms, computed in rounded numbers; where the two cancel, the coefficient is
   computed again from the decimal numbers of the file, in fractions. Where that cannot
@@ -469,37 +485,50 @@ unchanged (`docs/SDPB.md`). The native format is the better statement of a probl
   the final check may then leave it undecided.
 - **A block with a row and a column of zeros** is solved: the reader takes that
   direction out of the block.
-- **Blocks that the reader takes for bounding, and the second attempt.** The reader
-  decides by a test on the numbers of a block whether the block bounds the unknowns,
-  and builds the change of variables on the blocks that pass. A block can pass without
-  bounding anything. Where a run ends with exit status 1 and no upper bound after its
-  bounding blocks left directions of the unknowns unseen, the file is solved a second
-  time with no block taken for bounding (`docs/SDPB.md`, "A second attempt on a matrix
-  file"). What this does not do:
-  - It does not help where a block that bounds nothing stands next to blocks that do,
-    and together they see every direction: no second attempt is made, and the run ends
-    without a certificate. For such a file the reading without bounding blocks can be
-    asked for with `SCONE_NO_BOUNDING=1` (`docs/DEVELOPING.md`).
-  - It is not made after a run that has established an upper bound, also one that is
-    not within `--gap`: that bound stands. With `--objectives` it is made only if no
-    objective ended with an upper bound.
-  - It does not make a problem solvable that has no optimum. SDPB's mixed-correlator
-    example as a matrix file, with its polynomial blocks sampled on a fixed grid, is
-    one: its second attempt gets through the change of variables and ends, rightly,
-    without a certificate ("the objective may have no bound along a direction of the
-    feasible set"). This is not the native file of the same problem sampled at a list
-    of points, of which "Problems it does not take" speaks.
-  - It costs a second run, and a second attempt can end without a certificate as well.
-    The standard output then holds two reports, neither with a certificate. Each
-    attempt can also try the larger starts.
-- **Unitarity blocks next to positivity blocks.** A matrix file that has blocks of both
-  kinds takes the inner product of its change of variables over the bounding blocks
-  only, and so always takes Gram-Schmidt ("The change of variables", above), which can
-  be most of the time of a large run. Convert such a file to the native format with
-  `tools/pmp_to_cone.py` (`docs/WRITING.md`): the native file is solved with the inner
-  product over all rows (`--metric all`, the default), by the exact products. (The
-  developer setting `SCONE_NO_BOUNDING=1` reads the matrix file that way too,
-  `docs/DEVELOPING.md`.)
+- **Blocks that the reader takes for bounding, and the runs that follow.** The reader
+  decides by a test on the numbers of a block whether the block bounds the unknowns. A
+  block can pass without bounding anything. Under the default, `--metric all`, the
+  inner product of the change of variables is over all rows, and such a block enters it
+  in a frame that the rounding of its numbers has chosen; a run on a file with blocks of
+  both kinds that does not end with a certificate is made again as under `--metric
+  unitarity`. Under `--metric unitarity`, as in version 0.1.0, the change of variables
+  is built on the bounding blocks alone, and where a run ends with exit status 1 and no
+  upper bound after its bounding blocks left directions of the unknowns unseen, the file
+  is solved a second time with no block taken for bounding (`docs/SDPB.md`, "A second
+  attempt on a matrix file"). What this does not do:
+  - Under `--metric unitarity` it does not help where a block that bounds nothing
+    stands next to blocks that do, and together they see every direction: no second
+    attempt is made, and the run ends without a certificate. The reading of the default
+    can serve such a file: the file of the tests of this kind is certified by it at
+    once. The reading without bounding blocks can also be asked for with
+    `SCONE_NO_BOUNDING=1` (`docs/DEVELOPING.md`).
+  - The attempt with no block taken for bounding is not made after a run that has
+    established an upper bound, also one that is not within `--gap`: that bound stands.
+    With `--objectives` it is made only if no objective ended with an upper bound. The
+    run under `--metric unitarity` that follows a run of the default is made all the
+    same, and what it gives replaces what that run gave.
+  - Neither reading makes a problem solvable that has no optimum. SDPB's
+    mixed-correlator example as a matrix file, with its polynomial blocks sampled on a
+    fixed grid, is one: under `--metric unitarity` its second attempt gets through the
+    change of variables and ends, rightly, without a certificate ("the objective may
+    have no bound along a direction of the feasible set"), and under the default the
+    run over all rows that comes before it ends without one as well. This is not the
+    native file of the same problem sampled at a list of points, of which "Problems it
+    does not take" speaks.
+  - It costs the runs that follow, and each of them can end without a certificate as
+    well: under the default a file with blocks of both kinds that is not certified is
+    solved twice, or three times, and the standard output then holds two or three
+    reports, none with a certificate. Each run can also try the larger starts.
+- **Unitarity blocks next to positivity blocks.** Under the default, a matrix file that
+  has blocks of both kinds takes the inner product of its change of variables over all
+  rows, and the exact products compute it where the scales of the file lie within 2^40
+  of each other. Beyond that, their result is discarded, the file is read a second
+  time, and Gram-Schmidt computes the change of variables over all rows ("The change
+  of variables", above), which can be much of the time of a large run. Under `--metric
+  unitarity`, as in version 0.1.0, the inner product is over the bounding blocks only,
+  and the change of variables always takes Gram-Schmidt. The native file of the same
+  problem, which `tools/pmp_to_cone.py` writes (`docs/WRITING.md`), can keep the exact
+  products beyond 2^40, up to the limit that its run measures ("Scales", above).
 - **The multipliers of the output folder.** For a file that has a bilinear basis or a
   reduced scaling of its own, which change SDPB's X and Y in a way that scone does not
   follow, a run with `X` or `Y` in `--writeSolution` writes no file and ends with exit
@@ -563,7 +592,8 @@ unchanged (`docs/SDPB.md`). The native format is the better statement of a probl
   standard output, and NOTEs and messages to the standard error. A program that starts
   scone with both streams as pipes and reads neither of them until scone has ended can
   wait for ever once what scone prints is more than a pipe holds; after a second
-  attempt there are two reports. Read the streams as they come, or send them to files.
+  attempt there are two or three reports. Read the streams as they come, or send them
+  to files.
 - **Several threads that find the same fault.** When the rows of blocks are too close
   to dependent to be brought to unit size after the change of variables, each thread
   that finds such a block prints its line, `block ... which lost rank; raise --prec`,

@@ -1,14 +1,7 @@
-// Primal-dual interior-point method for
-//
-//     maximize  b.y    subject to   s = c + A y  in  K,
-//
-// K = product of small positive-semidefinite cones (d x d, d = 1, 2, 4, ...),
-// A = B Atilde with Atilde dense (m x n, m >> n) and B block diagonal.
-// Nesterov-Todd scaling, Mehrotra predictor-corrector, infeasible start.
-// Multiplier x in K; optimality:  A^T x + b = 0,  x.s = 0;  c.x >= b.y.
-//
-// Generic in the scalar type R (double, dd, Mp).  The only O(m n^2) step is
-// the Schur complement  S = Atilde^T K Atilde  (K block diagonal, r_j x r_j).
+// Primal-dual interior-point method (Nesterov-Todd scaling, Mehrotra predictor-corrector) for
+//     maximize b.y  subject to  s = c + A y  in K,
+// K a product of small positive-semidefinite cones, A = B Atilde (Atilde dense, m x n; B block diagonal); multiplier
+// x in K, optimality A^T x + b = 0 and x.s = 0.  Generic in the scalar type R (double, dd, Mp).
 #pragma once
 #include <omp.h>
 #include <algorithm>
@@ -35,10 +28,9 @@ template <class R> struct Work {
   std::vector<R> B;    // per block p x r (row-major), B^T G B = I
   std::vector<R> c;    // ptot
   std::vector<R> b;    // n
-  // For the bound on rho of Ipm::run under the rule of the certificate (see there, and HiProblem::frame in
-  // src/pmp.hpp): the scales of the blocks in the frame in which the rows are orthonormal (per block its d numbers,
-  // block j at offL[j]) and the floor under the squared singular values of the rows that goes with them.  sig2 = 0:
-  // no such frame, the stage establishes a floor for its own rows (Ipm::rows_floor) and the scales are not used.
+  // For the bound on rho in Ipm::run: per block the d scales (block j at offL[j]) of the frame in which the rows are
+  // orthonormal (HiProblem::frame, src/pmp.hpp), and sig2, a floor under their squared singular values there.
+  // sig2 = 0: no such frame, and the stage takes its own floor (Ipm::rows_floor).
   std::vector<R> scale;
   double sig2 = 0;
   // derived
@@ -56,9 +48,7 @@ template <class R> struct Work {
   }
 };
 
-// [sdpb-out]
-// One Newton iteration with the numbers of its line of the iteration log, kept when IpmOptions::iterations points
-// somewhere: for the file iterations.json of an output folder in SDPB's layout (src/sdpb_out.hpp).
+// The numbers of one Newton iteration, for iterations.json of an output folder in SDPB's layout (src/sdpb_out.hpp).
 struct IpmIteration {
   bool path;                       // an iteration of run(), along the path; false: of the centring (pd_newton)
   double mu;                       // run(): x.s / D at the iterate the step starts from; centring: the mu it aims at
@@ -68,42 +58,28 @@ struct IpmIteration {
   double time;                     // omp_get_wtime() when the step was done
   std::string stage;               // IpmOptions::tag
 };
-// [sdpb-out]
-// The default of the option --qr, here and nowhere else: true, "fast" (the routine of src/qr_precond.hpp is asked first
-// for the triangular factor of the QR route, see IpmOptions::qr_fast); false, "gs" (the Gram-Schmidt loop always).  The
-// driver takes the default of its option, the word in its usage text and the line of its report from this constant.
+// The default of --qr (true: "fast", false: "gs"), here and nowhere else: the driver takes the default of the
+// option, its usage text and its report line from this constant.
 constexpr bool QR_FAST_BY_DEFAULT = true;
 
 struct IpmOptions {
   int maxit = 200;
   double gap_tol = 1e-12;     // relative duality gap, SDPB definition
-  // Largest residual of the multiplier equation, max_k |(A^T x + b)_k| with |b| = 1, at which
-  // a point is accepted when no radius is known (--feas; see run()).  It says that x is a
-  // multiplier at all, and is not the place to ask for accuracy, which is the gap's: the
-  // default is far below the residual of a point that is no solution (of order one at a
-  // generic start) and above what double-double leaves on S-matrix bootstrap problems (1e-22
-  // to 1e-19), so that a stage that has reached the gap is not kept waiting on rounding.
+  // --gap-rule distance only: the largest max_k |(A^T x + b)_k| (with |b| = 1) at which a point is accepted when no
+  // radius is known (--feas).
   double feas_tol = 1e-15;
   double obj_scale = 1.0;     // true objective = obj_scale * solver objective + obj_const
   double obj_const = 0.0;
   bool verbose = true;
   const char* tag = "";
-  // tuning knobs (experimental)
-  double init_x = 1.0, init_s = 1.0;   // size of the identity shift of the starting point
+  double init_x = 1.0, init_s = 1.0;   // every block of the starting point is shifted to at least this times the identity
   bool single_step = false;            // same step length for (y, s) and x
   int stall_iters = 40;
-  // Proximal weight.  The path that is followed is the central path of the
-  // barrier  -sum_j log det S_j(y) + (rho0/2) |y|^2 :
-  //     s = c + A y,   A^T x + b = mu rho0 y,   x o s = mu e.
-  // The extra term vanishes with mu, so the limit is an exact optimum; it keeps
-  // the path bounded along directions that the constraints barely see.
+  // Proximal weight (--rho): the path then satisfies A^T x + b = mu rho0 y in place of A^T x + b = 0, a term that
+  // vanishes with mu and keeps the path bounded along directions that the constraints barely see.
   double rho0 = 0.0;
-  // Upper bound on the distance between two feasible points in the solver's
-  // variables (from the norm-bounded blocks; 0 = unknown).  It turns the residual
-  // of A^T x + b = 0 into a rigorous term of the duality gap, see run().  When it
-  // is unknown the distance to the optimum is estimated as twice the distance
-  // already travelled from the reference point (Ipm::yref), and the residual must
-  // be below feas_tol as well.
+  // --gap-rule distance: a bound on the distance between two feasible points (0: unknown, and then estimated as twice
+  // the distance from Ipm::yref, with the residual held below feas_tol as well).
   double radius = 0.0;
   // mixed precision: relative residual and iteration limit of the inner solves
   // (run() asks in addition for a hundredth of the residual of the multiplier equation)
@@ -113,97 +89,49 @@ struct IpmOptions {
   double kappa = 3.0;                  // phase 2 starts at mu = kappa * sqrt(b^T H^{-1} b)
   double center_tol = 0.1;             // Newton decrement at which the iterate counts as centred
   int center_maxit = 200;
-  // How the Schur complement S = Ahat^T Ahat is formed when the factorisation type is double-double:
-  // true: the blocked product of src/syrk_tiles.hpp; false: one dot product per entry (dot_k), without
-  // that product.  The two agree to rounding (about 2^-100 of sqrt(S_kk S_ll)).  (--schur)
+  // --schur: in double-double, S = Ahat^T Ahat is formed by the blocked product of src/syrk_tiles.hpp (true) or by one
+  // dot product per entry (false).
   bool schur_tiles = true;
-  // Asked by the centring when the slacks of some blocks have shrunk together for many iterations (see
-  // pd_newton): the blocks, as indices of the solver.  true: it is established, in exact arithmetic on the
-  // numbers of the input, that these constraints hold only with equality, so that the feasible set has no
-  // interior and no centring can succeed at any precision.  Empty: never asked.
+  // Asked by pd_newton about blocks whose slacks shrink together: true if it is established, exactly and on the numbers
+  // of the input, that they hold only with equality (no interior: no centring can succeed).  Empty: never asked.
   std::function<bool(const std::vector<long>&)> no_interior;
-  // How the stopping test of run() weighs the residual r = A^T x + b of the multiplier equation (--gap-rule).
-  //   true,  "metric" (the default of the driver): the size of r in the metric of the multipliers,
-  //                          rho = sqrt(r^T M^-1 r),   M = A^T (x (x) x) A,
-  //          for which  b.y* <= b.y + (1 + rho) x.s  holds for every feasible y* as soon as y is feasible, x is in
-  //          the cone and rho <= 1 (the proof is with the test in run()).  No distance enters, and feas_tol is not used.
-  //          The test is PROVISIONAL: a point that it accepts goes to the certificate of the driver, at --prec bits,
-  //          and the run ends as solved only on the word of that certificate.
-  //   false, "distance": |r| times a distance (radius, or the estimate described above), and feas_tol on r itself:
-  //          an estimate, not a proof; kept as an option for comparisons.
+  // --gap-rule.  true, "metric": the residual r = A^T x + b counts as rho = sqrt(r^T M^-1 r), M = A^T (x (x) x) A,
+  // and a point that passes is offered to the certificate of the driver, which decides; false, "distance": |r| times
+  // a distance, an estimate.
   bool gap_metric = false;
-  // "metric": the largest rho at which run() sends a point to the certificate.  The inequality holds up to rho = 1; the
-  // number of the iteration is an upper bound on rho whatever its solve returned (see run()), computed from a residual
-  // that carries the rounding of the working arithmetic.  The factor two keeps an entry of --work from offering points
-  // that the certificate, which has a limit of 1/2 of its own on a number of the same kind, then refuses.  (A developer
-  // setting can move this limit, SCONE_GAP_RHO; it cannot move the limit of the certificate, which is not an option.)
+  // "metric": the largest rho at which run() offers a point (its bound holds up to 1).  SCONE_GAP_RHO moves it; the
+  // certificate keeps its own limit of 1/2.
   double rho_max = 0.5;
-  // "metric": after the certificate has refused a point of this path for a reason that more digits do not remove, run()
-  // offers no point until the complementarity x.s has come below this (a tenth of that of the point refused): the
-  // same point is not offered twice.
+  // "metric": run() offers no point until x.s is below this (set by the driver after a refusal, so that the same point
+  // is not offered twice).
   double offer_below = std::numeric_limits<double>::infinity();
-  // "metric": how many points run() may still offer of the second kind (the complementarity alone within the gap, and a
-  // rho that does not come down: see run()).  The driver counts them over a whole path.  And the complementarity below
-  // which the next one may be offered (a tenth of that of the last one refused).  The two kinds have each their own
-  // limit: a point of the second kind that is refused at a false optimum, where x.s is tiny, must not keep the entry
-  // from offering the true optimum, which it reaches later with rho within its limit and a larger x.s.
+  // "metric": how many points of the second kind (see run()) may still be offered, and the x.s below which the next one
+  // may be: apart from offer_below, so that a refusal at a false optimum does not block the true one.
   int unsure_offers = 3;
   double unsure_below = std::numeric_limits<double>::infinity();
-  // [sdpb-out]
   std::vector<IpmIteration>* iterations = nullptr;   // where every Newton iteration leaves its numbers, if anywhere
-  // [sdpb-out]
-  // The QR route of the factorisation (Ipm::schur(), route (b)) when the factorisation type is double-double:
-  // true: the fast routine of src/qr_precond.hpp first, its factor checked by the solver (src/qr_check.hpp), and the
-  // Gram-Schmidt loop when the routine gives no factor or the check refuses it; false: the loop always,
-  // without that routine.  (--qr)  The routine is asked only for rows that are many and tall enough
-  // (qr_check::asked): for the others the loop computes the factor with either value.
+  // --qr, in double-double and for the rows that qr_check::asked admits: true asks the routine of src/qr_precond.hpp
+  // first (its factor checked, src/qr_check.hpp; the Gram-Schmidt loop where it gives none or is refused); false: the
+  // loop always.
   bool qr_fast = QR_FAST_BY_DEFAULT;
-  // For the tests of that route (the developer setting SCONE_QR_FAULT).  1: every call of the fast routine counts
-  // as "no factor"; 2: one row of its factor is multiplied by 1 + 2^-20 before the check sees it; 3: by 2;
-  // 4: its factor is made wrong at order one along a direction that a check with two fixed
-  // vectors of signs cannot see (qr_check::spoil_along_pair).
+  // SCONE_QR_FAULT, for tests: 1 the fast routine gives no factor; 2 or 3 one row of its factor is multiplied by
+  // 1 + 2^-20 or by 2; 4 it is wrong at order one along a direction two fixed sign vectors miss (qr_check.hpp).
   int qr_fault = 0;
-  // SCONE_DEBUG: one line on standard error for every factorisation through QR, with the number of the check for
-  // the factor of the fast routine and for that of the loop on the same rows.  The loop is then run in every
-  // call, for the comparison only: the factor that the solver uses is the one it uses without this setting.
+  // SCONE_DEBUG: one line on standard error per factorisation through QR.  The loop then also runs after an accepted
+  // factor of the fast routine, for the comparison only: the factor used stays the routine's.
   bool qr_debug = false;
-  // [larger-starts]
-  // The watch of run() (rule of the certificate only; 0: no watch, and run() is then the run without it, statement
-  // for statement).  With watch = N > 0 run() counts the iterates in a row of this kind:
-  //   y satisfies every constraint to within WATCH_SLACK (c + A y differs from the slack s of the iterate, which
-  //     is inside the cone, by less than that in every entry),
-  //   the rho of the iteration log is above WATCH_RHO and finite (the bound of run() on what the multipliers miss
-  //     of their equation, in their own metric: by that measure the iterate is far from the central path.  An
-  //     iterate for which run() could establish no such bound, whose rho the log prints as "inf", is not counted:
-  //     that is no measure of a distance, and where an entry has no bound at any iterate, as it has none without a
-  //     floor under its rows, a start with a larger starting slack would be made in vain), and
-  //   both lengths of the step that led to the iterate were below WATCH_STEP (the boundary of the cone has cut
-  //     that step to less than a quarter of its length).
-  // That is the sign of a path from the generic start that is inside the feasible set and travels towards a
-  // solution whose unknowns are orders of magnitude larger than those of the start, by steps of a few per cent,
-  // for hundreds of iterations.  The watch only looks: it changes no number of an iteration.  What it does at the
-  // first iterate that is the N-th in a row of that kind is one of two things:
-  //   watch_records = true    it records the fact in the result (IpmResult::watch_seen, with the iteration and its
-  //                           rho) and the run goes on: such a run is the run without the watch, statement for
-  //                           statement, but for the count and for those three members of the result, which nothing
-  //                           else reads;
-  //   watch_records = false   the run ends there, with IpmResult::watch_left set.
-  // The driver sets the first for the first path from the generic start of an objective, which is followed to its
-  // own end, and the second for the starts with a larger starting slack that it makes after it (src/main.cpp, "THE
-  // LARGER STARTS"); for no other path is there a watch.
+  // The watch (rule "metric" only; 0: none): N = watch iterates in a row with |c + A y - s| below WATCH_SLACK in every
+  // entry, a finite rho above WATCH_RHO and both steps below WATCH_STEP.  It changes no number of the iteration: at the
+  // N-th it records (watch_records: IpmResult::watch_seen) or ends the run (IpmResult::watch_left).
   int watch = 0;
   bool watch_records = false;
-  // [larger-starts]
 };
-// [larger-starts] the three numbers of the watch (IpmOptions::watch); the driver prints them in its NOTE
+// The thresholds of the watch (IpmOptions::watch); the driver prints them in its NOTE.
 constexpr double WATCH_SLACK = 1e-12, WATCH_RHO = 10.0, WATCH_STEP = 0.2;
 
-// What Ipm::centre returns in place of a number of iterations when the centring fails:
-//   CENTRE_FAILED       for lack of digits, as far as the iteration can tell: a higher precision may centre
-//   CENTRE_NO_INTERIOR  the feasible set has no interior (opt.no_interior has established it): no precision centres
-//   CENTRE_LIMIT        the iteration limit was reached with every slack and every Newton step resolved by this
-//                       arithmetic: the iteration is slow, or has no centre to reach, and more digits repeat it
-//   CENTRE_NO_OBJECTIVE the objective vector is zero: there is no central path of the objective to enter
+// What Ipm::centre returns when the centring fails: FAILED, possibly for lack of digits (a higher precision may
+// centre); NO_INTERIOR, opt.no_interior established that there is none (no precision centres); LIMIT, the iteration
+// limit with every slack and Newton step resolved (more digits repeat it); NO_OBJECTIVE, b = 0.
 const int CENTRE_FAILED = -1, CENTRE_NO_INTERIOR = -3, CENTRE_LIMIT = -4, CENTRE_NO_OBJECTIVE = -5;
 
 // v 2^e in each of the three types (for a weight far below the range of a double)
@@ -248,49 +176,30 @@ struct IpmResult {
   // gap_metric: the bound on rho at the iterate that is given back (infinite: it could not be computed); -1 otherwise
   double rho = -1;
   double t_scal = 0, t_schur = 0, t_chol = 0, t_rest = 0;
-  // Since the previous run() of this solver, centring included: the products Ahat^T Ahat that were formed,
-  // the time in them alone, and the time that scaling the rows took before them.  (t_schur is the sum of
-  // the two over the path iterations of this run.)
+  // Since the previous run() of this solver, centring included: the products Ahat^T Ahat formed, the seconds in them,
+  // and the seconds of scaling the rows before them.
   long n_prod = 0;
   double t_prod = 0, t_rows = 0;
   long lin_iters = 0;   // inner (conjugate-gradient) iterations, mixed precision only
   bool used_qr = false; // the factor had to be computed through QR of the scaled rows
-  // The factorisations through QR since the counts were last taken (Ipm::take_qr_counts: at the end of every
-  // run(), centring included, and by the driver after a centring or a start that failed, so that the next attempt
-  // counts from zero): all of them (n_qr); and, where the fast routine is tried first (qr_fast: double-double
-  // factorisation, --qr fast, rows for which the routine is asked), those whose factor is the routine's, those
-  // where the routine gave no factor, and those where the check refused its factor; in the last two the
-  // Gram-Schmidt loop computed the factor.  n_qr = n_qr_fast + n_qr_false + n_qr_rejected there.  Of n_qr_false,
-  // n_qr_unasked are factorisations for which the routine was not asked any more, after qr_check::IN_VAIN_MAX calls
-  // in a row without a factor that the solver took.  Then the
-  // seconds in the routine, in the check, in forming the scaled rows a second time for the loop, and in the loop.
-  // qr_why, where the routine is not tried: 1 --qr gs; 2 the factorisation is not in double-double; 3 the rows
-  // are too few for the routine, or not tall enough (qr_check::asked).
+  // The factorisations through QR since Ipm::take_qr_counts: all (n_qr); where the fast routine is tried (qr_fast),
+  // those by it, those where it gave no factor (of which n_qr_unasked without asking it, after qr_check::IN_VAIN_MAX
+  // in a row) and those whose factor the check refused; the seconds of the routine, the check, the rows formed again
+  // and the loop.  qr_why, where it is not tried: 1 --qr gs, 2 not double-double, 3 rows refused by qr_check::asked.
   bool qr_fast = false;
   int qr_why = 0;
   long n_qr = 0, n_qr_fast = 0, n_qr_false = 0, n_qr_rejected = 0, n_qr_unasked = 0;
   double t_qr_routine = 0, t_qr_check = 0, t_qr_rows = 0, t_qr_loop = 0;
-  // [larger-starts] the watch has ended the run (IpmOptions::watch without watch_records): status is 2, and the
-  // iterate that is given back is the last one
+  // The watch ended the run (IpmOptions::watch without watch_records): status 2, the last iterate given back.
   bool watch_left = false;
-  // [larger-starts] the watch has recorded its condition and the run went on (IpmOptions::watch_records): the
-  // iteration at which the count was first reached (the iterates watch_at - N + 1 to watch_at are the N in a row),
-  // and the rho of that iterate.  No statement of run() reads these three, and none outside it but the driver's
-  // own of the larger starts.
+  // The watch recorded its condition and the run went on (IpmOptions::watch_records): at iteration watch_at, the last
+  // of the N in a row, with the rho of that iterate.
   bool watch_seen = false;
   int watch_at = 0;
   double watch_rho = 0;
 };
-// [larger-starts]
-// What a solver object keeps from one run to the next, beside its iterate and its work arrays: whether it
-// factorises through QR (run() and initial_point() go on with the choice that the run before them left; only
-// centre() sets it back), the number by which the check of a factor draws its vectors, the counts and the seconds
-// that the next result reports, and the floor under the rows.  The driver takes it (Ipm::history) where a generic
-// start begins and puts it back (Ipm::set_history) before the generic start is made again, so that the start that
-// is made again finds the solver as the first one found it.  (The iterate y, s, x, the reference point, the
-// anchor, the objective and the options are written by every call of an entry before they are read, src/main.cpp,
-// Stage::solve; the work arrays are computed anew from the iterate by initial_point() and by every iteration of
-// run() before they are used.)
+// What a solver keeps from one run to the next beside its iterate and work arrays (Ipm::history, Ipm::set_history):
+// the driver puts it back before it makes a generic start again, so that the start is made as the first one was.
 struct IpmHistory {
   bool schur_identity = false, use_qr = false, qr_loop_only = false;
   long n_qr = 0, n_qr_fast = 0, n_qr_false = 0, n_qr_rejected = 0, n_qr_unasked = 0;
@@ -307,12 +216,8 @@ struct IpmHistory {
   double lin_abs = std::numeric_limits<double>::infinity();
 };
 
-// R  : type of the iterate, of the residuals and of all O(m n) work.
-// RF : type in which the Schur complement is formed and factorised (the only
-//      O(m n^2) work).  With RF cheaper than R the Newton systems are solved by
-//      iterative refinement: the RF factor is the preconditioner, the residual
-//      of the linear system is evaluated in R without forming the matrix.  The
-//      cost of an iteration then barely depends on the precision of R.
+// R: the iterate, the residuals and all O(m n) work.  RF: the Schur complement and its factor.  With RF cheaper than
+// R the Newton systems are solved in R by conjugate gradients preconditioned by the RF factor (solve()).
 template <class R, class RF = R> class Ipm {
  public:
   const Work<R>& W;
@@ -321,8 +226,8 @@ template <class R, class RF = R> class Ipm {
   // The point from which run() counts the distance travelled: the centred point (set by
   // centre()), or what the driver passes on to a later stage.  Empty: the point where run() starts.
   std::vector<R> yref;
-  // The anchor of the path under the rule of the certificate: the deepest strictly feasible point seen so far (see
-  // run()).  The driver carries it from one entry of --work to the next; empty: none yet.
+  // The anchor of the path under the rule of the certificate: the deepest strictly feasible point that run() has
+  // found (see there).  The driver carries it from one entry of --work to the next; empty: none yet.
   std::vector<R> yanchor;
   std::vector<R> b;   // objective (settable: many objectives can share one constraint set)
 
@@ -371,11 +276,8 @@ template <class R, class RF = R> class Ipm {
     return shift_interior(x, opt.init_x);
   }
 
-  // s <- c + A y, if that is strictly inside the cone.  For a stage that continues from a
-  // lower precision: there s was c + A y to the rounding of THAT arithmetic, which here is
-  // a residual of its own.  run() removes (1 - step) of a residual per iteration, not
-  // always faster than the slacks shrink, and a point is accepted only when c + A y itself
-  // is in the cone: with a tight target the stage could then never become feasible.
+  // s <- c + A y, if that is strictly inside the cone.  For a stage that continues from a lower precision: its s
+  // carries the rounding of that arithmetic as a residual, which the steps of run() need not remove in time.
   bool restore_s() {
     std::vector<R> t(pt);
     applyA(y, t);
@@ -411,12 +313,9 @@ template <class R, class RF = R> class Ipm {
     applyA(yv, t);
     for (long a = 0; a < pt; ++a) t[a] += W.c[a];
   }
-  // per block, the smallest eigenvalue of v; returns the smallest of them (minus infinity if one is not a number).
-  // The eigenvalues come from Jacobi sweeps, which stop relative to the largest diagonal entry: in a block whose
-  // entries differ by more than the working precision they return the diagonal and miss a negative eigenvalue
-  // ([[1e300, 2], [2, 1e-300]], of determinant -3, came out positive).  So a block that the sweeps find positive is
-  // also eliminated (Cholesky, which is the same on every scale): if the elimination fails, the block is not
-  // inside the cone, and the number that is given back for it is minus its largest diagonal entry.
+  // Per block the smallest eigenvalue of v; returns the least (minus infinity if one is not a number).  Jacobi can miss
+  // a negative eigenvalue of a badly scaled block, so a block that it finds positive is also eliminated (Cholesky); if
+  // that fails, minus its largest diagonal entry is given for it.
   double block_min_eigs(const std::vector<R>& v, std::vector<double>& out) {
     out.resize(nb);
     double mn = std::numeric_limits<double>::infinity();
@@ -492,33 +391,16 @@ template <class R, class RF = R> class Ipm {
   }
 
   // ---- a floor under the rows --------------------------------------------------------------------------
-  // A lower bound on the smallest eigenvalue of the Gram matrix of the rows as this stage holds them,
-  //     G = Atilde^T Atilde     (in the factorisation type),        |Atilde u|^2 >= floor |u|^2  for every u.
-  // The certificate of the driver needs it (its sigma: the smallest singular value of the constraint rows), and so
-  // does the bound on rho in run().  The blocks are brought to unit size after the change of variables, each row by
-  // the larger of its own norm and of its constant, so the rows that the iteration holds are not orthonormal and G
-  // is not near the unit matrix: Gershgorin's circles say nothing about it, and the floor is established by a
-  // factorisation instead.  An estimate t of the smallest eigenvalue comes from inverse iteration with the Cholesky
-  // factor of G.  Then, for tau = t / 2, t / 4, ..., the matrix G - (tau + allow) 1 is factorised: if the Cholesky
-  // factorisation in this arithmetic runs to its end with positive pivots, the computed factor L satisfies
-  // L L^T = G - (tau + allow) 1 + E exactly, with |E| <= gamma |L| |L|^T entry by entry (the backward error of the
-  // factorisation; gamma = (n + 2) u), so that the 2-norm of E is at most gamma tr(L L^T) <= gamma tr(G), and
-  // G - tau 1 = L L^T - E + allow 1 is positive semidefinite as soon as allow >= gamma tr(G).  allow also covers
-  // the rounding of the product that formed G: an entry is off by at most (m + 2048) u sqrt(G_kk G_ll) (the bound
-  // of src/syrk_tiles.hpp for the blocked product, and of a dot product of m terms otherwise), hence the matrix by
-  // at most (m + 2048) u tr(G) in the 2-norm.  u is taken 2^6 times the unit roundoff of the type (a double-double
-  // product is not correctly rounded).  The rounding of the rows themselves, when they were cast from the numbers
-  // of --prec bits to this type, is the caller's: RowsFloor::unit.
-  // Computed once (the rows do not change between objectives); it overwrites the scaled rows and the factor of the
-  // Schur complement, which run(), centre() and initial_point() compute anew before they use them.
+  // |Atilde u|^2 >= floor |u|^2 for every u, for the rows as this stage holds them (the driver's certificate and the
+  // bound on rho in run()), by Cholesky of G - (tau + allow) 1, G = Atilde^T Atilde.  allow bounds the backward error
+  // of that factorisation, (n + 2) u tr(G), and the rounding of G, (m + 2048) u tr(G), u = 2^6 unit roundoffs of RF.
+  // Computed once; it overwrites Ah.
   const RowsFloor& rows_floor() {
     if (!floor_.done) floor_ = gram_floor(nullptr);
     return floor_;
   }
-  // The same for the rows each times a weight: wrow[i], from 0 to 1, for row i (nullptr: the rows as they are).  For
-  // the certificate of the driver, where the multipliers of the blocks are of very different sizes: the floor of
-  // sum_i wrow_i^2 a_i a_i^T, a_i the rows.  (A weight is applied in the factorisation type, one more rounding of every
-  // entry: the caller counts it with the rounding of the cast.)
+  // The same for the rows times weights wrow[i] in [0, 1] (nullptr: none), for the driver's certificate; the rounding
+  // of applying a weight in RF is the caller's to count.
   RowsFloor gram_floor(const std::vector<double>* wrow) {
     RowsFloor floor_;
     floor_.done = true;
@@ -609,16 +491,9 @@ template <class R, class RF = R> class Ipm {
     return floor_;
   }
 
-  // Phase 1.  Centre on the central path of the objective b at parameter mu1:
-  //     s = c + A y,   A^T x + b = 0,   x o s = mu1 e,
-  // by primal-dual Newton iterations (infeasible start allowed).
-  //   cold:  start from the least-squares y, with s shifted into the cone;
-  //   warm:  start from the current (y, s), which must be strictly feasible
-  //          (e.g. the centred point of a previous objective).
-  // mu1 <= 0 on entry: it is set to kappa * sqrt(b^T H^{-1} b), H the barrier
-  // Hessian at the starting point, so that there the objective is a
-  // perturbation of relative size 1/kappa of the barrier.
-  // Returns iterations, < 0 on failure.
+  // Phase 1: centre on the central path of b at mu1 (s = c + A y, A^T x + b = 0, x o s = mu1 e) by Newton iterations,
+  // from the least-squares start (cold) or from the current, strictly feasible (y, s).  mu1 <= 0 on entry: it is set to
+  // kappa sqrt(b^T H^-1 b), H the barrier Hessian at the start.  Returns the iterations, or a CENTRE_ code (< 0).
   int centre(double& mu1, bool cold) {
     use_qr_ = false;
     yref.clear();   // set below, if the centring succeeds
@@ -657,7 +532,7 @@ template <class R, class RF = R> class Ipm {
     return itc;
   }
 
-  // diagnostic: per block, smallest eigenvalue of s and trace of x
+  // diagnostic (SCONE_DUMP): per block its index, size, smallest eigenvalue of s, trace of s and trace of x
   void dump_blocks(const char* path) {
     FILE* f = fopen(path, "w");
     if (!f) return;
@@ -677,7 +552,6 @@ template <class R, class RF = R> class Ipm {
     const double inf = std::numeric_limits<double>::infinity();
     std::vector<R> rs(pt), rx(n), Hrs(pt), t(pt), wv(pt), rhs(n), dy(n), ds(pt), dx(pt), Hds(pt);
     const double t_start = omp_get_wtime();
-    // (for the two questions asked below: a feasible set without interior, and the iteration limit)
     int cut_run = 0;                       // iterations in a row, up to the latest, whose step in s the boundary has cut
     std::vector<double> slack0, slack1;    // per block, the smallest eigenvalue of s: when that run began, and now
     double yn_trail[16] = {0};             // |y| at the last sixteen iterations
@@ -730,16 +604,9 @@ template <class R, class RF = R> class Ipm {
         return it;
       }
       if (!(ap > 0) || !(ad > 0) || !std::isfinite(dec)) return CENTRE_FAILED;
-      // A feasible set without interior.  When some constraints can hold only with equality (two opposite rows,
-      // three rows whose sum vanishes, a disc that touches a half plane), no point is strictly inside all of them:
-      // the Newton step towards the centre takes their slacks to zero, the boundary cuts it every time, and the
-      // slacks shrink together, by a factor of ten or of 2.4 per iteration, until rounding takes over; the
-      // centring then runs to its limit, and again at the next precision.  A feasible set that is merely thin looks
-      // the same until the slacks have come down to its width, and its centring succeeds.  So nothing is concluded
-      // here: after eight steps in a row that the boundary has cut, and a few times later, the blocks whose smallest
-      // slack has more than halved at each of these steps are handed to the driver (opt.no_interior), which decides
-      // on the numbers of the input, in exact arithmetic, whether they can hold only with equality.  If it cannot
-      // establish that, the centring goes on as if nothing had been asked.
+      // A feasible set without interior shows as slacks that shrink together while the boundary cuts every step, and so
+      // does a thin one: at the counts of `due`, the blocks whose slack is down to 2^-(cut_run - 1) of what it was when
+      // the cut steps began go to opt.no_interior, which decides exactly.
       if (ap < 1.0) {
         if (cut_run == 0 && opt.no_interior) block_slacks(slack0);
         ++cut_run;
@@ -765,18 +632,10 @@ template <class R, class RF = R> class Ipm {
       }
       yn_trail[it % 16] = std::sqrt(yn);
       ex_last = ex;
-      // [sdpb-out]
       if (opt.iterations) opt.iterations->push_back({false, mu, 0.0, 0.0, 0.0, ex, es, ad, ap, omp_get_wtime(), opt.tag});
-      // [sdpb-out]
     }
-    // The iteration limit.  A higher precision changes the outcome only if this one was short of digits.  Three
-    // numbers say whether it was, at the last iterate: how much of the slack of each block the arithmetic resolves
-    // (the slack against the size of the terms it is the sum of); how much of the residual of the multiplier
-    // equation it resolves (the residual against the size of the terms of A^T x); and how well the last Newton
-    // system was solved (its residual, evaluated without the factor).  With all three well resolved the next
-    // precision would repeat the same iterations: the centre is too far for this many steps, or there is none.
-    // (A residual of the multiplier equation that has come down to its last digits is not counted as resolved:
-    // an iteration that waits there for digits looks the same as one whose multipliers have converged.)
+    // The iteration limit: CENTRE_LIMIT (more digits would repeat these iterations) only if the last Newton system, the
+    // slacks and the residual of the multiplier equation are all well resolved by this arithmetic.
     if (maxit < 16) return CENTRE_FAILED;
     {
       std::vector<R> hd(n);
@@ -797,7 +656,7 @@ template <class R, class RF = R> class Ipm {
     }
   }
 
-  // per block, the smallest eigenvalue of s (for the observer of pd_newton)
+  // per block, the smallest eigenvalue of s (for the test of pd_newton for a feasible set without interior)
   void block_slacks(std::vector<double>& out) {
     out.resize(nb);
 #pragma omp parallel
@@ -880,7 +739,7 @@ template <class R, class RF = R> class Ipm {
     int no_progress = 0, tiny_steps = 0, exhausted = 0;
     double mu_ring[6] = {0, 0, 0, 0, 0, 0};   // the complementarity of the last six iterations (see the end of the digits, below)
     long mu_count = 0;
-    int watched = 0;   // [larger-starts] iterates in a row of the kind that the watch counts (IpmOptions::watch)
+    int watched = 0;   // iterates in a row of the kind that the watch counts (IpmOptions::watch)
     int travel_iters = 0, rebased = 0;
     bool travelled = false;
     // The best iterate so far among those that the scaling accepted (s and x inside the
@@ -889,45 +748,26 @@ template <class R, class RF = R> class Ipm {
     IpmResult kept;
     double kept_merit = inf;
     bool stuck = false;
-    // (gap_metric) Which of two iterates is the better one.  An iterate whose rho is above the limit has no gap,
-    // however small its complementarity: that is the point at which the other rule stopped on files written at
-    // 1e30, with x.s = 1e-13 and the optimum 5e29 units away.  From such a point the iteration recovers, and x.s
-    // grows again while it travels.  So an iterate with rho within the limit (class 0) is better than any without
-    // (class 1); within class 1 the smaller residuals are the better ones, since no gap exists there and the
-    // residual of the multiplier equation is what the steps reduce; within class 0 the smaller `val` is, and val
-    // is the larger of the gap IN THE UNITS OF THE OBJECTIVE, obj_scale (1 + rho) x.s, and of the two residuals.
-    // Progress, and the best iterate, are counted in that order.
-    // Why not the relative gap of the stopping test.  That gap is SDPB's: divided by max(1, |c.x| + |b.y|).  While
-    // the two objectives have opposite signs their difference IS the sum of their sizes, and the quotient is 1,
-    // however fast the path advances.  On problems that start far from their optimum (an upper objective of 1e7 for
-    // an optimum of 0.01 to 0.9, as large bootstrap files can have) it reads 1.0 for more than forty
-    // iterations while mu falls by eight orders of magnitude; the test below, which asks for a halving within
-    // stall_iters iterations, would declare the stage stuck, and the "best" iterate that a stuck stage hands on would be
-    // chosen by rounding among iterates of merit 1.  The complementarity, in whatever units, falls along the path
-    // whatever the signs of the objectives are.
-    // Under the rule "distance" every iterate is of class 0 and its value is `merit`, with the relative gap: the
-    // comparisons below are then the ones that stood here, and so are the iterations.
+    // (gap_metric) How two iterates compare, for progress and for the best iterate: class 0, rho within its limit,
+    // beats class 1; in class 1 the smaller residuals win; in class 0 the smaller val, the larger of the residuals and
+    // of the gap in units of the objective, obj_scale (1 + rho) x.s (the relative gap stays at 1 while the two
+    // objectives have opposite signs).  Under "distance" every iterate is of class 0 and val is merit.
     int cls = 0, best_cls = opt.gap_metric ? 2 : 0, kept_cls = best_cls;
     double val = inf;
-    // (gap_metric) An objective that does not depend on y: every feasible point is a solution, with multipliers that are
-    // zero, and the first feasible iterate is accepted.  (Otherwise rho is 1 or more at every iterate of a feasible set
-    // that is unbounded: its multipliers are in the cone, and the zero ones are on its boundary.)
+    // (gap_metric) An objective that does not depend on y: every feasible point is a solution, with zero multipliers,
+    // and the first feasible iterate is accepted (on an unbounded feasible set rho would never come below 1).
     bool flat_objective = opt.gap_metric;
     for (int k = 0; k < n && flat_objective; ++k)
       if (!(b[k] == R(0))) flat_objective = false;
-    // No reference point was given: the distance is counted from where this run starts.
-    // (Not from the origin, which is not a point of the problem: at a least-squares start
-    // |y| is nearly zero, and so would be the residual term of a point far from any solution.)
+    // No reference point given: the distance is counted from where this run starts (not from the origin, which is no
+    // point of the problem).
     if ((int)yref.size() != n) yref = y;
     std::vector<R> rm, zm, hz;   // (gap_metric) the residual of the multiplier equation on the scale of its largest entry, S^-1 of it, and S times that
-    // (gap_metric) the floor under the rows that goes into the bound on rho below, sigma^2: that of the driver's
-    // frame (Work::sig2, with the scales of the blocks), or the one this stage establishes for the rows as it holds
-    // them; zero if there is none, and then no point is offered
+    // (gap_metric) sigma^2 of the bound on rho below: the driver's (Work::sig2, with Work::scale) or the floor that
+    // this stage establishes for its rows; zero if there is none, and rho_m then stays infinite.
     const double sigma2 = !opt.gap_metric ? 0.0 : W.sig2 > 0 ? W.sig2 : (rows_floor().ok ? rows_floor().floor : 0.0);
     const bool scaled = opt.gap_metric && W.sig2 > 0 && (long)W.scale.size() == W.D;
-    // (gap_metric) The anchor: the deepest strictly feasible point that this path has seen (the y whose slack
-    // c + A y has the largest smallest eigenvalue over the blocks), with its slack and the smallest eigenvalue of
-    // each block.  See the acceptance below.  The driver hands the anchor of the earlier entries in yanchor.
+    // (gap_metric) The anchor yanchor (see there), its slack ta and the smallest eigenvalue of each block of it, ma.
     std::vector<R> ta, ysave;
     std::vector<double> ma, mt, terms;
     double anchor_depth = -inf;
@@ -969,26 +809,17 @@ template <class R, class RF = R> class Ipm {
         perr = std::max(perr, std::fabs(v));
         rx2 += v * v;
       }
-      // s = c + A y to the last bit?  Decided in the arithmetic of the stage: as a double, a residual below
-      // 4.9e-324 is zero, and a multiprecision stage would take a y outside the cone for the point it has reached.
+      // s = c + A y to the last bit?  Decided in R: as a double, a residual below the range of doubles would be zero.
       bool s_exact = true;
       for (long a = 0; a < pt; ++a) {
         derr = std::max(derr, std::fabs(to_double(rs[a])));
         if (!(rs[a] == R(0))) s_exact = false;
       }
-      // What an inexact Newton solve leaves undone becomes residual of A^T x + b.  With the
-      // relative tolerance alone a mixed stage feeds its own residual as soon as that is as
-      // small as lin_tol times the right-hand side: it then wanders at that level, by orders
-      // of magnitude from one iteration to the next, and the test for exhaustion below takes
-      // the noise for the end of the digits.  The solves are asked for a hundredth of the
-      // residual there is, so that the steps decide it, not the solves.
+      // The inner solves (mixed precision) must leave less than a hundredth of the residual of A^T x + b: otherwise
+      // they feed it, and the test for exhaustion below takes that noise for the end of the digits.
       lin_abs_ = perr > 0 ? 0.01 * perr : inf;
-      // The gap of the rule "distance" (an estimate, kept as an option for comparisons).  For every
-      // feasible y*:  b.y* <= b.y + x.s + r.(y* - y), r = A^T x + b, so the optimum exceeds b.y by at most
-      // x.s + |r| |y* - y|.  |y* - y| is at most the diameter of the feasible set: opt.radius when the
-      // norm-bounded blocks give one.  (Not |y| + radius: with a fixed part in the amplitude the feasible set is
-      // small but far from the origin.)  Otherwise it is ESTIMATED by twice the distance travelled from the
-      // reference point, which says nothing about where the optimum is.
+      // The gap of the rule "distance": b.y* <= b.y + x.s + |r| |y* - y| for every feasible y*, r = A^T x + b, with
+      // |y* - y| at most opt.radius or, without one, ESTIMATED as twice the distance travelled from yref.
       const double comp = to_double(xs);
       double dist = opt.radius;
       if (!(dist > 0)) {
@@ -996,55 +827,18 @@ template <class R, class RF = R> class Ipm {
         for (int k = 0; k < n; ++k) { const double dk = to_double(y[k] - yref[k]); d2 += dk * dk; }
         dist = 2.0 * std::sqrt(d2);
       }
-      // The norm of the residual.  The square of a number below 1e-154 is no longer a double, and below 1e-162 the
-      // sum of squares is zero: a multiprecision stage would then take its residual term for zero and stop on
-      // complementarity alone (where the feasible set is 1e152 long in the solver's variables).  There the
-      // norm is formed on the scale of its largest component.
+      // The norm of the residual: below 1e-150 the squares underflow as doubles, and it is formed on the scale of its
+      // largest component.
       double rxn = std::sqrt(rx2);
       if (perr > 0 && perr < 1e-150) {
         double q2 = 0;
         for (int k = 0; k < n; ++k) { const double q = to_double(rx[k]) / perr; q2 += q * q; }
         rxn = perr * std::sqrt(q2);
       }
-      // The gap without a distance (opt.gap_metric: the rule of the certificate).  Put M = A^T (x (x) x) A, that is
-      //     u^T M u = sum over the blocks j of | x_j^(1/2) (A u)_j x_j^(1/2) |^2   (Frobenius norm),
-      // and rho = sqrt(r^T M^-1 r), the size of the residual in that metric.  For a feasible y* write d = y* - y and
-      // s* = s + A d, which is in the cone.  Then  b.d = r.d - x.(A d) = x.s - x.s* + r.d  exactly, and
-      //     r.d <= rho |d|_M                                  (Cauchy-Schwarz in the metric M),
-      //     |d|_M <= x.s* + x.s                               (block by block x^(1/2) (A d) x^(1/2) = P - Q with
-      //                                                        P = x^(1/2) s* x^(1/2) and Q = x^(1/2) s x^(1/2) positive
-      //                                                        semidefinite: |P - Q| <= |P| + |Q| <= tr P + tr Q; and the
-      //                                                        root of a sum of squares of numbers >= 0 is at most their sum),
-      // so that  b.d <= (1 + rho) x.s - (1 - rho) x.s*  <=  (1 + rho) x.s   whenever rho <= 1.
-      // Neither a distance nor the units of the rows or of the variables enter: rho is the same number in any of them.
-      // Above rho = 1 nothing follows (maximise y over y >= -1: rho = 1 + 1/x for every multiplier x > 0).
-      // What is computed here is a bound on rho from the factor of this iterate.  With the Nesterov-Todd scaling of
-      // scaling(), s_j = R L R^T and x_j = R^-T L R^-1 with L = diag(lam), the Schur complement is
-      // u^T S u = sum_j |U_j|^2 with U_j = R^-1 (A u)_j R^-T, and u^T M u = sum_j sum_ik lam_i lam_k (U_j)_ik^2: hence
-      //     (smallest lam^2) S <= M <= (largest lam^2) S     and     rho^2 <= r^T S^-1 r / (smallest lam^2),
-      // too large by the square root of the ratio of the two at most (lam^2 are the eigenvalues of x_j s_j: mu times the
-      // centrality numbers).  The bound holds for the x of the iterate whatever s the scaling was made with.  So the
-      // scaling and the factor of an iterate are computed before its test, and not again below; an iterate that is
-      // accepted costs one product more than under the other rule.
-      // The solve is not trusted.  r^T S^-1 r is formed from z = "S^-1 r" as solve() returns it, and a factor beyond
-      // the digits of its arithmetic, or conjugate gradients that stop early, return a z for which r.z is far BELOW
-      // r^T S^-1 r (rho can come out as 3e-16 where it is above 1e19, at a point 1e200 from the
-      // optimum).  For ANY vector z put f = r - S z, one application of the operator.  Then S^-1 r = z + S^-1 f and
-      //     r^T S^-1 r = r.z + z.f + f^T S^-1 f,        f^T S^-1 f <= |f|^2 / (sigma p)^2,
-      // with p the smallest eigenvalue of the scaling matrices P_j = R^-T R^-1 over all blocks and sigma a floor under
-      // the singular values of the rows: u^T S u = sum_j tr(P_j U_j P_j U_j) >= p^2 |A u|^2 >= (sigma p)^2 |u|^2.  The
-      // last term is applied to what a few more solves leave (f again in the place of r, three times at most), so that
-      // it is negligible when the solves are good and says so when they are not: the number is an upper bound on rho
-      // whatever solve() returned.  sigma and p are taken in the frame that the driver gives (Work::sig2, Work::scale:
-      // the blocks before they were brought to unit size, where the rows are orthonormal; P_j is then D_j P_j D_j), or,
-      // if it gives none, for the rows as they are held (rows_floor).  1 / p is bounded by the trace of P_j^-1, which
-      // is R R^T with its rows divided by the scales.
-      // What is left outside the bound is the rounding of r itself and of these products in the arithmetic of the
-      // stage: a residual that is all rounding has a rho that is the rho of the rounding.  So a point that passes here
-      // is not yet believed: the test is PROVISIONAL, it offers the point to the certificate of the driver, which
-      // evaluates everything from the rows at --prec bits, and the run ends as solved on the word of that certificate
-      // alone.  (With opt.rho0 > 0 the matrix that is factorised has the proximal term added, and the number below is
-      // no bound on rho; the certificate does not depend on it.)
+      // The gap of the rule "metric": b.y* <= b.y + (1 + rho) x.s for every feasible y* when y is feasible, x is in the
+      // cone and rho = sqrt(r^T M^-1 r) <= 1, M = A^T (x (x) x) A.  rho_m bounds rho (rho0 = 0) from the factor of this
+      // iterate, whatever solve() returns: rho^2 <= r^T S^-1 r / min lam^2, r^T S^-1 r = r.z + z.f + f^T S^-1 f for
+      // f = r - S z, and f^T S^-1 f <= |f|^2 / (sigma p)^2.  r carries rounding: a point that passes is only offered.
       double rho_m = inf, t1 = 0, t2 = 0, t3 = 0;
       bool scal_ok = true;   // (gap_metric) the scaling and the factor of this iterate exist
       if (opt.gap_metric) {
@@ -1113,11 +907,8 @@ template <class R, class RF = R> class Ipm {
       }
       // (gap_metric: the residual term is rho times the complementarity, and takes the place of |r| times the distance)
       const double noise = opt.gap_metric ? (rho_m < inf && comp == comp ? comp * rho_m : inf) : rxn * dist;
-      // (gap_metric: relative to |upper bound| + |b.y|, as the certificate of the driver measures it, with the upper
-      // bound that this entry would claim, b.y + (1 + rho) x.s.  Not to |c.x| + |b.y|: c.x = b.y + x.s + r.y is no
-      // bound while the multipliers miss their equation, and at |y| = 1e20 a residual of 1e-17 makes it 1e3: an entry
-      // then took a point 1e-8 below the optimum for one within a gap of 1e-12, the certificate found the true gap,
-      // and the path ended there.)
+      // (gap_metric: relative to |b.y + (1 + rho) x.s| + |b.y|, as the certificate measures it; not to |c.x| + |b.y|:
+      // c.x differs from b.y + x.s by r.y, and is no bound while the multipliers miss their equation)
       auto rel_to_bound = [&](double claim, double by) {   // claim: the bound less b.y, in units of the objective
         if (!(claim == claim) || !std::isfinite(claim)) return inf;
         return claim / std::max(1.0, std::fabs(by + claim) + std::fabs(by));
@@ -1134,13 +925,8 @@ template <class R, class RF = R> class Ipm {
       else if (opt.verbose)
         printf("%s %3d  %9.2e  %20.13e  %20.13e  %8.1e  %8.1e %8.1e   %5.3f  %5.3f  %6.1fs\n", opt.tag, it, mu, pobj, dobj, gap, perr,
                derr, last_ap, last_ad, omp_get_wtime() - t_start);
-      // An estimated distance cannot carry the test alone.  Where the path starts it is
-      // zero, and a point at which A^T x + b is of the size of b passed on its
-      // complementarity; that is small, in units of the objective, as soon as the rows are
-      // written at a large scale.  Without a radius the residual must be small in itself.
-      // (gap_metric: rho says in any units whether x is a multiplier at all, so feas_tol has no part; a starting
-      // point, where the residual is of the size of b, has a rho far above 1 unless the multipliers are so large
-      // that their complementarity is nowhere near the gap.)
+      // Rule "distance" without a radius: the estimated distance is zero where the path starts, so the residual must
+      // also be below feas_tol.  (Rule "metric": rho_m within its limit.)
       const bool resid_ok = opt.gap_metric ? rho_m <= opt.rho_max : (opt.radius > 0 || perr <= opt.feas_tol);
       // (the class and the value of this iterate, for the comparisons described above: set before any way out of the loop)
       cls = opt.gap_metric && !resid_ok ? 1 : 0;
@@ -1148,23 +934,18 @@ template <class R, class RF = R> class Ipm {
                 : opt.gap_metric ? std::max(flat_objective ? 0.0 : opt.obj_scale * (comp + noise), std::max(perr, derr)) : merit;
       if (opt.gap_metric) {
         // ---- the rule of the certificate: the point is offered ----
-        // The true slack of this iterate, c + A y (s is carried separately and differs from it by rs).  The
-        // deepest strictly feasible point seen so far is kept as the anchor of the path.
+        // The true slack of this iterate, c + A y (s is carried separately and differs from it by rs).
         for (long a = 0; a < pt; ++a) t[a] = rs[a] + s[a];
-        // (The smallest eigenvalue of every block of that slack: wanted for the anchor while the path has none, and for
-        // the iterate that passes the test.  On a path from a centred point the first iterate is the deepest one that it
-        // will see, and the eigenvalues of the others would be computed for nothing.)
+        // (The smallest eigenvalue of every block of it, mt: for the anchor while the path has none, and for an iterate
+        // that passes the test.)
         bool have_mt = false;
         if (!(anchor_depth > 0)) {
           const double depth = block_min_eigs(t, mt);
           have_mt = true;
           if (depth > anchor_depth && std::isfinite(depth)) { yanchor = y; ta = t; ma = mt; anchor_depth = depth; }
         }
-        // A path that has no anchor yet (it did not start from a feasible point, and none of its iterates is one: the
-        // steps of the path leave c + A y outside the cone by a fraction of the slacks, see restore_point) looks for
-        // one at every iterate: the point of a full step towards the centre of the iterate.  Early on the path, where
-        // mu is large, that point is deep inside the cone when it is inside at all, and the end of the path, which is
-        // outside by a fraction of a mu that is small by then, is lifted by a small part of the way towards it.
+        // A path without an anchor (its iterates keep c + A y outside the cone by a fraction of the slacks, see
+        // restore_point) tries at every iterate the point of a full step towards the centre.
         if (!(anchor_depth > 0) && scal_ok && !s_exact) {
           std::vector<R> yc, tc;
           std::vector<double> mc;
@@ -1174,18 +955,9 @@ template <class R, class RF = R> class Ipm {
           }
         }
         bool passed = gap < opt.gap_tol && resid_ok && comp <= opt.offer_below;
-        // A second way to be offered.  rho need not come down along a path that did not start from a centred point:
-        // the steps remove the residual of the multiplier equation at the rate at which they lower mu, the multipliers
-        // of the constraints that are not active are of the size of mu, and what they miss stays a fixed fraction of
-        // them (rho = 3.8 at every iterate from mu = 1 to mu = 1e-46 on a problem whose optimum is not unique).  Such
-        // an entry never passes its own test; it runs on to its last digits and ends at a y that is not
-        // feasible.  The certificate can still hold there, because it does not take the multipliers as they are: it
-        // moves them (the driver, `certificate`).  So a point whose complementarity ALONE is within the gap asked,
-        // and whose rho has not halved over the last three iterations, is offered as well: a few times on one path
-        // (opt.unsure_offers; the driver asks for a tenth of the complementarity before the next offer, and lets the
-        // same entry go on if the certificate refuses).  Nothing is claimed of such a point here: (1 + rho) x.s is no
-        // bound when rho is above 1.  And a refusal changes nothing in what follows: the iteration goes on as if the
-        // point had not been offered, which matters at a false optimum, from where the path still leads to the true one.
+        // A second kind of offer: x.s alone within the gap, and rho not halved in three iterations (off a centred path
+        // rho can stay above 1, while the certificate, which moves the multipliers, may hold).  Nothing is claimed of
+        // such a point, and a refusal changes nothing in what follows.
         bool unsure = false;
         if (!passed && scal_ok && !resid_ok && unsure_left > 0 && comp <= opt.unsure_below && it >= 3 && !flat_objective) {
           const double gap_c = rel_to_bound(opt.obj_scale * comp, dobj);
@@ -1194,21 +966,10 @@ template <class R, class RF = R> class Ipm {
         rho_trail[it % 3] = rho_m;
         if (passed && !have_mt) block_min_eigs(t, mt);
         if (passed) {
-          // A point is offered only if c + A y is inside the cone BEYOND THE ROUNDING OF THIS ARITHMETIC: the smallest
-          // eigenvalue of every block must be above `guard` times the size of the terms of which the block is the sum.
-          // (A slack below that is a slack that the check at --prec bits can find negative.  A test that asks only
-          // for c + A y inside the cone as this arithmetic sees it, and otherwise goes on iterating, is not enough: each
-          // step removes (1 - step) of c + A y - s, not always faster than the slacks shrink, so that an entry can pass
-          // the gap asked without ever stopping, and run on until its iterate is worth nothing: it can pass the gap
-          // after a few iterations, go on until mu is many digits below it, and end at a y that violates rows of the
-          // file.)  If the slack of some block is below its guard, the point is moved towards the anchor,
-          //     y <- y + theta (y_anchor - y),      c + A y <- (1 - theta) (c + A y) + theta (c + A y_anchor),
-          // by the smallest theta that lifts every block above its guard (the smallest eigenvalue of a sum is at
-          // least the sum of the smallest eigenvalues), twice that for a margin.  The multipliers are not touched, so
-          // rho is the same number; the complementarity becomes x.(c + A y) of the new point, and the point is offered
-          // if the gap asked still holds.  theta is of the order of the rounding of this arithmetic over the depth
-          // of the anchor (1e-27 in double-double from a centred point), and so is what the move costs.
-          // The entry stops at the iterate that is offered, and hands on that iterate.
+          // A point is offered only if every block of c + A y is above `guard` times the size of its terms (beyond the
+          // rounding of this arithmetic).  If one is not, y moves towards the anchor, y <- y + theta (y_anchor - y), by
+          // twice the smallest theta that lifts every block (the smallest eigenvalue of a sum is at least the sum of
+          // the smallest eigenvalues); x is not touched, and the gap is taken again with x.(c + A y).
           slack_terms(terms);
           const double guard = 64.0 * ((double)n + 8.0) * std::ldexp(1.0, -(RealInfo<R>::bits() - 2));
           double theta = 0;
@@ -1220,9 +981,8 @@ template <class R, class RF = R> class Ipm {
           for (long j = 0; j < nb; ++j) {
             const double g = guard * terms[j];
             if (mt[j] >= g) continue;
-            // (also a block that is outside the cone, by any amount, if the anchor is deep enough there: the smallest
-            // eigenvalue of (1 - theta) T + theta T_anchor is at least (1 - theta) mt + theta ma, whatever the sign of mt;
-            // a theta above a quarter is refused below)
+            // (also for a block outside the cone: (1 - theta) mt + theta ma bounds its smallest eigenvalue whatever the
+            // sign of mt; a theta above a quarter is refused below)
             if (anchor_depth > 0 && ma[j] > 4.0 * g && ma[j] > mt[j]) theta = std::max(theta, (g - mt[j]) / (ma[j] - mt[j]));
             else if (!(mt[j] >= -64.0 * g)) { possible = false; outside = true; }
             else { possible = false; no_anchor = true; }
@@ -1257,19 +1017,14 @@ template <class R, class RF = R> class Ipm {
               break;
             }
             possible = false;
-            // (the lift is what misses the gap: the floor that the rounding of this arithmetic asks under every slack
-            // costs more complementarity than the gap leaves.  More iterations of this entry do not change that.)
+            // (the lift costs more complementarity than the gap leaves: more iterations do not change that)
             if (theta > 0 && gap_own < opt.gap_tol) short_gap = true;
             else outside = true;   // (with its true slack the point is not within the gap asked yet: on its way)
           }
           if (!ysave.empty()) { y = ysave; ysave.clear(); }   // (not offered: the iterate stays as it was)
-          // The iterate has not arrived at s = c + A y, by more than rounding, and the steps of the path will not take
-          // it there (see restore_point): the one step that does is tried.  If the point that it gives is inside the
-          // cone beyond the rounding of this arithmetic and within the gap asked, it is the point that is offered,
-          // with the multipliers of the iterate.  If it is inside and short of the gap, it is a strictly feasible
-          // point all the same, deeper than what this path had: it becomes the anchor.  (Without this step a path
-          // from the generic start has no anchor, never offers a point, and can end at a y outside the feasible set
-          // with multipliers that pass the certificate.)
+          // The iterate is outside, or no anchor lifts it: try the full step towards the centre (restore_point), which
+          // reaches s = c + A y.  Its point, inside the cone beyond rounding and within the gap, is offered with the
+          // multipliers of the iterate; inside but short of the gap, it becomes the anchor if it is deeper.
           if ((outside || far_lift || no_anchor) && scal_ok) {
             std::vector<R> yc, tc;
             std::vector<double> mc, floors;
@@ -1303,22 +1058,16 @@ template <class R, class RF = R> class Ipm {
               }
             }
           }
-          // The test is passed and the point cannot be offered.  If the iterate is still on its way to s = c + A y
-          // (that residual shrinks as the steps say it should), the entry goes on.  Otherwise this arithmetic has
-          // nothing more to give for this gap: the slack is below what it resolves and no anchor lifts it, or the
-          // lift costs more than the gap leaves, or c + A y - s has come down to its rounding and stays there.  After
-          // three such iterates in a row the entry ends, at this iterate, and the next entry of --work takes over.
-          // (Otherwise it goes on in the second and third case, to the limit of forty iterations without progress, by then
-          // with a factor through QR at every one: 88 iterations in double-double where 46 serve, at a gap of 1e-20.)
+          // Passed but not offered.  While the iterate is still on its way to s = c + A y (outside, with that residual
+          // shrinking as the steps say) the entry goes on; otherwise it ends after three such iterates in a row, and
+          // the next entry of --work takes over.
           const bool slack_fed = it > 0 && derr > 4.0 * (1.0 - last_ap) * prev_derr && derr > 0.25 * prev_derr;
           if ((outside || far_lift) && !short_gap && !slack_fed) not_offered = 0;
           else if (++not_offered >= 3) { res.status = 2; break; }
         } else not_offered = 0;
       } else if (gap < opt.gap_tol && resid_ok) {
-        // The rule "distance".  s is carried separately from y.  The point is taken for a
-        // solution only if S(y) = c + A y itself is inside the cone and the gap, recomputed with x.S(y), is still
-        // below the target; then s is replaced by S(y).  Otherwise keep iterating: every step shrinks
-        // c + A y - s further.
+        // The rule "distance": a solution only if c + A y itself is inside the cone and the gap, taken again with
+        // x.(c + A y), is still below the target; then s is replaced by c + A y.
         bool feasible = s_exact;
         double gap_y = gap;
         if (!feasible) {
@@ -1336,38 +1085,25 @@ template <class R, class RF = R> class Ipm {
       if (!(mu > 0) || !std::isfinite(mu)) { res.status = 2; stuck = true; break; }
       // (gap_metric: an iterate that the scaling refuses ends the run as it does below under the other rule)
       if (opt.gap_metric && !scal_ok) { res.status = 2; stuck = true; break; }
-      // A step that collapsed, in (y, s) or in x, and left the iterate where it was (x.s
-      // within a factor two), three times running: the iterate is against the boundary to
-      // the last digit of this arithmetic.  One of the two steps is enough: with the other
-      // at full length the iteration went on for twenty steps, each losing digits, until
-      // the multiplier left the cone.  (A short step alone is no sign of it.  From a
-      // generic start far from the feasible set x may wait, with steps of 1e-9 of a huge
-      // direction, while y travels; then x.s changes by orders of magnitude.)
+      // Three steps in a row below 1e-7, in (y, s) or in x, that left x.s within a factor two: the iterate is against
+      // the boundary to the last digit.  (A short step alone is no sign of it: x may wait while y travels.)
       if (it > 0 && std::min(last_ap, last_ad) < 1e-7 && mu < 2.0 * prev_mu && prev_mu < 2.0 * mu) { if (++tiny_steps >= 3) { res.status = 2; stuck = true; break; } }
       else tiny_steps = 0;
       prev_mu = mu;
-      // The residual of A^T x + b is only reduced by a factor (1 - step) per
-      // iteration and is fed by rounding.  Once it outweighs the complementarity
-      // term, further iterations at this precision cannot tighten the bound; nor can
-      // they once the gap is reached and the residual alone is above its tolerance.
-      // (A step of length a in x should leave (1 - a) of it: more than that is rounding.)
+      // A step of length a in x should leave (1 - a) of the residual of A^T x + b, and more is rounding.  Fed so
+      // twice in a row, with the residual term above x.s or with the gap reached and the residual alone too large,
+      // the arithmetic has no more digits to give.
       {
         const bool fed = it > 0 && rxn > 4.0 * (1.0 - last_ad) * prev_rxn && rxn > 0.25 * prev_rxn;
-        // (gap_metric: an entry that ends in this way gives back its best iterate, not its last.  There the residual term
-        // is rho times the complementarity, so the condition says that rho is above 1: the last iterate can be one whose
-        // multipliers the rounding has spoilt (an example, on a dual problem with the exact objective: rho = 7e-10 at
-        // a gap of 8e-8, then two iterates with rho = 2e28).)
+        // (gap_metric: the entry then gives back its best iterate; there noise > comp means rho > 1, and rounding may
+        // have spoilt the multipliers of the last one)
         if (fed && (noise > comp || (gap < opt.gap_tol && !resid_ok))) { if (++exhausted >= 2) { res.status = 2; stuck = opt.gap_metric; break; } }
         else exhausted = 0;
         prev_rxn = rxn;
       }
-      // (gap_metric) A path that travels: its complementarity has grown by more than a factor four in six iterations.
-      // Next to a constraint written at 1e60 the iteration leaves the point where it stood (a feasible point with a tiny
-      // complementarity, which the certificate has refused), the complementarity grows by a factor 2.6 at every second
-      // iteration, and nothing halves until the optimum is in reach, 140 iterations later.  Such iterations are not
-      // counted as iterations without progress (three times the forty of them at most in one run of an entry), and
-      // where the growth ends the measure of progress is taken anew from that iterate: the path is judged from where
-      // it arrives, not against the point that it left.
+      // (gap_metric) A path that travels, its x.s grown more than fourfold in six iterations, is not counted as without
+      // progress (for 3 stall_iters such iterations at most); where it stops travelling, progress is measured anew from
+      // there (three times at most).
       const double mu_then = mu_count >= 6 ? mu_ring[mu_count % 6] : 0.0;
       mu_ring[mu_count % 6] = (double)mu;
       ++mu_count;
@@ -1380,24 +1116,12 @@ template <class R, class RF = R> class Ipm {
         else if (++no_progress >= opt.stall_iters) { res.status = 2; stuck = true; break; }
         travelled = false;
       }
-      // (gap_metric) The end of the digits of this arithmetic.  Under the other rule an entry at its last digits ends by
-      // the test above, two iterations after rounding has begun to feed its residual: the residual term then outweighs
-      // the complementarity.  Under this rule that says rho > 1, which at the end of a centred path it is not, and
-      // without the test below the entry goes on to the limit of forty iterations without progress, by then with a
-      // factor through QR at every one (twice the iterations of the other rule in double-double at a gap of 1e-20).
-      // What says that the digits are used up is the slack itself: the smallest eigenvalue of a block of s against the
-      // size of the terms of which c + A y is the sum there (digits_lost).  Within 2^16 roundings of that size, six
-      // iterations without a halving of the measure of progress end the entry.  A path that does not advance for
-      // another reason (it starts far from the feasible set and travels; its slacks are of the size of their terms)
-      // keeps the forty, and one that travels (above) is not counted: the entry is at its end only where the
-      // complementarity stands still as well.
+      // (gap_metric) The end of the digits: six iterations without progress, x.s standing still, and a slack within
+      // 2^16 roundings of the size of the terms it is the sum of (digits_lost).
       if (opt.gap_metric && no_progress >= 6 && standing && mu_then > 0 && !(digits_lost() < std::ldexp(1.0, RealInfo<R>::bits() - 16))) { res.status = 2; stuck = true; break; }
 
-      // [larger-starts] The watch (IpmOptions::watch; off: nothing here is executed).  It stands after every test
-      // by which the run without it ends at this iterate, so it can end a run only where that run would take
-      // another step; and it reads numbers of the iteration without changing one.  Where it only records
-      // (IpmOptions::watch_records) it writes its own count and three members of the result that are its own, and
-      // the run goes on as it does without the watch.
+      // The watch (IpmOptions::watch).  It stands after every test that ends the run on the numbers of this iterate (the
+      // test of the step, below, comes after it), and reads the numbers of the iteration without changing one.
       if (opt.watch > 0 && opt.gap_metric) {
         if (it > 0 && derr < WATCH_SLACK && rho_m > WATCH_RHO && std::isfinite(rho_m) && std::max(last_ap, last_ad) < WATCH_STEP) ++watched;
         else watched = 0;
@@ -1406,7 +1130,6 @@ template <class R, class RF = R> class Ipm {
           if (!res.watch_seen) { res.watch_seen = true; res.watch_at = it; res.watch_rho = rho_m; }
         }
       }
-      // [larger-starts]
 
       // ---- scaling and Schur complement ---------------------------------
       // (gap_metric: both were computed for the test of this iterate, above)
@@ -1469,16 +1192,10 @@ template <class R, class RF = R> class Ipm {
       if (!opt.gap_metric) { res.t_schur += t_schur_last; res.t_chol += t_chol_last; }
       res.t_rest += (t4 - t0) - (t2 - t1) - (t3 - t2);
       last_ap = ap; last_ad = ad;
-      // [sdpb-out]
       if (opt.iterations) opt.iterations->push_back({true, mu, pobj, dobj, gap, perr, derr, ad, ap, omp_get_wtime(), opt.tag});
-      // [sdpb-out]
     }
-    // A run that ends stuck (steps that collapsed, no progress for many iterations, an
-    // iterate that the scaling refuses) gives back the best iterate it has seen, not the
-    // last: the steps since then have lost digits, and can have taken the multiplier out
-    // of the cone, from where no later stage continues.  A run that ends because rounding
-    // feeds the residual, or at the iteration limit, ends at a sound iterate and keeps it.
-    // (Every way out of the loop leaves in y, s, x the iterate that `merit` was computed for.)
+    // A run that ends stuck gives back the best iterate it has seen, not its last, whose steps may have lost digits or
+    // taken the multiplier out of the cone.  (At every exit that sets stuck, y, s, x are the iterate of cls and val.)
     if (stuck && kept_merit < inf && !((cls < kept_cls || (cls == kept_cls && val <= kept_merit)) && min_eig_all(s) > 0 && min_eig_all(x) > 0)) {
       y = yb; s = sb; x = xb;
       res.kept = kept.iters;
@@ -1495,14 +1212,9 @@ template <class R, class RF = R> class Ipm {
     return res;
   }
 
-  // (gap_metric) A point at which s = c + A y holds, from an iterate at which it does not: the y of the Newton step
-  // towards the centre of this iterate (x o s = mu e, with the residuals rs = c + A y - s and rx = A^T x + b taken out),
-  // at full length.  With ds = A dy + rs the step makes s + ds = c + A (y + dy) exactly, whatever dy is; the centring
-  // keeps s + ds inside the cone when the iterate is near the path.  The path-following steps never have full length
-  // (they stop at 0.99 of the way to the boundary), so a path that does not start from a feasible point keeps c + A y
-  // outside the cone by a fraction of its slacks to the end: this is the one step that removes it.  The multipliers
-  // are not touched.  Uses the scaling and the factor of the iterate, which run() has computed for its test.
-  // yc: y + dy;  tc: c + A yc as this arithmetic evaluates it.  false if a number came out that is none.
+  // (gap_metric) The full Newton step towards the centre of this iterate (x o s = mu e, with the residuals rs and rx
+  // taken out): s + ds = c + A (y + dy) exactly, which no shorter step gives.  Uses the scaling and the factor of the
+  // iterate; yc = y + dy, tc = c + A yc in this arithmetic.  false if a number came out that is none.
   bool restore_point(const std::vector<R>& rs, const std::vector<R>& rx, double mu, std::vector<R>& yc, std::vector<R>& tc) {
     std::vector<R> wv(pt), Hrs(pt), tt(pt), rhs(n);
     applyH(rs, Hrs);
@@ -1520,25 +1232,11 @@ template <class R, class RF = R> class Ipm {
     return true;
   }
 
-  // For the certificate of the driver under the rule "metric" (see run()): the matrix of the metric,
-  //     M = A^T (xv (x) xv) A = Atilde^T K Atilde,   K_j = B_j^T (x_j (x) x_j) B_j,
-  // of multipliers xv strictly inside the cone, formed and factorised in the factorisation type by the routines of
-  // the Schur complement: a factor of x_j stands where scaling() puts the scaling of block j, and the proximal term
-  // is left out.  With x_j = L L^T, tr(x_j B x_j B') is the inner product of L^T B L and L^T B' L, and the factor
-  // of K_j is taken from a Gram-Schmidt orthogonalisation of those columns, as in scaling().  (The factor of the
-  // Schur complement that run() leaves is no substitute: M lies between the smallest and the largest lam^2 times
-  // that matrix, which bounds rho but as a preconditioner gains a fixed fraction per refinement, not digits.)
-  // It overwrites the block factors and the factor of the Schur complement, which run(), centre() and
-  // initial_point() compute anew before they use them, and leaves the rest of the state as it was.  false if a
-  // block of xv is not positive definite in this arithmetic, or the factorisation fails.
-  // qr: take the factor through the QR route of schur() whatever the iteration last used.  The driver's refinement
-  // gains per solve what the factor is accurate to: the square root of the condition number of M with QR, the number
-  // itself with Cholesky.  At the end of the path M is as ill-conditioned as the Schur complement (with 1e25, for
-  // instance: 20 digits per solve against 7, that is 9 solves, each followed by two
-  // products of all rows at --prec bits, instead of 23).  QR costs m n^2 operations where the product and its
-  // Cholesky factor cost a few per cent of that, so the driver asks for it when many digits are to be gained and
-  // leaves the choice of the iteration otherwise.  (SCONE_GAP_FACTOR=cholesky or qr, a developer setting, decides
-  // for every call.)
+  // For the driver's certificate under the rule "metric": the factor of M = A^T (xv (x) xv) A = Atilde^T K Atilde,
+  // K_j = B_j^T (x_j (x) x_j) B_j, xv strictly inside the cone, by the routines of the Schur complement without the
+  // proximal term.  It overwrites the block factors and the factor of S, which run(), centre() and initial_point()
+  // compute anew.  false: a block of xv is not positive definite, or the factorisation fails.  qr: through QR, else as
+  // the iteration last factorised; SCONE_GAP_FACTOR=cholesky or qr decides instead, for every call.
   bool metric_factor(const std::vector<R>& xv, bool qr) {
     int nfail = 0;
 #pragma omp parallel reduction(+ : nfail)
@@ -1598,11 +1296,8 @@ template <class R, class RF = R> class Ipm {
     const char* how = getenv("SCONE_GAP_FACTOR");
     if (how && std::string(how) == "cholesky") use_qr_ = false;
     else if (qr || (how && std::string(how) == "qr")) use_qr_ = true;
-    // This factor is the certificate's, not the iteration's.  Through QR it is computed by the Gram-Schmidt loop
-    // whatever --qr says: the fast routine is not asked, so that the solves of the certificate are the same
-    // computation with either value of the option.  And it stays out of the counts of the QR route, which are those
-    // of the iteration (IpmResult), and does not use up one of the numbers by which the check of a factor of the
-    // iteration draws its vectors.
+    // The certificate's factor: through QR always by the Gram-Schmidt loop, whatever --qr says, outside the counts of
+    // the iteration, and without using up a draw of the vectors of the check.
     const long n_qr_saved = n_qr_;
     const double t_qr_loop_saved = t_qr_loop_;
     const std::uint64_t qr_calls_saved = qr_calls_;
@@ -1627,8 +1322,8 @@ template <class R, class RF = R> class Ipm {
   long n_qr_ = 0, n_qr_fast_ = 0, n_qr_false_ = 0, n_qr_rejected_ = 0, n_qr_unasked_ = 0;
   int qr_in_vain_ = 0;   // calls of the fast routine in a row, in this run, without a factor that was taken (qr_check::IN_VAIN_MAX)
   double t_qr_routine_ = 0, t_qr_check_ = 0, t_qr_rows_ = 0, t_qr_loop_ = 0;
-  // The factorisations through QR over the life of this solver (never set back): the check of a factor draws
-  // its vectors by this number, so that every factorisation is checked with vectors of its own (qr_check.hpp).
+  // The factorisations through QR of the iteration over the life of this solver (set_history sets it back): the check
+  // of a factor draws its vectors by this number, so that every factorisation is checked with vectors of its own.
   std::uint64_t qr_calls_ = 0;
   // true while metric_factor() has its factor computed: route (b) of schur() then takes the Gram-Schmidt loop without
   // asking the fast routine, and prints no line of SCONE_DEBUG (that line is for the factorisations of the iteration)
@@ -1639,7 +1334,7 @@ template <class R, class RF = R> class Ipm {
   long n_prod_ = 0;                  // products Ahat^T Ahat since the last run(), ...
   double t_prod_ = 0, t_rows_ = 0;   // ... the time in them and in scaling the rows (see IpmResult)
   double rho_ = 0;   // current proximal weight (rho0 * mu), added to the Schur complement
-  long rho_exp_ = 0;   // ... times 2^rho_exp_ (zero: a weight below the range of a double is not used at present)
+  long rho_exp_ = 0;   // ... times 2^rho_exp_ (zero: no weight below the range of a double is used)
   RowsFloor floor_;    // see rows_floor()
   // Mixed precision: what an inner solve may leave undone, in absolute terms (see run()); infinite outside run().
   double lin_abs_ = std::numeric_limits<double>::infinity();
@@ -1860,10 +1555,8 @@ template <class R, class RF = R> class Ipm {
           sm::mult<R>(d, T, Rij, F);               // Ri B_q Ri^T
           sm::pack<R>(d, F, &gq[(size_t)q * p]);
         }
-        // K_j = C^T C in the trace inner product, C the columns just computed
-        // (svec(Ri B_q Ri^T)).  Its factor U_j (K_j = U_j^T U_j) is taken from a
-        // Gram-Schmidt orthogonalisation of C, not from a Cholesky factorisation of
-        // K_j: the error is then governed by cond(C), not by its square.
+        // U_j (K_j = U_j^T U_j) from Gram-Schmidt on the columns svec(Ri B_q Ri^T) in the trace inner product, not from
+        // Cholesky of K_j: the error then goes with the condition of those columns, not with its square.
         R* Uj = &Uf[W.offU[j]];   // stored as the lower triangle L = U^T
         for (int a = 0; a < r * r; ++a) Uj[a] = R(0);
         bool okb = true;
@@ -1897,10 +1590,8 @@ template <class R, class RF = R> class Ipm {
     return nfail == 0;
   }
 
-  // The scaled rows Ahat of schur(), into Ah: the rows of the problem as they are (identity), or each block of
-  // them multiplied by the factor U_j of its scaling (K_j = U_j^T U_j, from scaling()).  A function of its own
-  // because route (b) of schur() forms the rows twice in one call when the fast routine gives no factor: the
-  // Gram-Schmidt loop that takes over must find them as they were, whatever a routine has done with them.
+  // The scaled rows Ahat into Ah: the rows as they are (identity), or each block times U_j (K_j = U_j^T U_j).  schur()
+  // forms them again when the Gram-Schmidt loop follows the fast routine, so that the loop finds them as they were.
   void scaled_rows(bool identity) {
     if (identity) {
       const size_t tot = (size_t)m * n;
@@ -1929,12 +1620,8 @@ template <class R, class RF = R> class Ipm {
   }
 
   // ---- the check of a factor of the QR route (schur(), route (b)) ----------------------------------------
-  // The solver does not take the word of the fast routine for its factor: src/qr_check.hpp has the check, the
-  // rule by which a factor is accepted, and the reasons.  What is here is the product it needs,
-  //     out = (Ahat^T Ahat + rho I) v   in the factorisation type,
-  // formed from the rows as the problem holds them and the scalings of the blocks, Ahat = U Atilde block by
-  // block as scaled_rows() forms it: Atilde^T (U^T (U (Atilde v))).  Ah, the array that the routine was
-  // given, is not used.  t: scratch of m entries.
+  // The product that src/qr_check.hpp needs, out = (Ahat^T Ahat + rho I) v in RF, formed from Atilde and the U_j as
+  // scaled_rows() forms Ahat, not from Ah, the array the fast routine was given.  t: m entries of scratch.
   void qr_apply_S(const std::vector<RF>& v, std::vector<RF>& out, std::vector<RF>& t, bool identity, double rho) {
     qr_check::rows_times(AtF, m, n, v, t);
     if (!identity) {
@@ -1973,9 +1660,8 @@ template <class R, class RF = R> class Ipm {
   }
 
  public:
-  // The counts and the seconds of the QR route since they were last taken, into res; they start from zero again.
-  // run() ends with it.  The driver calls it for an attempt that ended before run(), a centring or a start that
-  // failed: its factorisations are then reported with that attempt, and not with the next one that reaches run().
+  // The counts and seconds of the QR route since they were last taken, into res, and from zero again.  run() ends
+  // with it; the driver calls it after a centring or start that failed, whose factorisations then count with it.
   void take_qr_counts(IpmResult& res) {
     res.qr_fast = std::is_same_v<RF, dd> && opt.qr_fast && qr_check::asked(m, n);
     res.qr_why = res.qr_fast ? 0 : !opt.qr_fast ? 1 : !std::is_same_v<RF, dd> ? 2 : 3;
@@ -1985,10 +1671,8 @@ template <class R, class RF = R> class Ipm {
     t_qr_routine_ = t_qr_check_ = t_qr_rows_ = t_qr_loop_ = 0;
     qr_in_vain_ = 0;   // (the next run asks the routine again)
   }
-  // [larger-starts] What this solver keeps from one run to the next (IpmHistory): every member that is not the
-  // iterate, a work array or a constant of the problem.  (set_history is the one place that sets back the number
-  // of the factorisations through QR, by which the check of a factor draws its vectors: a generic start that is
-  // made again then draws the vectors that the first one drew.)
+  // What this solver keeps from one run to the next (IpmHistory): every member that is not the iterate, a work array
+  // or a constant of the problem.  set_history also sets back qr_calls_: a start made again draws the same vectors.
   IpmHistory history() const {
     IpmHistory h;
     h.schur_identity = schur_identity_; h.use_qr = use_qr_; h.qr_loop_only = qr_loop_only_;
@@ -2017,31 +1701,14 @@ template <class R, class RF = R> class Ipm {
     floor_ = h.floor;
     lin_abs_ = h.lin_abs;
   }
-  // [larger-starts]
 
  private:
 
-  // Factor of the Schur complement S = Atilde^T K Atilde (+ rho I), in the
-  // factorisation type RF: a lower-triangular L with L L^T = S, stored in Sc.
-  //
-  // Two routes.  (a) Form S (a symmetric rank-m update) and take its Cholesky
-  // factor: cheapest, but the error is governed by cond(S).  (b) Orthogonalise
-  // the scaled rows, Ahat = Q R, and use L = R^T: about three times the work,
-  // but the error is governed by cond(Ahat) = sqrt(cond(S)).  Along the central
-  // path cond(S) grows like 1/mu^2, so (a) is used until its factor shows a
-  // spread of pivots that RF cannot resolve, and (b) from then on.
-  //
-  // Route (b) in double-double (--qr fast, the default), for rows that are many and tall enough (qr_check::asked;
-  // the others are left to the loop, whose factor of them costs nothing and which they do not gain on): R is
-  // first asked of the fast routine of src/qr_precond.hpp, and its factor is used if the check above accepts
-  // it.  If the routine gives no factor, or the check refuses it, the scaled rows are formed again and the
-  // Gram-Schmidt loop computes the factor, with the bits it has under --qr gs.  After qr_check::IN_VAIN_MAX such
-  // calls in a row the routine is not asked again in that run of the entry.  (Formed again, whatever the
-  // routine did to them: the routine of src/qr_precond.hpp leaves them as they were, which the solver does not
-  // rely on.  That routine works on a matrix of its own of the size of the rows, one more copy of the rows in
-  // memory for the time of the call, and with rho > 0 on a second copy with n more rows.)  The other
-  // factorisation types, and --qr gs, take the loop.  So does the factor that metric_factor() asks for the
-  // certificate of the driver, whatever --qr says.
+  // Factor of the Schur complement S = Atilde^T K Atilde (+ rho I) in RF: a lower-triangular L, L L^T = S, in Sc.
+  // (a) Cholesky of S, until its pivots spread beyond what RF resolves; then (b), until centre() sets it back, the QR
+  // factorisation of the scaled rows, Ahat = Q R, L = R^T, whose error goes with cond(Ahat) = sqrt(cond(S)).  In
+  // double-double (b) asks the fast routine first (qr_fast; the Gram-Schmidt loop where it gives no factor or the
+  // check refuses it); metric_factor() always takes the loop.
   bool schur(bool identity) {
     double t0 = omp_get_wtime();
     schur_identity_ = identity;
@@ -2051,10 +1718,8 @@ template <class R, class RF = R> class Ipm {
     bool ok = false;
     double t1 = t0;
     if (!use_qr_) {
-      // The product S = Ahat^T Ahat, lower triangle.  In double-double it is the blocked product of
-      // src/syrk_tiles.hpp, with the storage of the loop below (Ahat column-major, lower triangle of Sc
-      // row-major, upper triangle untouched) and the threads of OpenMP.  The other types, and
-      // double-double when opt.schur_tiles is off (--schur dot), take one dot product per entry.
+      // S = Ahat^T Ahat, lower triangle of Sc (row-major): the blocked product of src/syrk_tiles.hpp in double-double,
+      // one dot product per entry otherwise or under --schur dot.
       const double tp0 = omp_get_wtime();
       bool tiled = false;
       if constexpr (std::is_same_v<RF, dd>) {
@@ -2092,7 +1757,7 @@ template <class R, class RF = R> class Ipm {
         }
       }
       // spread of the pivots ~ sqrt(cond S): beyond eps^-0.3 the factor of S is no
-      // longer trustworthy in RF (cond S ~ eps^-0.6): switch to the QR route for good
+      // longer trustworthy in RF (cond S ~ eps^-0.6): switch to the QR route (until centre() sets it back)
       const double spread_max = std::pow(2.0, 0.3 * (double)RealInfo<RF>::bits());
       if (!ok || dmax > spread_max * dmin) { use_qr_ = true; ok = false; }
     }
@@ -2108,8 +1773,7 @@ template <class R, class RF = R> class Ipm {
       const char* outcome = "not tried";
       if constexpr (std::is_same_v<RF, dd>) {
         if (opt.qr_fast && qr_check::asked(m, n) && !qr_loop_only_ && qr_in_vain_ >= qr_check::IN_VAIN_MAX) {
-          // (the routine has given no factor that was taken several times in a row in this run: it is not asked again
-          // before the run ends, and the loop computes the factor from the rows as they stand)
+          // (qr_check::IN_VAIN_MAX calls in a row without a factor that was taken: not asked again in this run)
           ++n_qr_false_; ++n_qr_unasked_;
           outcome = "not asked again";
         } else if (opt.qr_fast && qr_check::asked(m, n) && !qr_loop_only_) {
@@ -2255,11 +1919,8 @@ template <class R, class RF = R> class Ipm {
     }
   }
 
-  // v <- S^{-1} v.  Same types: one Cholesky solve.  Mixed: conjugate gradients
-  // in R on the exact operator (apply_S), preconditioned by the RF factor.  The
-  // preconditioned operator is the identity except in the few directions the
-  // cheaper type cannot resolve, so a handful of iterations suffice, and the
-  // accuracy of the solution is that of R, not of RF.
+  // v <- S^-1 v: one Cholesky solve, or (mixed) conjugate gradients in R on the operator apply_S, preconditioned by the
+  // RF factor, so that the solution has the accuracy of R, not of RF.
   void solve(std::vector<R>& v) {
     if constexpr (std::is_same_v<R, RF>) {
       chol_solve(v);
@@ -2284,8 +1945,7 @@ template <class R, class RF = R> class Ipm {
         R pAp(0);
         for (int k = 0; k < n; ++k) pAp += pdir[k] * Ap[k];
         if (!is_finite(pAp)) {
-          // The factor in the cheaper type has overflowed.  What was accumulated so far (zero,
-          // at the first pass) is not a solution: hand back the failure, which every caller detects.
+          // (the RF factor has overflowed: hand back a v that is not finite, which the callers detect)
           for (int k = 0; k < n; ++k) v[k] = pAp;
           return;
         }

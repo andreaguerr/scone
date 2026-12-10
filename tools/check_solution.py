@@ -101,10 +101,9 @@ def block_state(mat, d):
         lam = (a + c) / 2 - (((a - c) / 2) ** 2 + b * b).sqrt()
         parts = [state_of(a), state_of(c), state_of(a * c - b * b)]
         return (-1 if -1 in parts else 1 if all(p == 1 for p in parts) else 0), lam
-    # Elimination without pivoting.  With every pivot so far positive, the matrix is positive
-    # semidefinite if and only if what is left (the Schur complement) is.  A pivot that is
-    # negative settles it; so does a pivot that is exactly zero next to an entry of its row
-    # that is not zero.  A pivot that is exactly zero with a row of exact zeros is passed over.
+    # Elimination without pivoting: with every pivot so far positive, the matrix is positive semidefinite if and
+    # only if what is left (the Schur complement) is.  A negative pivot settles it, and so does an exactly zero
+    # pivot next to an entry of its row that is not zero; one with a row of exact zeros is passed over.
     A = [[mat[i][j] for j in range(d)] for i in range(d)]
     lo = None
     for k in range(d):
@@ -228,7 +227,6 @@ def main():
     for bi, blk in enumerate(blocks):
         pol = blk["polynomials"]
         d = len(pol)
-        # parse the lower triangle once
         ent = [[[arb(v[0]) for v in pol[i][j]] for j in range(i + 1)] for i in range(d)]
         for si, (path, z, tol) in enumerate(sols):
             st = stats[si]

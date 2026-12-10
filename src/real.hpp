@@ -10,7 +10,7 @@
 inline double to_double(double x) { return x; }
 inline bool is_finite(double x) { return std::isfinite(x); }
 
-// ---- unit roundoff of the working type, as a value of that type -----------
+// ---- epsilon, name and bits of each working type ----------------------------
 template <class R> struct RealInfo;
 template <> struct RealInfo<double> {
   static double eps() { return 2.220446049250313e-16; }
@@ -39,7 +39,7 @@ inline void from_mp(dd& r, const Mp& x) {
 }
 inline void from_mp(Mp& r, const Mp& x) { r = Mp::rounded(x); }
 
-// exact as long as Mp::prec is at least the precision of the argument
+// rounded to Mp::prec: exact when the value fits in Mp::prec bits
 inline Mp to_mp(double x) { return Mp(x); }
 inline Mp to_mp(const dd& x) { Mp r(x.hi); mpfr_add_d(r.v, r.v, x.lo, MPFR_RNDN); return r; }
 inline Mp to_mp(const Mp& x) { return Mp::rounded(x); }
@@ -49,7 +49,6 @@ inline void set_zero(dd& x) { x.hi = 0.0; x.lo = 0.0; }
 inline void set_zero(Mp& x) { mpfr_set_zero(x.v, 1); }
 
 // ---- kernels ---------------------------------------------------------------
-// dot_k: sum_i a[i]*b[i]          axpy_k: y[i] += alpha*x[i]
 inline double dot_k(const double* a, const double* b, long m) {
   double acc = 0.0;
 #pragma omp simd reduction(+ : acc)
@@ -95,8 +94,7 @@ inline void axpy_k(const Mp& al, const Mp* x, Mp* y, long m) {
 }
 
 // ---- conversions between working types (cvt(dst, src)) -----------------------
-// Used by the mixed-precision solver: iterate in one type, factorise in a
-// cheaper one.  Mp destinations take the current Mp::prec.
+// An Mp destination keeps its own precision: the value is rounded to it.
 inline void cvt(double& d, double s) { d = s; }
 inline void cvt(double& d, const dd& s) { d = s.hi; }
 inline void cvt(double& d, const Mp& s) { d = mpfr_get_d(s.v, MPFR_RNDN); }

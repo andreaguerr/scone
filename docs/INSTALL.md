@@ -43,7 +43,7 @@ says what is missing.
 | the first error of `make` | what to do |
 |---|---|
 | `g++: No such file or directory` (or `command not found`) | load the site's module of a GCC; version 11 is tested |
-| `src/mp.hpp:17:36: error: 'prec' declared as an 'inline' field`, and dozens of errors after it | the compiler is too old for C++17 (`g++ --version`): load a newer one |
+| `error: 'prec' declared as an 'inline' field` in `src/mp.hpp`, and dozens of errors after it | the compiler is too old for C++17 (`g++ --version`): load a newer one |
 | `gmp.h: No such file or directory`, or the same for `mpfr.h` | load the site's modules of GMP and MPFR, if it has them |
 
 Environment modules are the way in which most clusters offer compilers and libraries:
@@ -81,8 +81,8 @@ for a few minutes.
 
 ## Build
 
-    tar -xzf scone-0.1.0.tar.gz
-    cd scone-0.1.0
+    tar -xzf scone-0.1.1.tar.gz
+    cd scone-0.1.1
     make
 
 Every command of this page is typed in that folder. `make` runs one compiler command,
@@ -90,11 +90,11 @@ which takes about a minute, and writes `build/scone`. Then
 
     build/scone --version
 
-prints `scone 0.1.0`, and `build/scone --help` prints the options.
+prints `scone 0.1.1`, and `build/scone --help` prints the options.
 
 The compiler command that `make` prints is, on Linux,
 
-    g++ -std=c++17 -O3 -march=native -Wall -Wno-unknown-pragmas -fopenmp -ffp-contract=off -DSCONE_VERSION='"0.1.0"' -o build/scone src/main.cpp -lmpfr -lgmp
+    g++ -std=c++17 -O3 -march=native -Wall -Wno-unknown-pragmas -fopenmp -ffp-contract=off -DSCONE_VERSION='"0.1.1"' -o build/scone src/main.cpp -lmpfr -lgmp
 
 and on macOS the same with `clang++`, `-mcpu=native`, `-Xclang -fopenmp`, the folders of
 Homebrew and `-lomp`, and without `-ffp-contract=off`. The flags that matter, and why:
@@ -231,8 +231,8 @@ Then try the examples:
 
 If you were given the SHA-256 of the archive, compare it before unpacking:
 
-    shasum -a 256 scone-0.1.0.tar.gz       # macOS
-    sha256sum scone-0.1.0.tar.gz           # Linux
+    shasum -a 256 scone-0.1.1.tar.gz       # macOS
+    sha256sum scone-0.1.1.tar.gz           # Linux
 
 Inside the folder, `MANIFEST` lists every file with its SHA-256. It shows that the
 folder is complete and unchanged since it was assembled:
