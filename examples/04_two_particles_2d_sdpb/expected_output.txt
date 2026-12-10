@@ -1,0 +1,60 @@
+scone 0.1.0: problem.json
+  threads 2; --prec 768 bits: the precision of the data and of the final checks (and of Gram-Schmidt, if it computes the change of variables)
+  variables 40; blocks 48 (1x1: 0, 2x2: 32, larger: 16); constraint rows 160
+  block reduction: 48 blocks depend on fewer amplitudes than matrix entries (96 rows saved of 256)
+  read + reduce: T s
+  preconditioning: T s (change of variables by Gram-Schmidt at 768 bits: T s); metric from 45 bounding blocks (150 rows); cancellation depth of the basis ~ 2^7 (1e2)
+    Gram-Schmidt because the inner product is over 150 of the 160 constraint rows (those of the norm-bounded blocks), and the exact products modulo primes handle only the inner product over all rows
+[dd] centring:  it   decrement   resid(s)   resid(x)  centrality          step-s step-x    |y|      time
+[dd] centring:   0   1.26e+01   9.80e-01   5.31e+01  [1.0e+00, 1.0e+00]  1.000  1.000  1.39e+00    T s
+[dd] centring:   1   4.63e+00   0.00e+00   1.06e-29  [2.2e-01, 1.0e+00]  0.816  1.000  9.85e+00    T s
+[dd] centring:   2   3.39e+00   1.97e-31   1.84e-30  [2.1e-01, 1.3e+00]  1.000  1.000  6.37e+00    T s
+[dd] centring:   3   5.08e-02   0.00e+00   1.03e-29  [9.6e-01, 1.0e+00]  1.000  1.000  7.58e+00    T s
+[dd]  it      mu           c.x                   b.y          cert.gap     rho    A^Tx+b  c+Ay-s   step-y step-x    time
+[dd]   0   4.14e+00   4.2109616594937e+02   6.4096595820547e-02   1.0e+00   2.0e-30   1.0e-29  0.0e+00   0.000  0.000     T s
+[dd]   1   2.22e-01   2.2989201365643e+01   3.7372770815940e-01   9.7e-01   9.2e-30   8.0e-31  1.4e-31   1.000  0.946     T s
+[dd]   2   5.55e-02   9.2263479288350e+00   3.5756103409820e+00   4.4e-01   2.2e-29   5.4e-31  1.2e-31   0.786  0.824     T s
+[dd]   3   1.38e-02   5.8704097646996e+00   4.4625737845852e+00   1.4e-01   4.5e-29   6.5e-31  1.1e-31   0.784  0.937     T s
+[dd]   4   1.75e-03   4.9687455905195e+00   4.7903071897485e+00   1.8e-02   4.3e-29   2.8e-31  1.5e-31   0.940  0.864     T s
+[dd]   5   1.45e-04   4.8480788184492e+00   4.8333696633989e+00   1.5e-03   5.7e-28   7.5e-31  9.9e-32   0.851  0.996     T s
+[dd]   6   7.25e-06   4.8396890981881e+00   4.8389517482603e+00   7.6e-05   4.7e-28   4.5e-31  1.5e-31   0.964  0.952     T s
+[dd]   7   5.15e-07   4.8392163917316e+00   4.8391640185646e+00   5.4e-06   7.4e-27   7.7e-31  1.2e-31   0.857  0.966     T s
+[dd]   8   6.02e-08   4.8391924281733e+00   4.8391862985922e+00   6.3e-07   5.9e-25   9.9e-30  9.9e-32   0.833  0.944     T s
+[dd]   9   3.97e-09   4.8391909046651e+00   4.8391905009496e+00   4.2e-08   1.5e-23   6.8e-29  1.1e-31   0.954  0.997     T s
+[dd]  10   9.08e-10   4.8391907179894e+00   4.8391906255381e+00   9.6e-09   1.3e-22   3.1e-28  1.5e-31   0.699  0.896     T s
+[dd]  11   1.49e-10   4.8391906853669e+00   4.8391906701921e+00   1.6e-09   6.9e-22   7.0e-28  8.9e-32   0.867  0.915     T s
+[dd]  12   3.25e-11   4.8391906795388e+00   4.8391906762312e+00   3.4e-10   2.3e-20   6.5e-27  1.2e-31   0.840  0.763     T s
+[dd]  13   2.36e-12   4.8391906774442e+00   4.8391906772040e+00   2.5e-11   3.1e-20   7.1e-27  1.5e-31   0.935  1.000     T s
+[dd]  14   1.21e-13   4.8391906772872e+00   4.8391906772749e+00   1.3e-12   5.7e-20   1.9e-27  9.9e-32   0.912  0.969     T s
+[dd]  15   2.06e-14   4.8391906772817e+00   4.8391906772796e+00   2.2e-13   1.1e-18   1.8e-26  7.5e-32   0.796  0.863     T s
+[dd] centred on the path at mu = 4.137e+00 in 3 Newton iterations
+[dd] path following: target reached after 15 iterations; stage time T s (path: scaling T, Schur T, Cholesky T, rest T)
+result: optimal to the requested tolerance, certified at high precision: no point that satisfies the constraints has an objective above the upper bound (see below)
+  bound: b.y                         = 4.839190677279592720533870895168070402000e+00
+  upper bound on the optimum         = 4.839190677281686836560188649766488956098e+00
+  relative gap 2.164e-13  (in units of the objective: 2.09e-12 the complementarity xh.s of the certifying multipliers, 6.08e-17 for eta
+    and for rounding)
+  certificate at 768 bits: eta = 2.91e-05 (limit 0.5), lam = 4.91e-21, sigma = 2.89e-01, |e| = 4.11e-26, 0 correction solves (T s)
+    What is proved.  y satisfies every constraint of the file (the check below).  Multipliers xh inside the cone are
+    exhibited: the smallest eigenvalue of every one of them is at least lam (in the units in which the constraints stood before the solver
+    brought them to unit size).
+    They miss their equation A^T xh + b = 0 by e, with |e| as above: 4.11e-26 as evaluated from the rows at 768 bits,
+    plus 1.41e-227 for the rounding of that evaluation, 2.57e-226 for what the rows that the solver holds can differ
+    from the rows of the file, and 5.54e-227 for what the objective vector that it holds can differ from that of the
+    file.  sigma is a lower bound on the smallest singular value of the constraint rows
+    (from the orthonormal rows of the change of variables).
+    With eta = |e| / (sigma lam) below 1 (the certificate asks for 1/2 at most), every point y* that satisfies the constraints has
+        b.y* <= b.y + (1 + eta) xh.s.
+    The upper bound above is that number with its allowances added, and b.y above is printed with its own subtracted:
+    5.99e-225 in all, for the rounding of b.y and of xh.s and for what the numbers that the solver holds can differ from those
+    of the file.  No distance to the optimum and no size of the feasible set is estimated or assumed; the objective is
+    thereby shown to be bounded.
+    The multipliers xh are those of the iteration, as they are.
+  feasibility of y, re-evaluated from the input file at 768 bits: 0 of 48 blocks violated
+    (smallest pivot of a block, relative to its largest diagonal entry: 3.196e-15, in block 25, counting from 0)
+  multipliers: 0 of 48 outside the cone
+  |y|: 1.192e+01 in the solver's variables, max 5.118e+02 in the original basis
+  15 path iterations; solve T s + checks T s
+  wrote out/out.txt and y.txt
+
+time: read T + precondition T + 1 objective(s) T = T s

@@ -1,0 +1,36 @@
+{
+  "objective":     ["0", "0", "0", "0", "1"],
+  "normalization": ["1", "0", "0", "0", "0"],
+  "PositiveMatrixWithPrefactorArray": [
+    {
+      "DampedRational": {"constant": "1", "base": "1", "poles": []},
+      "polynomials": [
+        [ [["2"], ["0"], ["-1"], ["0"], ["0"]],  [["0"], ["1"], ["0"],  ["0"], ["0"]] ],
+        [ [["0"], ["1"], ["0"],  ["0"], ["0"]],  [["0"], ["0"], ["1"],  ["0"], ["0"]] ]
+      ]
+    },
+    {
+      "DampedRational": {"constant": "1", "base": "1", "poles": []},
+      "polynomials": [
+        [ [["1"], ["0"], ["0"], ["1"],  ["0"]],  [["0"], ["1"], ["0"], ["0"],  ["0"]] ],
+        [ [["0"], ["1"], ["0"], ["0"],  ["0"]],  [["1"], ["0"], ["0"], ["-1"], ["0"]] ]
+      ]
+    },
+    {
+      "DampedRational": {"constant": "1", "base": "1", "poles": []},
+      "polynomials": [ [ [["0.4"], ["0"], ["-1"], ["0"], ["0"]] ] ]
+    },
+    {
+      "DampedRational": {"constant": "1", "base": "1", "poles": []},
+      "polynomials": [ [ [["0"], ["0"], ["0"], ["1"], ["0"]] ] ]
+    },
+    {
+      "DampedRational": {"constant": "1", "base": "1", "poles": []},
+      "polynomials": [ [ [["0"], ["2"], ["1"], ["1"], ["-1"]] ] ]
+    },
+    {
+      "DampedRational": {"constant": "1", "base": "1", "poles": []},
+      "polynomials": [ [ [["0"], ["-2"], ["-1"], ["-1"], ["1"]] ] ]
+    }
+  ]
+}

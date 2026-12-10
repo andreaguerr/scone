@@ -1,0 +1,29 @@
+scone-cone-problem 2
+n 10
+objective 0 0 0 1 1 0 1 1 0 1 0
+# U, unitarity: |1 + i T| <= 1 with T = y1 + i y2.
+U 1 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+# L, a linear inequality: 0.4 - y2 >= 0.
+L 0.4 0 -1 0 0 0 0 0 0 0 0
+# D, a disc: |y3 + i y1| <= 1.
+D 1 0 0 0 1 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+# E, a linear equality: 2 y1 + y2 + y3 - y4 = 0.
+E 0 2 1 1 -1 0 0 0 0 0 0
+# Q, a second-order cone: 1 - y5 >= |y5 + i y6|.  It allows y5 <= 1/2.
+Q 1 0 0 0 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 1 0 0 0 0 0 0 0 0
+# P, a real symmetric matrix that is positive semidefinite: [[1, y7], [y7, 1]].  It allows |y7| <= 1.
+P 2
+1 0 0 0 0 0 0 0 0 0 0
+0 0 0 0 0 0 0 1 0 0 0
+1 0 0 0 0 0 0 0 0 0 0
+# H, a Hermitian matrix that is positive semidefinite: [[1, conj w], [w, 1]] with w = y8 + i y9.
+# The lower triangle is given: the entries (1,1), (2,1), (2,2).  It allows |w| <= 1.
+H 2
+1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 1 0 0
+1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+# C, coupled channels: S = [[1/2, y10], [y10, 1/2]] has its singular values at most 1.  It allows |y10| <= 1/2.
+C 2
+0.5 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0
+0.5 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0

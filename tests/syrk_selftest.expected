@@ -1,0 +1,50 @@
+2e876d73ae46260c  random rows 2^+-20, 1 x 1
+dda4b37ea246b43d  random rows 2^+-20, 7 x 5
+7c7bd34d65f4095e  random rows 2^+-20, 3 x 131
+32d476b8820271d3  random rows 2^+-20, 1000 x 131
+a600e4296b84c5fe  random rows 2^+-20, 33 x 70
+6742164ec8a50a32  random rows 2^+-20, 64 x 64
+9f12f4788306b98e  random rows 2^+-20, 31 x 9
+7af71bc11f3ae193  random rows 2^+-20, 129 x 33
+b7566f513970eb83  random rows 2^+-20, 257 x 17
+3d3cac72b5adb145  random rows 2^+-20, 100 x 200
+99c4dbf806580df9  random rows 2^+-20, 5 x 300
+a1125ce38426e9b6  random rows 2^+-20, 2000 x 67
+71280805417274b6  random rows 2^+-20, 32 x 8
+39aa8a7bbc45ea85  random rows 2^+-20, 4 x 2
+e5dff200cb881857  random rows 2^+-20, 65 x 129
+db44f4aaaa3f1934  random rows 2^+-20, 1 x 40
+38203b93c2c47975  random rows 2^+-20, 700 x 263
+31f3142cc10f3af1  random rows 2^+-150 (bias path, wide range)
+feb283157568aab4  all entries 1/3
+4e3a9a2940e1edfc  positive entries in [1,2)
+542713bc14328fcd  exact cancellation (columns +-, sum zero)
+7c2dcb7e7baeacc0  one huge row per column, in different rows
+7f3db70b53a00ce0  long columns, all entries 1/3
+3582786863025622  long columns, all entries 1 + 2^-27 (errors of one sign)
+ef5fcf9924793667  long columns, positive entries in [1,2)
+dd09a7b9a8deca86  long columns, random rows 2^+-20
+089c0bc9b22a433a  zero matrix
+f27b743747c563b5  zero columns, zero rows, zero blocks
+2039ef986ada95a5  tiny entries 2^-300, 2^-450 (bias path; squares below 2^-800)
+fb45329ddd0e3103  small entries 2^-390 (bias path; squares just above 2^-800)
+99cf848890a92aad  large entries 2^+395 (bias path near its upper limit)
+347aecd392827d07  huge entries ~2^+450 (general path: squares overflow)
+a0505df756287452  mixed: some blocks tame, some huge, some tiny
+1333cf4e3c296e00  NaN and Inf entries
+b2626f0d02b56b9b  subnormal and zero leading parts mixed with normal ones
+9dae4797aaa2a74a  window: columns of norm 2^-400 to 2^-452 next to ordinary ones
+ecd966436c20fb1f  window: one entry of 2^-400 to 2^-456 per piece, in every row of a block
+c2815555971ec8bd  window: pieces just inside the limit
+d24e03dd94c5eff6  window: pieces just outside the limit in every third block
+139b438112b4aa32  window: columns of norm 2^-458 to 2^-460 (general kernel)
+ad032576094da259  window: columns 10 to 40 tiny (2^-400 to 2^-454) in the last rows
+39cfaf58c6e8d159  window: the same, three columns down to 2^-495 in the last two blocks
+576b72c46136020b  window: single entries exactly at the limit and one bit below
+32a5ec3063e4d208  window: long columns, all entries 2^-455 / 3
+d490eb1fe8362c6f  scaling: S(2^-452 A) = 2^-904 S(A) bit for bit, 300 x 41
+4aef61fd63a35908  fuzz: 4000 small hostile matrices, exponents around +0
+3d9b17198c51a626  fuzz: 4000 small hostile matrices, exponents around +395
+e16a093d41a2a58a  fuzz: 4000 small hostile matrices, exponents around -395
+11ca9bc653277ea1  fuzz: 4000 small hostile matrices, exponents around -462
+79f4ca75e4d5e66d  fuzz: 4000 small hostile matrices, exponents around -460

@@ -1,0 +1,15 @@
+# what make and make check write
+build/
+# what the examples and the commands of the documents write
+examples/*/out/
+/out/
+/sdpb_out/
+/results/
+/rows.bin
+/toy.cone
+# the virtual environment of docs/INSTALL.md
+/flint-env/
+# left-overs of Python and of the system
+__pycache__/
+*.pyc
+.DS_Store

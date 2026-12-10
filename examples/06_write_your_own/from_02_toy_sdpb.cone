@@ -1,0 +1,16 @@
+scone-cone-problem 2
+n 4
+objective 0 0 0 1 0
+# Written by tools/pmp_to_cone.py from the SDPB matrix file problem.json: variables z_0 ... z_4, 6 blocks.
+# The normalization of that file fixes z_0 = 1: its coefficients are the constants here, and the unknowns
+# y_1 ... y_4 are the other variables in their order, z_1 ... z_4.
+# block 0
+U 1 0 0 1 0 0 0 0
+# block 1
+D 1 0 0 0 1 0 0 1 0 0 0
+# block 2
+L 0.4 0 -1 0 0
+# block 3
+L 0 0 0 1 0
+# block 4 and block 5: two opposite 1 x 1 blocks, the equality they state
+E 0 2 1 1 -1

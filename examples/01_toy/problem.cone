@@ -1,0 +1,18 @@
+scone-cone-problem 2
+n 4
+objective 0 0 0 1 0
+# A problem with four unknowns y1, y2, y3, y4, written by hand.  Line 3 says: maximise y4.
+#
+# Record U, unitarity.  With the amplitude T = y1 + i y2, the S-matrix element S = 1 + i T
+# must satisfy |S| <= 1.  The record holds the complex row g of T = g.y, here g = (1, i, 0, 0),
+# as pairs "real part, imaginary part".  In the plane (y1, y2) this is the disc of radius 1
+# around the point (0, 1).
+U 1 0 0 1 0 0 0 0
+# Record D, a disc with a centre and a radius: |s_0 + s.y| <= r.  Here r = 1, s_0 = 0 and
+# s = (i, 0, 1, 0), that is |y3 + i y1| <= 1.  The radius is the first number of the record.
+D 1 0 0 0 1 0 0 1 0 0 0
+# Records L, linear inequalities c_0 + p.y >= 0.  Here 0.4 - y2 >= 0 and y3 >= 0.
+L 0.4 0 -1 0 0
+L 0 0 0 1 0
+# Record E, a linear equality c_0 + p.y = 0.  Here 2 y1 + y2 + y3 - y4 = 0.
+E 0 2 1 1 -1

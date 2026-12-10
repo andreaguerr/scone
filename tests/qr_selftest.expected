@@ -1,0 +1,52 @@
+e2156da72a32ef29  rows 2^+-10, columns leaning to 2^-6, 60 x 12
+e2156da72a32ef29  rows 2^+-20, columns leaning to 2^-20, 300 x 40
+e2156da72a32ef29  rows 2^+-20, columns leaning to 2^-34, 500 x 64
+e2156da72a32ef29  rows 2^+-5, columns leaning to 2^-48, 1000 x 97
+e2156da72a32ef29  rows 2^+-30, columns leaning to 2^-7, 700 x 263
+e2156da72a32ef29  rows of one size, columns leaning to 2^-25, 400 x 33
+e2156da72a32ef29  rows 2^+-20, columns leaning to 2^-18, 1000 x 97, rho 1e-6
+e2156da72a32ef29  rows 2^+-20, columns leaning to 2^-20, 300 x 40, rho 1
+e2156da72a32ef29  the whole matrix times 2^-480, 700 x 70
+e2156da72a32ef29  the whole matrix times 2^+480, 700 x 70
+20210f0ff390d3ae  every third row zero in the first 70 columns, 600 x 100
+e2156da72a32ef29  rows 2^+-20, columns leaning to 2^-37, 2500 x 259
+e2156da72a32ef29  rows 2^+-15, columns leaning to 2^-23, 4099 x 131
+e2156da72a32ef29  rows 2^+-10, columns leaning to 2^-42, 3000 x 180
+e2156da72a32ef29  rows 2^+-10, columns leaning to 2^-12, 128 x 32
+e2156da72a32ef29  rows 2^+-12, columns leaning to 2^-16, 1000 x 250
+bb5303af268a9ebb  rows 2^+-10, columns leaning to 2^-3, 128 x 32
+8312e90c56972538  rows of one size, columns leaning to 2^-8, 400 x 33
+a4c3991982b8cd0c  rows 2^+-20, columns leaning to 2^-4, 300 x 40
+5def3a79efedc611  rows 2^+-20, columns leaning to 2^-6, 1200 x 64
+ad0935b41b78c891  rows 2^+-20, columns leaning to 2^-12, 1200 x 64
+58e840e03f826611  rows 2^+-10, columns leaning to 2^-8, 2000 x 97
+4636607025d6950b  rows 2^+-10, columns leaning to 2^-8, 2000 x 97, rho 1e-6
+89ea7325d83868a9  rows 2^+-10, columns leaning to 2^-8, 2000 x 97, rho 1
+1804d0317efc2a5a  rows 2^+-12, columns leaning to 2^-4, 1000 x 250
+948e896ed3226045  columns leaning to 2^-6, the whole matrix times 2^-480, 700 x 70
+94b74ff59597e3e9  columns leaning to 2^-6, the whole matrix times 2^+480, 700 x 70
+86a973db4c0f77c7  rows 2^+-10, columns leaning to 2^-10, 3000 x 180
+93ea16379d2698a4  rows 2^+-20, columns leaning to 2^-5, 2500 x 259
+73426bbf35ebad15  rows 2^+-30, columns leaning to 2^-9, 4099 x 131
+e2156da72a32ef29  few rows and a tiny rho: 5 x 50, rows 2^20, rho 1e-24
+e2156da72a32ef29  few rows and a tiny rho: 9 x 40, rows 2^+-20, rho 1e-28
+e2156da72a32ef29  few rows and rho of their size: 3 x 5, rho 1
+e2156da72a32ef29  one row 2^62 above the rest, 1000 x 40
+e2156da72a32ef29  ten rows 2^70 above the rest, 1000 x 40
+e2156da72a32ef29  square, 1 x 1
+e2156da72a32ef29  square, 7 x 7
+e2156da72a32ef29  square, 33 x 33, columns leaning to 2^-5
+e2156da72a32ef29  nearly square, 65 x 64, columns leaning to 2^-14
+e2156da72a32ef29  square, 200 x 200, columns leaning to 2^-3
+e2156da72a32ef29  a zero column, 300 x 40
+e2156da72a32ef29  two equal columns, 300 x 40
+e2156da72a32ef29  a column that is 4 times another, 300 x 40
+e2156da72a32ef29  columns leaning to 2^-70, 300 x 40
+e2156da72a32ef29  a NaN in the last row, 300 x 40
+e2156da72a32ef29  a NaN in a trailing part, 300 x 40
+e2156da72a32ef29  an infinity, 300 x 40
+e2156da72a32ef29  fewer rows than columns, rho 0: 5 x 9
+e2156da72a32ef29  a column of size 2^-700, 500 x 40
+75f4e9e5c90a15d1  family: 300 x few rows and a tiny rho (1 to 10 rows, 20 to 60 columns, rho 1e-22 to 1e-30)
+75f4e9e5c90a15d1  family: 300 x square and nearly square, 2 to 64 columns, columns leaning to 2^-24 at most
+32c1f9c290a784ac  family: 300 x tall, with 1 to 10 rows 2^55 to 2^75 above the rest (200 to 400 rows, 10 to 40 columns)

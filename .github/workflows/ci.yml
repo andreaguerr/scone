@@ -1,0 +1,51 @@
+# Build scone and run its tests and its examples on Linux and on macOS, with the commands of
+# README.md.  ubuntu-22.04 has GCC 11, the compiler with which the tests were run on Linux;
+# ubuntu-latest has a newer GCC.
+name: build and check
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      OMP_NUM_THREADS: 2
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the dependencies (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ make libgmp-dev libmpfr-dev python3
+
+      - name: Install the dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install libomp gmp mpfr
+          echo "BREW=$(brew --prefix)" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: make
+
+      - name: The program names the version of the file VERSION
+        run: test "$(build/scone --version)" = "scone $(head -n 1 VERSION)"
+
+      - name: Tests
+        run: make check
+
+      - name: The tools that write an input file
+        run: python3 tests/writers.py
+
+      - name: Examples
+        run: examples/run_all.sh

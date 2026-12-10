@@ -1,0 +1,332 @@
+# scone
+
+scone is a solver for S-matrix bootstrap problems. Such a problem has a few hundred
+unknowns y, the coefficients of an ansatz for scattering amplitudes, and thousands of
+small constraints, each affine in y: unitarity |S| <= 1 for every partial wave at every
+sampled energy, linear inequalities and equalities, second-order cones (a bound
+t >= |z| on the length of a vector), and small real symmetric or complex Hermitian
+matrices that must be positive semidefinite. scone finds the largest value of a linear
+function b.y under these constraints, in arbitrary precision, and ends every run with a
+verdict on a solution that it has checked against the input file at high precision. It
+reads its own format, in which a constraint is written as it stands on paper, and also
+the matrix files that SDPB takes, for which it writes the output folder that SDPB
+writes, so that a user of SDPB can try it by changing one command.
+
+The idea. These problems are usually solved with hundreds of digits. In the problems on
+which scone was measured, those digits are needed to write the problem in the basis of
+the ansatz, whose functions nearly cancel; they are not needed to solve it. scone makes
+one change of variables in high precision, which removes the cancellations. After that
+its iterations run in about 32 digits, and high precision returns only at the end, to
+check the answer. How long this takes, next to SDPB, is measured in the paper
+(to appear).
+
+## What it is not
+
+scone does not take constraints that are polynomial in a continuous variable, as in the
+conformal bootstrap; that is what SDPB was built for. For scone such a constraint has to
+be sampled at chosen points by whoever writes the input, and what happens between the
+points has to be checked afterwards. Nor is it a general semidefinite solver: it is
+written for thousands of small blocks, not for a few large ones.
+
+## Build
+
+scone needs a C++17 compiler with OpenMP, the libraries GMP and MPFR, and `make`. The
+tests need Python 3.
+
+    macOS:          xcode-select --install; brew install libomp gmp mpfr
+    Debian/Ubuntu:  sudo apt-get install g++ make libgmp-dev libmpfr-dev python3
+
+    tar -xzf scone-0.1.0.tar.gz
+    cd scone-0.1.0
+    make            # about a minute; the program is build/scone
+    make check      # the tests: a few minutes
+
+Every command of this page is typed in that folder. `docs/INSTALL.md` has other systems
+and clusters, the compiler flags that matter, and what to do when a test fails.
+`build/scone --version` prints `scone 0.1.0`, and `build/scone --help` prints
+the options.
+
+## A first run
+
+    cd examples/01_toy
+    ../../build/scone --cone problem.cone --out out --threads 2
+
+`problem.cone` is a problem with four unknowns, written by hand, whose answer is 13/5.
+Two threads are plenty for it; without `--threads` scone uses every processor. The
+report, shortened, with `...` where text is left out:
+
+    scone 0.1.0: problem.cone
+      threads 2; --prec 768 bits: the precision of the data and of the final checks (and of Gram-Schmidt, if it computes the change of variables)
+      native cone problem; metric from all constraint rows, in the units of the file
+      1 equalities eliminated 1 of the 4 variables
+      variables 3; blocks 4 (1x1: 2, 2x2: 2, larger: 0); constraint rows 6
+      preconditioning: ... cancellation depth of the basis ~ 2^0 (1e0)
+    [dd] centring:  it   decrement   resid(s)   resid(x) ...
+    [dd]  it      mu           c.x                   b.y          cert.gap ...
+    result: optimal to the requested tolerance, certified at high precision: no point that satisfies the constraints has an objective above the upper bound (see below)
+      bound: b.y                         = 2.599999999999103981654908...
+      upper bound on the optimum         = 2.600000000000481272622984...
+      relative gap 2.649e-13 ...
+      certificate at 768 bits: eta = 1.10e-16 (limit 0.5), lam = 5.82e-15, sigma = 1.00e+00, |e| = 6.40e-31, ...
+      feasibility of y, re-evaluated from the input file at 768 bits: 0 of 4 constraints violated
+      multipliers: 0 of 4 outside the cone
+      wrote out/out.txt and y.txt
+
+On another machine the times differ, and so does every number at the level of rounding:
+the residual columns of the two tables, `eta`, `|e|`, and the last digits of the two
+bounds (the digits quoted here were the same on Linux with GCC and on macOS with Apple
+clang). Two more lines, about the reading of the file, go to the standard error.
+
+Line by line (`docs/OUTPUT.md` explains every line and every column):
+
+- `scone 0.1.0: problem.cone`: the version of the program and the file, so
+  that a report says which program wrote it.
+- `threads 2; --prec 768 bits`: the threads of the run and the precision of the data and
+  of the final checks, 768 bits or 231 decimal digits by default.
+- `native cone problem; metric from all constraint rows, in the units of the file`: the
+  input is in the native format, and the change of variables (the line
+  `preconditioning`) is computed from all the rows of the file, taken as they are
+  written. This is the default (`docs/OPTIONS.md`, `--metric`); there is nothing to do
+  about it.
+- `1 equalities eliminated ...`, `variables 3; blocks 4`: the equality of the file
+  removed one unknown. A block is one constraint as the solver holds it, a small matrix.
+- `preconditioning ... cancellation depth of the basis`: the one-time change of
+  variables, and how many digits the unknowns of the file cancel against each other:
+  none here, tens of digits in the problems of the paper.
+- `[dd] centring` and `[dd]  it`: two tables with one line for each iteration, in
+  double-double arithmetic (`dd`: two machine numbers for one number of about 32
+  digits). The first leads to a point well inside the constraints, the second from
+  there to the optimum. `--quiet` leaves them out.
+- `result:` is the verdict; the next section lists the possible ones.
+- `bound: b.y` is a bound from below on the optimum: the objective at the solution y,
+  which satisfies every constraint, less what the evaluation of the objective leaves
+  open (here nothing that shows in these digits).
+- `upper bound on the optimum`: no point that satisfies the constraints does better. The
+  optimum, 2.6, lies between the two numbers. Both are printed rounded to the safe side,
+  the first downwards and the second upwards: the digits that are printed are bounds.
+- `relative gap` is (upper bound - bound) / max(1, |upper bound| + |bound|), as SDPB
+  defines it. The run stops when it is below `--gap`, 1e-12 by default.
+- `certificate` and `multipliers`: the numbers of the proof of the upper bound. The
+  multipliers are the dual variables, one small matrix for each constraint, which must
+  be positive semidefinite (`docs/CERTIFICATE.md`).
+- `feasibility of y`: the file was read again and every constraint evaluated at y with
+  768 bits.
+- `wrote`: `out/y.txt` holds y in the unknowns of the file. `out/out.txt` holds the
+  result in the seven lines of SDPB's `out.txt`: `dualObjective` is the bound and
+  `primalObjective` the upper bound.
+
+`examples/run_all.sh` runs this and the other examples (`examples/README.md`) and
+compares each result with its known answer.
+
+## Verdicts
+
+| the line `result:` begins | exit status | meaning |
+|---|---|---|
+| `optimal to the requested tolerance, certified at high precision` | 0 | y satisfies every constraint of the file and the upper bound is proved: the problem is solved |
+| `NOT solved to the requested tolerance: the certificate holds` | 1 | y satisfies every constraint and the upper bound that is printed is proved. The two bounds are only further apart than `--gap` asks |
+| `NOT solved: no certificate` | 1 | y satisfies every constraint, so `bound: b.y` is a valid bound from below. No upper bound is proved |
+| `NOT converged to the requested tolerance`, or `the iteration converged but the high-precision checks FAILED` | 1 | the y that is printed is not shown to satisfy the constraints, or a multiplier lies outside its cone: no upper bound, and a bound from below only if the line `feasibility of y` counts 0 constraints violated |
+| `the iteration converged, but ... NOT verified ... (raise --prec)` | 1 | the precision of the final check does not decide every constraint |
+| none; a message that ends "the problem is infeasible" | 3 | no y satisfies the constraints; scone has proved it, either when it read the file or during the centring |
+| none; a message | 1, 2, 5 | a file that cannot be read; a bad command line; an output folder that cannot be written, which is found before any work |
+| any of the lines above, and then a message | 5, 1 | the result is there and a file of it cannot be written (5), or the output folder of `--outDir` is not given for this matrix file (1): the `out.txt` of that result has no text (`docs/OUTPUT.md`, "How a run can end") |
+
+`docs/CERTIFICATE.md` says what "certified" proves and what it does not,
+`docs/OUTPUT.md` has the remaining `result:` lines of special cases, and
+`docs/OPTIONS.md` lists every exit status.
+
+When a run is not solved, in this order:
+
+1. Read the line `feasibility of y`. If it counts constraints as violated, the run has
+   no result: the problem may have no solution, or the iteration stopped too early (the
+   report says where it stopped). The paragraph "why no certificate" names the two
+   readings and does not decide between them. If the report adds that the multipliers
+   pass the certificate, nothing follows from that: the certificate bounds the optimum
+   only from a y that satisfies the constraints, and here there is none.
+2. `the certificate holds`: the two bounds are proved. The paragraph "why no certificate
+   within the gap asked" says what ended the run and names the option that takes it
+   further: a larger `--maxit`, or the `--work` and `--prec` to pass.
+3. `no certificate`: read the paragraph "why no certificate". Where the numbers of the
+   run show a remedy it names one: a higher `--prec`, `--ortho gs`, or a longer `--work`.
+4. A `bound: b.y` of enormous size, with the sentence "the objective may have no bound":
+   the objective is unbounded, and a constraint is missing from the file.
+5. If that paragraph says that the certificate cannot hold at any precision, no option
+   helps: the bound from below is all that such a problem gives ("Limits" below).
+
+## Input format
+
+**The native format** (`--cone FILE`) is a text file: three header lines, then one
+record for each constraint, with numbers as decimal strings of any length. The records
+are `U` (unitarity, |1 + i g.y| <= 1), `D` (a disc with a centre and a radius), `L` and
+`E` (linear inequality and equality), `Q` (second-order cone), `P` and `H` (real
+symmetric and complex Hermitian matrices that must be positive semidefinite) and `C`
+(unitarity of coupled channels). An equality is written as one `E` record, not as two
+opposite inequalities: the reader then eliminates a variable with it, exactly.
+`docs/FORMAT.md` is the reference, with an example of each record. Three tools write
+such a file: `tools/scone_write.py` from Python, `tools/SconeWrite.wl` from Mathematica,
+and `tools/pmp_to_cone.py` from an SDPB matrix file (`docs/WRITING.md`).
+
+Write the numbers with all the digits you have. scone solves the problem that the
+digits of the file state, and says nothing when they are too few: the 16 digits that a
+script in machine numbers prints are not enough for a basis that cancels, where the
+answer keeps about as many digits as the input has beyond the cancellation depth that
+the report prints (`docs/FORMAT.md`, "Numbers written with few digits").
+
+**SDPB matrix files** (`--pmp FILE`) are the JSON files that SDPB's `pmp2sdp` reads,
+with every polynomial a constant. They are read so that an existing input can be tried
+unchanged. For a new problem the native format is shorter and says more: it has
+equalities, and a disc is a disc and not a matrix. It is also the format to time: a
+matrix file of a bootstrap problem takes the slower of the two ways in which scone
+computes its change of variables (`docs/SDPB.md`, "What differs from SDPB").
+
+## Using scone in place of SDPB
+
+A script that runs `pmp2sdp` and `sdpb` on a matrix file whose polynomials are constants
+and then reads SDPB's output folder can run scone on the same file and read the folder
+of `--outDir` with the same code. The two commands
+
+    pmp2sdp --precision=768 --input=pmp.json --output=sdp
+    sdpb -s sdp --precision=768 --dualityGapThreshold=1e-15 --outDir out --writeSolution y,z
+
+become
+
+    build/scone --pmp pmp.json --gap 1e-15 --outDir out --writeSolution y,z
+
+`--outDir` and `--writeSolution` are SDPB's options, and both are also read in SDPB's
+form, `--outDir=out`. The folder has SDPB's file names, layout, variables, signs and
+notation of numbers. With `--writeSolution y,z` it holds five files: `out.txt`,
+`y.txt`, `z.txt`, `iterations.json` and `c_minus_By/c_minus_By.json`, every block of
+the matrix file at the solution. `examples/02_toy_sdpb` is a matrix file to try this
+on:
+
+    build/scone --pmp examples/02_toy_sdpb/problem.json --gap 1e-15 --outDir out --writeSolution y,z
+
+What a script has to know, because it is not as with SDPB:
+
+- **The gap has to be passed.** `--gap` is SDPB's `dualityGapThreshold`; scone's default
+  is 1e-12. Apart from the two options above, the value of an option is the next word:
+  `--gap 1e-15`, not `--gap=1e-15`. SDPB's `--precision` and its error thresholds have
+  no counterpart: scone chooses the digits of its iterations itself.
+- **The exit status is 0 only for a problem that is solved and certified.** SDPB ends
+  with 0 whenever it has written its folder. A script that takes every other status for
+  a crash must let status 1 pass when `out.txt` has text.
+- **`out.txt` says what the run has established.** SDPB's words `terminateReason =
+  "found primal-dual optimal solution"` are written only for a result that is
+  certified; every other ending of a run with the default options has words of its
+  own, which begin `not converged`.
+  `dualObjective` is the bound from below, `primalObjective` the proved upper bound.
+  Where no upper bound is proved, `primalObjective` and `dualityGap` are `inf`: a script
+  that reads a number there must expect `inf`.
+- **An empty `out.txt` is that of a run that did not finish.** As SDPB does, scone makes
+  the folder and empties its `out.txt` when the run starts, and writes `out.txt` last. A
+  file that is refused or found infeasible while it is read leaves the empty `out.txt`,
+  and so does a run that could not write one of its files (exit status 5). After a run,
+  the report names the folder in a line `wrote DIR: the output folder in SDPB's layout`.
+- **Delete the output folder before each run, or test the exit status.** A command line
+  that is refused (exit status 2) touches nothing, and a run that cannot open `out.txt`
+  for writing (exit status 5) leaves it as it was: after either, the `out.txt` of an
+  earlier run is still in the folder with its text.
+- **Exit status 1 does not say whether a file has a solution.** Exit status 3 is given only
+  when the file shows the contradiction as it is read. Any other infeasible file ends
+  with exit status 1, as a run that did not converge does, and its `out.txt` then says
+  `not converged: y is not shown to satisfy the constraints`; `dualObjective` is no
+  bound in that case.
+- **The multipliers cost files.** The default of `--writeSolution` is SDPB's, `x,y`.
+  Each of `x`, `X` and `Y` is one file for every block of the matrix file, thousands of
+  files for a bootstrap problem; on a network file system, writing them can take longer
+  than the solve. A script that does not read the multipliers passes
+  `--writeSolution y,z`.
+- **An equality written as two opposite rows is read as the equality it states**, when
+  the normalization of the file is a unit vector (1, 0, ..., 0); the report says so.
+- **SDPB's other options are not scone's.** `--precision`, `--dualityGapThreshold`,
+  `-s` and the rest are answered with one line and exit status 2. For thirteen of
+  SDPB's names the line says what stands for the option here: `--dualityGapThreshold`
+  is `--gap`, and `--precision` has no counterpart. The others get the plain line
+  `unknown option '--maxRuntime' (scone --help lists the options)`. `docs/OPTIONS.md`,
+  "How options are written", names the thirteen.
+- **`--outDir` is for a matrix file.** With a native file (`--cone`) it writes nothing,
+  and one line on the standard error says so; there `--out DIR` writes `out.txt` and
+  `y.txt`. An `out.txt` with text that an earlier run left in the folder is emptied all
+  the same, so that it is not read as the result of this run.
+
+`docs/SDPB.md` has the table of options, every file of the folder, and the details of
+what differs.
+
+## Questions of the first hour
+
+- *Which precision?* The default, `--prec 768` (bits). Raise it only when a message
+  says so. The digits of the iterations are chosen by the program (`docs/OPTIONS.md`,
+  `--work`).
+- *How many threads?* By default every processor that the job may use, or the value of
+  `OMP_NUM_THREADS`. The change of variables and the one matrix product of each
+  iteration use them; a small problem gains nothing.
+- *How much memory?* The constraint rows are held at `--prec` bits: about 130 bytes times
+  (rows) times (unknowns) at 768 bits, which is 0.5 GB for 10,000 rows and 400 unknowns.
+  On the problems of the paper, the peak of a run with every core of the node was 2.5 to
+  8.2 times that (`docs/LIMITS.md`, "Sizes and memory"). A problem with 6,000 rows and
+  150 unknowns, 0.12 GB of rows, peaked at 0.3 GB with 4 threads. Part of the peak
+  belongs to the iterations: the fast routine of `--qr` (`docs/OPTIONS.md`) works on a
+  matrix of its own, so one more copy of the rows, in double-double numbers of 16 bytes
+  each, is held for the time of a call.
+- *Several objectives over the same constraints?* `--objectives FILE` solves them in one
+  run and writes each result to `DIR/<label>/`. The `out.txt` there says how that
+  objective ended; the exit status is 0 only if every objective is solved.
+- *An independent check of a solution?* `tools/check_cone.py`, which shares no code with
+  the solver; it needs the Python package python-flint (`docs/INSTALL.md`). And
+  `build/scone --eval-y y.txt` checks a given y against the file without solving; its
+  exit status is 0 only if the y satisfies every constraint.
+- *The multipliers?* For a matrix file, `--outDir DIR --writeSolution x,y` writes them
+  in SDPB's layout (`docs/SDPB.md`).
+- *A script around scone?* Test the exit status: after a solve, 0 means solved and
+  certified, and nothing else does (`docs/OPTIONS.md`, "Exit status").
+- *Which program wrote this report?* Its first line names the version.
+
+## Limits
+
+scone takes no constraint that is polynomial in a continuous variable. Three kinds of
+problem end with exit status 1 even where their y is right, because they have no
+certificate, or none that the precision resolves: a direction of the feasible set along
+which the objective does not change, an optimum that is not attained, and an optimum on
+a face that is very long. The report then gives the bound from below; for the first two
+kinds no option changes that. An objective
+without bound ends with exit status 1 at a y far out, and the report says that the
+objective may have no bound. Of the problems without a solution only some are proved
+infeasible (exit status 3), when the file is read or during the centring; the others
+end "NOT converged" at a y that violates constraints. A constraint written at a scale
+very far from that of the others can make a run fail.
+
+The answer is that of the numbers in the file. A file whose numbers were rounded to
+machine numbers, 16 or 17 digits, in a basis that cancels 13 of them, is certified, with
+exit status 0 and without a remark, at a value that is right to 3 digits for the problem
+that was meant (`docs/FORMAT.md`, "Numbers written with few digits", has this example).
+
+What "certified" covers: the certificate is numerical, with stated allowances; it is
+not a formal proof. Between the numbers of the file and the two printed bounds every
+rounding has a bound of its own, and these bounds are added on the side that weakens
+the result. Three things are the exception: they are covered by a standard estimate of
+their rounding, and not by a bound on every term. `docs/CERTIFICATE.md`, "Which errors
+are counted", names them and says how a report shows which of them apply to a run. No
+file is known on which one of them makes a bound wrong.
+
+The iterations are not part of the certificate, and nothing that happens in them can
+change a bound. One step of them deserves a word. Near the optimum an iteration needs a
+triangular factor of the constraint rows, and there are two ways to compute it: a slow
+loop (Gram-Schmidt), and a fast routine, which is the default (`--qr fast`; `--qr gs`
+takes the loop always). The solver checks every factor that the fast routine returns.
+That check does not refuse every factor that is worse than the loop's: a factor that is
+a few times less accurate passes it. Such a factor can cost iterations and nothing
+else, because the certificate computes the factors that it needs by the loop.
+
+`docs/LIMITS.md` has the list of limits, each with an example.
+
+## More
+
+`docs/OPTIONS.md` describes every option and every exit status, `docs/HOW_IT_WORKS.md`
+the method and `docs/OUTPUT.md` the report. `MANIFEST` has the SHA-256 of every file,
+`VERSION` the version and `CHANGELOG.md` what this version contains.
+
+## How to cite, and licence
+
+A paper that describes scone and its measurements is to appear. Until it has, please
+cite the software itself, as `CITATION.cff` gives it: A. Guerrieri, scone, version
+0.1.0. The licence is MIT; see `LICENSE`. Copyright (c) 2026 Andrea Guerrieri.
