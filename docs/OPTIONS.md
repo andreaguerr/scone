@@ -74,9 +74,9 @@ error and ends with exit status 2.
 Print the name and the version of the program and end with exit status 0:
 
     build/scone --version
-    scone 0.1.1
+    scone 0.2.0
 
-The first line of every report names the version too (`scone 0.1.1:
+The first line of every report names the version too (`scone 0.2.0:
 problem.cone`), so that a report says which program wrote it. The version is the one
 line of the file `VERSION`, which the Makefile hands to the compiler.
 
@@ -96,11 +96,16 @@ every polynomial a constant (`docs/SDPB.md`). No default.
     build/scone --pmp examples/02_toy_sdpb/problem.json
 
 **`--objectives FILE`**
-Solve for several objectives over the same constraints. FILE holds one objective on
-each line: an optional `label:`, then the numbers of an objective as the input file has
-them, separated by blanks or tabs. With `--cone` these are the n coefficients and then
-the constant; with `--pmp` one number for each variable of the file, the one that the
-normalization fixes included. Empty lines, lines of blanks and tabs, and lines whose
+Solve for several objectives over the same constraints. Line 1 of FILE is
+"scone-objectives 3" with `--cone`, "scone-matrix-objectives 1" with `--pmp`; then one
+objective per line: an optional `label:`, followed by the numbers of an objective as
+the input file has them, separated by blanks or tabs. With `--cone` these are the
+constant, then the n coefficients, as on the line `objective` of the file; with
+`--pmp` one number for each variable of the file, in the order of the file, the one
+that the normalization fixes included. The first line stands alone on line 1, with
+nothing before it, not even a comment or an empty line; a FILE without it, or with the
+first line of the other kind of input, is refused at its line 1, with exit status 1.
+After it, empty lines, lines of blanks and tabs, and lines whose
 first character after the blanks and tabs is `#` are skipped. A line may end with a
 carriage return; a control character anywhere else in FILE, other than a tab, is
 refused, with exit status 1. The input file is read, and the change of variables made,
@@ -112,11 +117,12 @@ the case of their letters (one folder on a file system that ignores case, as mac
 by default): such a file ends the run with exit status 2. The exit status is 0 only if
 every objective ends as solved; the `out.txt` of each label says how that objective
 ended, whatever the exit status of the run (`docs/OUTPUT.md`, "How a run can end").
-No default. Example: with the three lines
+No default. Example: with the four lines
 
-    largest_y4:  0 0 0 1 0
-    smallest_y4: 0 0 0 -1 0
-    largest_y2:  0 1 0 0 0
+    scone-objectives 3
+    largest_y4:  0 0 0 0 1
+    smallest_y4: 0 0 0 0 -1
+    largest_y2:  0 0 1 0 0
 
 in a file `objectives.txt`,
 
@@ -124,7 +130,8 @@ in a file `objectives.txt`,
 
 writes `results/largest_y4/out.txt`, `results/smallest_y4/out.txt` and
 `results/largest_y2/out.txt`, each with its `y.txt`. The three bounds are 2.6, 1.2
-(the largest value of -y4) and 0.4.
+(the largest value of -y4) and 0.4. All three objectives are certified, so the report
+ends with the line `verdict: optimal, certified`, and the exit status is 0.
 
 **`--eval-y FILE`**
 Do not solve. Check the y of FILE against the problem, every constraint at `--prec`
@@ -430,22 +437,24 @@ prints "wrote 6 x 3 rows to rows.bin".
 
 ## Exit status
 
-A script around scone tests the exit status: after a solve, 0 means solved and
+The exit status is 0 for "optimal, certified", 1 for any other failure, 2 for a bad
+command line, 3 for a file shown to be infeasible, and 5 for an output file that cannot
+be written. A script around scone tests the exit status: after a solve, 0 means solved and
 certified, and nothing else does. Each status is listed with a line that the program prints when it ends with
 it; the lines of a report that begin with `result:` are all in `docs/OUTPUT.md`.
 
 | status | meaning | what the program prints |
 |---|---|---|
-| 0 | the problem is solved: y satisfies every constraint of the file and the upper bound is proved within `--gap` | `result: optimal to the requested tolerance, certified at high precision` |
-| 0 | the equalities of a native file fix every variable, and that point satisfies every constraint | `result: the equalities fix every variable, and that point satisfies every constraint: it is the optimum` |
+| 0 | the problem is solved: y satisfies every constraint of the file and the upper bound is proved within `--gap` | `result: optimal to the requested tolerance, certified at high precision`, and, as the last line of the run when every objective is certified, `verdict: optimal, certified` |
+| 0 | the equalities of a native file fix every variable, and that point satisfies every constraint | `result: the equalities fix every variable, and that point satisfies every constraint: it is the optimum`, and, as the last line of the run, `verdict: optimal, certified` |
 | 0 | `--eval-y`: the y satisfies every constraint | `--eval-y: this y satisfies every constraint of the file (exit status 0)` |
-| 0 | `--help`, `--version`, `--dump-rows`: nothing was solved | the list of options; `scone 0.1.1`; `wrote 6 x 3 rows to rows.bin` |
-| 0 | only with `--gap-rule distance`: solved by the estimate of that rule, not certified | `result: optimal to the requested tolerance by the ESTIMATE of --gap-rule distance` |
+| 0 | `--help`, `--version`, `--dump-rows`: nothing was solved | the list of options; `scone 0.2.0`; `wrote 6 x 3 rows to rows.bin` |
+| 0 | only with `--gap-rule distance`: solved by the estimate of that rule, not certified | `result: optimal to the requested tolerance by the ESTIMATE of --gap-rule distance`, and no line `verdict:` |
 | 1 | not solved: the two bounds are proved and further apart than `--gap` | `result: NOT solved to the requested tolerance: the certificate holds, and its upper bound is not within the gap asked` |
 | 1 | not solved: y satisfies every constraint, and no upper bound is proved | `result: NOT solved: no certificate.` |
 | 1 | not solved: y is not shown to satisfy the constraints | `result: NOT converged to the requested tolerance`, or a line `result: the iteration converged, but ...` |
 | 1 | `--eval-y`: a constraint is violated or not decided | `--eval-y: this y is NOT shown to satisfy every constraint of the file: see the check above (exit status 1)` |
-| 1 | a file that cannot be read or is refused | `nofile.cone: No such file or directory`; `problem.cone, line 4: '1/3' is not a number (a number is written in decimal, as in -1.5 or 2.5e-7)` |
+| 1 | a file that cannot be read or is refused, among them a native file whose line 1 does not name version 3 of the format, `scone-cone-problem 3`, and a FILE of `--objectives` without its first line | `nofile.cone: No such file or directory`; `problem.cone, line 4: '1/3' is not a number (a number is written in decimal, as in -1.5 or 2.5e-7)` |
 | 1 | a matrix file with a block whose sample scaling is not positive: the report has its result line, and the run ends after it (`docs/LIMITS.md`, "Matrix files") | a message that ends `is not a result for the file as SDPB reads it`, or with `--outDir`, `No file is written to the folder of --outDir (an out.txt there stays empty).` |
 | 2 | a bad command line: an unknown option, a value that is missing or outside its range, two options that contradict each other (`--out` and `--outDir` with one folder, `--writeSolution` without `--outDir`), two objectives with one label | `unknown option '--foo'`; `bad value 'abc' of --gap: ...`; `the option --threads needs a value` |
 | 3 | the problem is infeasible: no y satisfies the constraints. This is shown either when the file is read or during the centring | a message that ends `the problem is infeasible` |

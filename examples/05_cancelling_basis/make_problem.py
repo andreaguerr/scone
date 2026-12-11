@@ -36,7 +36,7 @@ def main():
     if n < 1 or rest != 1:
         sys.exit("make_problem.py: N must be a product of twos and fives, such as 20 or 50")
     answer = Fraction((2 * n) ** n, factorial(n))
-    out = ["scone-cone-problem 2", "n %d" % (n + 1), "objective " + " ".join(["0"] * n + ["1"]) + " 0"]
+    out = ["scone-cone-problem 3", "n %d" % (n + 1), "objective 0 " + " ".join(["0"] * n + ["1"])]   # the constant 0 first
     out.append("# The unknowns y1 ... y%d are the coefficients of 1, x, ..., x^%d in a polynomial f(x)." % (n + 1, n))
     out.append("# Line 3 says: maximise the coefficient of x^%d." % n)
     out.append("# Two records L for each of the %d points x = k/%d: 1 - f(x) >= 0 and 1 + f(x) >= 0." % (n + 1, n))

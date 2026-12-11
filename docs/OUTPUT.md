@@ -7,11 +7,14 @@ scone prints a report on the standard output and, when asked, writes files:
   writes for that file, in SDPB's layout.
 
 **The rule for a script.** Test the exit status, and give each run a folder of its own
-or delete the folder before the run. After a solve:
+or delete the folder before the run. The exit status is 0 for "optimal, certified", 1
+for any other failure, 2 for a bad command line, 3 for a file shown to be infeasible,
+and 5 for an output file that cannot be written. After a solve:
 
 - Exit status 0: the problem is solved and the result is certified (the solution is
   checked against the input file, and its upper bound proved, at high precision). Every
-  file that the run writes is written, `out.txt` last.
+  file that the run writes is written, `out.txt` last. Such a run, when every objective
+  is certified, ends its report with the line `verdict: optimal, certified`.
 - Exit status 1: the run did not end as solved, or the file was refused. Read `out.txt`
   first: with text, it says how the run ended and which bounds are proved, and the
   other files of the run are complete next to it; an `out.txt` without text, or none,
@@ -61,7 +64,7 @@ out the two tables of the iteration.
 
 ## The head
 
-    scone 0.1.1: problem.cone
+    scone 0.2.0: problem.cone
       threads 2; --prec 768 bits: the precision of the data and of the final checks (...)
       native cone problem; metric from all constraint rows, in the units of the file
       1 equalities eliminated 1 of the 4 variables
@@ -72,7 +75,7 @@ out the two tables of the iteration.
 
 | line | what it says |
 |---|---|
-| `scone 0.1.1: problem.cone` | the version of the program, which `build/scone --version` also prints, and the input file as it was named on the command line. Every report begins with this line: keep it with a result |
+| `scone 0.2.0: problem.cone` | the version of the program, which `build/scone --version` also prints, and the input file as it was named on the command line. Every report begins with this line: keep it with a result |
 | `threads`, `--prec` | the number of threads, and the precision at which the file is held and the answer is checked |
 | `native cone problem; metric from ...` | the input format, and the rows over which the change of variables sums its inner product (`--metric`). A matrix file has no such line |
 | `1 equalities eliminated 1 of the 4 variables` | each equality removed one unknown. Lines of the same kind may follow, one for each thing that the reader did to the file: a pair of opposite inequalities read as an equality, a record that does not depend on y and was dropped (`docs/FORMAT.md`, "What is done with the file before the solve") |
@@ -195,16 +198,16 @@ without these NOTEs is the report of a run in which no larger start was made.
 The output of a run can hold two reports, and on a matrix file three
 (`docs/HOW_IT_WORKS.md`, section 2; `docs/SDPB.md`, "A second attempt on a matrix
 file"). One NOTE stands between two of them, and the lines of the result are those below
-the last line that begins `scone 0.1.1:`.
+the last line that begins `scone 0.2.0:`.
 
 ## The result
 
     result: optimal to the requested tolerance, certified at high precision: no point that satisfies the constraints has an objective above the upper bound (see below)
-      bound: b.y                         = 2.599999999999103981654908728356749644384e+00
-      upper bound on the optimum         = 2.600000000000481272622984212083933186451e+00
-      relative gap 2.649e-13  (in units of the objective: 1.38e-12 the complementarity xh.s of the certifying multipliers, 7.94e-29 for eta
+      bound: b.y                         = 2.599999999999103981654908774515202599887e+00
+      upper bound on the optimum         = 2.600000000000481272622984190258033887190e+00
+      relative gap 2.649e-13  (in units of the objective: 1.38e-12 the complementarity xh.s of the certifying multipliers, 1.51e-28 for eta
         and for rounding)
-      certificate at 768 bits: eta = 5.77e-17 (limit 0.5), lam = 5.82e-15, sigma = 1.00e+00, |e| = 3.36e-31, 0 correction solves (...)
+      certificate at 768 bits: eta = 1.10e-16 (limit 0.5), lam = 5.82e-15, sigma = 1.00e+00, |e| = 6.40e-31, 0 correction solves (...)
         What is proved.  ...
       feasibility of y, re-evaluated from the input file at 768 bits: 0 of 4 constraints violated
         (2 discs, 2 linear; 2 saturated; smallest relative slack 1.28e-14 at line 13)
@@ -215,10 +218,11 @@ the last line that begins `scone 0.1.1:`.
       wrote out/out.txt and y.txt
 
     time: read ... + precondition ... + 1 objective(s) ... = ...
+    verdict: optimal, certified
 
 | line | what it says |
 |---|---|
-| `result:` | the verdict; the section "Every line `result:`" lists every one |
+| `result:` | how the run ended, in words; the section "Every line `result:`" lists every one |
 | `bound: b.y` | the bound from below: the objective of the file at the y that is written, the constant of the objective included, less a small allowance, with its last digit rounded downwards. If y satisfies the constraints, the optimum is at least this. The next section has the details |
 | `upper bound on the optimum` | the number that the certificate proves, with its last digit rounded upwards: no y that satisfies the constraints has a larger objective. `none`, with the reason, if nothing is proved |
 | `relative gap` | (upper bound - bound) / max(1, \|upper bound\| + \|bound\|), on the two numbers above. In parentheses its two parts, in units of the objective: the complementarity xh.s of the multipliers xh that certify, and what eta and rounding add |
@@ -234,6 +238,7 @@ the last line that begins `scone 0.1.1:`.
 | `10 path iterations; solve ... + checks ...` | the iterations of the second table over all entries, and the times of the iteration and of the final checks |
 | `wrote out/out.txt and y.txt` | the two files of `--out`. The folder of `--outDir` has a line of its own after this one: `wrote DIR: the output folder in SDPB's layout (out.txt, iterations.json, c_minus_By/c_minus_By.json and the files of --writeSolution x,y)`, with the list as it was given. Each line is printed when everything that it names is written, and not otherwise |
 | `time:` | the times of the reading, of the change of variables and of the solves |
+| `verdict: optimal, certified` | the last line of a run that ends with exit status 0 and whose every objective is certified (the first two rows of "Every line `result:`", below, and the row of equalities that fix every variable whose value is known to the gap). A run that ends in another way has no such line, also one whose result is certified and that then ends with exit status 5 or 1 because a file of the result cannot be written or the folder of `--outDir` is not given for the file ("How a run can end", below): its line `result:`, or a message, says how it ended |
 
 A line that starts with `NOTE:` or `WARNING:` says in a full sentence what about the
 file or the run deserves attention.
@@ -323,6 +328,15 @@ the value is known, which are the same number when it is known exactly.
 | `the equalities fix every variable, but the high-precision checks of that point FAILED` | 1 | no: the problem has no solution | none |
 | `optimal ... by the rule --gap-rule distance`, `optimal ... by the ESTIMATE of --gap-rule distance` | 0 | yes | only with `--gap-rule distance`: an estimate of that rule, not this certificate (`docs/OPTIONS.md`) |
 | `the iteration converged, but the gap is NOT verified: the precision does not decide whether every multiplier is in its cone (raise --prec)` | 1 | yes | only with `--gap-rule distance`: none |
+
+A run that ends with exit status 0 under the default rule ends with the line
+`verdict: optimal, certified`: one whose every objective ends with one of the first two
+lines of this table, below the line `time:`, and one whose equalities fix every variable
+at a point that satisfies every constraint, with the objective known to the gap, below
+its result. The lines of exit status 0 of `--gap-rule distance` are not followed by it,
+and neither is a run that ends with exit status 5 or 1 after its result because a file
+of the result cannot be written or the folder of `--outDir` is not given for the file
+("How a run can end", below).
 
 A run that ends with exit status 3 (infeasible) or with a file that is refused prints no
 line `result:`. It prints one sentence that names the file and the line or the block,
@@ -643,9 +657,13 @@ Examples of the rows, each tried with this version:
 
 ## Exit status, in one table
 
+The exit status is 0 for "optimal, certified", 1 for any other failure, 2 for a bad
+command line, 3 for a file shown to be infeasible, and 5 for an output file that cannot
+be written. In more detail:
+
 | status | meaning |
 |---|---|
-| 0 | solved: the result is certified, or one of the two cases with nothing to optimise (for `--objectives`: every objective). With `--gap-rule distance` also a run that this rule ends as solved |
+| 0 | solved: the result is certified, or one of the two cases with nothing to optimise (for `--objectives`: every objective). With `--gap-rule distance` also a run that this rule ends as solved. Under the default rule such a run ends with the line `verdict: optimal, certified` |
 | 1 | a run that did not end as solved, or a file that is refused |
 | 2 | a bad command line. Nothing is read and nothing is written. Also an objectives file that gives one label twice: that is found when the run has started, and the `out.txt` in the folders of its labels are empty afterwards |
 | 3 | the problem is infeasible: as the file shows when it is read (a constraint without y that fails, equalities or two opposite inequalities that contradict each other), or, for a native file, as its numbers show when the centring meets constraints that cannot hold together. Other infeasible problems end with exit status 1 |

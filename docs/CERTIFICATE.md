@@ -22,8 +22,8 @@ word of the iteration that produced the numbers:
 
 The report prints the two numbers that follow from them:
 
-    bound: b.y                         = 2.599999999999103981654908728356749644384e+00
-    upper bound on the optimum         = 2.600000000000481272622984212083933186451e+00
+    bound: b.y                         = 2.599999999999103981654908774515202599887e+00
+    upper bound on the optimum         = 2.600000000000481272622984190258033887190e+00
 
 (these are the two lines of one run of `examples/01_toy`, whose optimum is 13/5; the
 digits beyond the gap differ from one machine to the next). The optimum of the problem
@@ -127,9 +127,9 @@ cannot end as "optimal".
 
 One unknown: maximise y under 1 - y >= 0 and y >= 0. The optimum is 1. As a file:
 
-    scone-cone-problem 2
+    scone-cone-problem 3
     n 1
-    objective 1 0
+    objective 0 1
     L 1 -1
     L 0 1
 
@@ -411,6 +411,10 @@ enclose its objective; they are further apart than the gap.
 | a constraint is undecided at `--prec` bits | none | `the iteration converged, but y is NOT verified` | 1 |
 | the one point that the equalities leave is feasible | the value itself | `the equalities fix every variable, and that point satisfies every constraint` | 0, or 1 if the value is not known to the gap |
 | no y is feasible, as the numbers of the file prove | | no line `result:`; a message that ends "the problem is infeasible" | 3 |
+
+A run that ends with exit status 0 in the first row (every objective) or in the row of
+the one point that the equalities leave ends with the line `verdict: optimal, certified`,
+after its results; no other row has that line.
 
 In `out.txt` an upper bound is a number only in the rows where it is proved; otherwise
 `primalObjective` and `dualityGap` are `inf`, and SDPB's words `found primal-dual

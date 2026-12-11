@@ -71,9 +71,10 @@ written. The option `--ortho` chooses between two ways to compute it.
 *By exact integer products* (`--ortho fast`). Every number is written as an integer
 times a power of two. A product of two integer matrices is computed without any
 rounding from its remainders modulo a few dozen primes just below 2^24: modulo one
-prime the product is an ordinary matrix product in machine numbers in which every
-intermediate number is an integer below 2^53, hence exact, and the integers are put
-together again from their remainders. The routine finds R^-1 in two steps. It first
+prime the product is an ordinary matrix product in machine numbers. Every remainder
+is kept below 2^23 in absolute value, so a product of two is below 2^46, and the sum
+is reduced again after every 128 such products: every sum is an integer below 2^53,
+hence exact. The integers are then put together again from their remainders. The routine finds R^-1 in two steps. It first
 takes 2n + 64 random combinations of the rows (n is the number of unknowns) and
 orthogonalises those, which gives an approximate R^-1; the random numbers come from a
 fixed seed, so every run does the same. It then corrects that result once against the
@@ -416,5 +417,7 @@ numbers of these files come from the final check (section 6), not from the itera
     tests/                  the test suite and the self-tests of the product and of the QR route
     tools/                  independent checkers of a solution; tools that write an input file
 
-The last line of a report, `time: read ... + precondition ... + ... objective(s) ...`,
-says where the time of that run went.
+The line `time: read ... + precondition ... + ... objective(s) ...`, at the end of a
+report, says where the time of that run went. In a run that ends with exit status 0
+and whose every objective is certified it is followed by one more line, the last,
+`verdict: optimal, certified`.

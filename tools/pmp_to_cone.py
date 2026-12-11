@@ -119,14 +119,18 @@ subtracted there; scone --pmp compares the pole with 1e-16, each rounded once an
 and finds "not below" as this tool does.
 
 SEVERAL OBJECTIVES.  A file for the option --objectives of scone holds one objective on each line
-(docs/FORMAT.md, "Two more files that scone reads").  For a matrix file a line has one number for
-each variable z_0 ... z_N; for the native file it has the numbers of the unknowns and then the
-constant.  Example: with z_0 fixed and five variables, "largest: 0 0 0 0 1" for the matrix file is
-"largest: 0 0 0 1 0" for OUT.cone.  Both lines have five numbers, so scone takes the first for
-OUT.cone without a word and solves another objective.  --objectives IN OUT writes the file IN of
-the matrix file as the file OUT for OUT.cone: with a unit normalization the number of the fixed
-variable is moved to the end, where the constant stands; otherwise the constant 0 is added at the
-end.  Labels, comments and empty lines stay on their lines.
+after its first line (docs/FORMAT.md, "Two more files that scone reads").  A file for a matrix file
+begins with the line "scone-matrix-objectives 1", and each line after it has one number for each
+variable z_0 ... z_N; a file for the native file begins with the line "scone-objectives 3", and
+each line after it has the constant and then the numbers of the unknowns, as line 3 of OUT.cone.
+scone refuses a file of the one kind given with a problem file of the other kind, at its first
+line.  Example: with z_0 fixed, "largest: 0 0 0 0 1" maximises z_4 in both files, and only the
+first lines differ; with z_4 fixed, "a: 1 2 3 4 5" of the matrix file is "a: 5 1 2 3 4" for
+OUT.cone.  --objectives IN OUT writes the file IN of the matrix file as the file OUT for OUT.cone:
+with a unit normalization the number of the fixed variable goes to the front, where the constant
+stands; otherwise the constant 0 is put in front.  Labels, comments and empty lines stay on their
+lines.  IN must begin with the line "scone-matrix-objectives 1", as for scone --pmp, and is refused
+otherwise, with the words of scone --pmp.
 
 --check reads OUT.cone back from the disc and evaluates both files at N random points (3 by
 default) that satisfy the normalization, with fractions: the objective, and every block against
@@ -137,7 +141,9 @@ the trace of its block equal to 2 r and the determinant of its block equal to r^
 numbers that decide both constraints; the second block of an equality is the first times the
 negative number that was found.  The first difference is printed with its block and its line, and
 the exit status is then 1.  With --objectives the two files of objectives are read back and
-compared at the same points.
+compared at the same points.  The files are read back as scone reads them: OUT.cone in version 3
+alone, whose objective has its constant first, and each file of objectives with the first line of
+its kind; a file that scone would refuse is a difference, printed in the words of scone.
 
 By default a comment before every record names its block.  --no-comments leaves them out.
 
@@ -865,7 +871,7 @@ class Conversion:
         """Write the native file.  Returns the count of each kind of record."""
         self.pairs()
         constant, coefficients = self.split(self.objective)
-        out = ["scone-cone-problem 2", "n %d" % self.n, "objective " + " ".join(coefficients) + " " + constant]
+        out = ["scone-cone-problem 3", "n %d" % self.n, "objective " + " ".join([constant] + coefficients)]   # version 3: the constant first
         last = self.nz - 1
         if comments:
             out.append("# Written by tools/pmp_to_cone.py from the SDPB matrix file %s: variables z_0 ... z_%d, %d blocks." % (source, last, self.count))
@@ -930,12 +936,134 @@ def convert(data, source, path, comments):
     return conversion, places, conversion.write(path, source, comments)
 
 
+# ---- line 1 of a native file and of a file of objectives, by the rules of scone and with its words -------------
+# Version 3 of the native format writes the objective with its constant first, as every record writes its constants;
+# versions 1 and 2 wrote it last.  A native file of version 1 or 2, and a file of objectives without the first line of
+# its kind (written for scone 0.1, whose objectives for a native file end with their constant), are refused at line 1,
+# never read in another order: src/cone.hpp (scan), src/sdpb_out.hpp (list_head), src/main.cpp (objectives_first_line).
+
+COUNT = re.compile(r"[ \t]*([0-9]{1,18})[ \t]*")     # a whole number alone, with blanks or tabs around it, as scone reads a version
+
+
+def native_head(lines):
+    """Lines 1 to 3 of a native file, without their line ends, as scone reads them: version 3 alone.  None, or the number
+    of the line that scone refuses and its words."""
+    if not lines[0].startswith("scone-cone-problem "):
+        return 1, ('not a scone cone problem: line 1 must be "scone-cone-problem 3" (the objective line is then objective <constant> <v_1> ... '
+                   "<v_n>); comments, lines that begin with #, can stand after the three header lines")
+    version = COUNT.fullmatch(lines[0], 19)
+    if version and 1 <= int(version.group(1)) <= 2:
+        return 1, ("this file is in version %d of the cone format, whose objective line ends with its constant; this program reads version 3, "
+                   "where the constant comes first: objective <constant> <v_1> ... <v_n>. To update the file, write 3 on line 1 and move the last "
+                   "number of line 3 to its front: both, or the file states another problem." % int(version.group(1)))
+    if not version or int(version.group(1)) != 3:
+        return 1, "unknown version of the cone format (this program reads version 3)"
+    if len(lines) < 2 or not lines[1].startswith("n "):
+        return 2, "expected: n <number of variables>"
+    count = COUNT.fullmatch(lines[1], 2)
+    if not count or not 1 <= int(count.group(1)) <= 2 ** 31 - 3:
+        return 2, "bad number of variables"
+    if len(lines) < 3 or not lines[2].startswith("objective "):
+        return 3, "expected: objective <constant> <v_1> ... <v_n>"
+    return None
+
+
+def list_head(line):
+    """Line 1 of a file of objectives, without the CR of a CR LF, as scone judges it: "cone" for "scone-objectives 3", the
+    first line of a list for a native file (--cone); "matrix" for "scone-matrix-objectives 1", that of a list for a matrix
+    file (--pmp): the word, a blank, then the number, with blanks or tabs around it.  "unknown" for one of the two words
+    and a blank followed by anything else; None for any other line.  A line that holds a colon is never a first line: it
+    is an objective with a label, as scone 0.1 read "scone-objectives 3: 3 4 0"."""
+    if ":" in line:
+        return None
+    for word, want, kind in (("scone-objectives ", 3, "cone"), ("scone-matrix-objectives ", 1, "matrix")):
+        if line.startswith(word):
+            number = COUNT.fullmatch(line, len(word))
+            return kind if number and int(number.group(1)) == want else "unknown"
+    return None
+
+
+def list_word(line):
+    """A line 1 that is no first line (list_head gives None) but is meant as one, misspelled, as scone judges it: after
+    an optional byte order mark and blanks it is not a comment, it holds no colon, and it names one of the two words
+    ("scone-objectives<TAB>3", a byte order mark before "scone-objectives 3").  "matrix" or "cone" by the word; None for
+    any other line.  No list of scone 0.1 has such a line 1: 0.1 refuses the word as a number."""
+    if ":" in line:
+        return None
+    rest = (line[1:] if line.startswith("\ufeff") else line).lstrip(" \t")
+    if rest.startswith("#"):
+        return None
+    if "scone-matrix-objectives" in rest:
+        return "matrix"
+    if "scone-objectives" in rest:
+        return "cone"
+    return None
+
+
+def list_refused(line, native, later=()):
+    """What scone says of line 1 of a file of objectives for a native file (native=True) or for a matrix file; None
+    where it reads on.  `later`: the lines after line 1, which are looked at only where line 1 is no first line.  The
+    words for a list of scone 0.1 tell how to move its numbers, which in a list written constant first would change
+    its meaning without a word; so they are not given where something shows a list of this version: a first line
+    misspelled (list_word), or a first line on a later line (after a comment or a blank line)."""
+    head = list_head(line)
+    want = "cone" if native else "matrix"
+    if head == want:
+        return None
+    if head is None:
+        seen, at = list_word(line), 0
+        if seen is None:
+            for number, raw in enumerate(later, 2):
+                kind = list_head(raw[:-1] if raw.endswith("\r") else raw)
+                if kind in ("cone", "matrix"):
+                    seen, at = kind, number
+                    break
+        if seen == want:
+            return ('the line "%s" must be line 1 of the list, alone, with nothing before it (not even a comment or a blank line) and one blank '
+                    "between the word and the %s%s. Put it there and change nothing else: %s"
+                    % ("scone-objectives 3" if native else "scone-matrix-objectives 1", "3" if native else "1",
+                       "; here it stands at line %d" % at if at else "",
+                       "the objectives after it are read constant first." if native
+                       else "each line after it is read as one number for each variable of the matrix file, in the file's order."))
+        if seen is not None:
+            if native:
+                return ('this list names "scone-matrix-objectives"%s, the first line of a list for a matrix file (--pmp), whose numbers are those '
+                        'of the variables of the matrix file; a list of objectives for a cone problem (--cone) begins with the line "scone-objectives '
+                        '3", alone on line 1, and each objective after it is written constant first: [label:] <constant> <v_1> ... <v_n>.'
+                        % (" at line %d" % at if at else ""))
+            return ('this list names "scone-objectives"%s, the first line of a list for a cone problem (--cone); a list of objectives for a '
+                    'matrix file (--pmp) begins with the line "scone-matrix-objectives 1", alone on line 1, and each line after it has one number '
+                    "for each variable of the matrix file, in the file's order." % (" at line %d" % at if at else ""))
+    if head == "unknown":
+        return ('unknown version of the list of objectives (with %s this program reads a list that begins with the line "%s")'
+                % (("--cone", "scone-objectives 3") if native else ("--pmp", "scone-matrix-objectives 1")))
+    if native and head == "matrix":
+        return ('"scone-matrix-objectives 1" begins a list for a matrix file (--pmp), whose numbers are those of the variables of the matrix file; '
+                'a list of objectives for a cone problem (--cone) begins with the line "scone-objectives 3", and each objective after it is written '
+                "constant first: [label:] <constant> <v_1> ... <v_n>.")
+    if native:
+        return ('a list of objectives for a cone problem begins with the line "scone-objectives 3", and each objective after it is written constant '
+                "first: [label:] <constant> <v_1> ... <v_n>. A list without that line is not read, as its objectives may end with their "
+                "constant: to use it, move the constant of each line to its front and add the line, both together. A list "
+                "written for a matrix file (--pmp) is not a list for a cone problem.")
+    if head == "cone":
+        return ('"scone-objectives 3" begins a list for a cone problem (--cone); a list of objectives for a matrix file (--pmp) begins with the '
+                'line "scone-matrix-objectives 1", and each line after it has one number for each variable of the matrix file, in the '
+                "file's order.")
+    return ('a list of objectives for a matrix file (--pmp) begins with the line "scone-matrix-objectives 1", and each line after it has one '
+            "number for each variable of the matrix file, in the file's order. A list without that line is not read. If it was written for "
+            "this matrix file, add the line and change nothing else; a list written for a cone problem "
+            "(--cone) is not a list for a matrix file, and adding the line does not make it one.")
+
+
 # ---- several objectives: the file of --objectives ---------------------------------------------------------
 
-def objectives_of(path, count, what):
-    """A file of objectives as scone reads it (docs/FORMAT.md, "Two more files that scone reads").  For every
-    line: (the line, what stands in front of its numbers, the texts of its numbers); the numbers are None for
-    an empty line, a line of blanks and a comment.  An objective must have `count` numbers."""
+def objectives_of(path, count, what, native):
+    """A file of objectives as scone reads it (docs/FORMAT.md, "Two more files that scone reads"): for a native file
+    (native=True) its line 1 is "scone-objectives 3", for a matrix file "scone-matrix-objectives 1", and any other
+    line 1 is refused with the words of scone (a file without any line holds no objective).  For every line after
+    line 1: (the line, what stands in front of its numbers, the texts of its numbers); the numbers are None for an
+    empty line, a line of blanks and a comment.  An objective must have `count` numbers."""
     with open(path, "rb") as f:
         raw = f.read()
     try:
@@ -950,6 +1078,11 @@ def objectives_of(path, count, what):
             line = line[:-1]
         if CONTROL.search(line):
             raise Refused("line %d: a control character in this line; numbers are separated by blanks and tabs only" % number)
+        if number == 1:
+            words = list_refused(line, native, lines[1:])
+            if words:
+                raise Refused("line 1: " + words)
+            continue
         if not line.strip(" \t") or line.lstrip(" \t").startswith("#"):
             out.append((line, "", None))
             continue
@@ -966,15 +1099,16 @@ def objectives_of(path, count, what):
 
 def objectives_for(conversion, path):
     """The lines of the file of objectives for the native file, from the file `path` of the matrix file, and how
-    many objectives it holds.  Each objective is split as line 3 of the native file is: the numbers of the
-    unknowns, then the constant."""
-    out, count = [], 0
-    for line, head, numbers in objectives_of(path, conversion.nz, "one for each of the variables z_0 ... z_%d of the matrix file" % (conversion.nz - 1)):
+    many objectives it holds.  Line 1, "scone-matrix-objectives 1" in `path`, is "scone-objectives 3"; each
+    objective is split as line 3 of the native file is: the constant, then the numbers of the unknowns."""
+    out, count = ["scone-objectives 3"], 0
+    for line, head, numbers in objectives_of(path, conversion.nz, "one for each of the variables z_0 ... z_%d of the matrix file" % (conversion.nz - 1),
+                                             False):
         if numbers is None:
             out.append(line)
             continue
         constant, coefficients = conversion.split(numbers)
-        out.append((head + " " if head else "") + " ".join(coefficients + [constant]))
+        out.append((head + " " if head else "") + " ".join([constant] + coefficients))
         count += 1
     if not count:
         raise Refused("the file holds no objective")
@@ -984,10 +1118,20 @@ def objectives_for(conversion, path):
 # ---- --check: both files at random points, with fractions ---------------------------------------------------
 
 def read_native(path):
-    """The native file as it stands on the disc: n, the numbers of the objective, and the records as
-    (letter, line, rows of numbers), read by the rules of docs/FORMAT.md for the kinds that this tool writes."""
-    with open(path, encoding="utf-8") as f:
-        lines = f.read().split("\n")[:-1]
+    """The native file as it stands on the disc: n, the numbers of the objective (the constant first), and the
+    records as (letter, line, rows of numbers), read by the rules of docs/FORMAT.md for the kinds that this tool
+    writes.  Version 3 alone: a file whose lines 1 to 3 scone refuses, among them a file of version 1 or 2, whose
+    objective ends with its constant, raises Refused with the words of scone, "PATH, line K: ..."."""
+    with open(path, encoding="utf-8", newline="") as f:
+        text = f.read()
+    if not text:
+        raise Refused("%s: the file is empty" % path)
+    if not text.endswith("\n"):
+        raise Refused("%s: the file must end with a newline" % path)
+    lines = [line[:-1] if line.endswith("\r") else line for line in text.split("\n")[:-1]]   # (a CR counts only before the LF)
+    bad = native_head(lines)
+    if bad:
+        raise Refused("%s, line %d: %s" % (path, bad[0], bad[1]))
     n = int(lines[1].split()[1])
     records, at = [], 3
     while at < len(lines):
@@ -1020,8 +1164,12 @@ def random_points(conversion, points, seed):
 
 
 def check(data, places, conversion, path, points, seed):
-    """Evaluate the matrix file and the native file at random points.  Returns the differences, as texts."""
-    n, objective, records = read_native(path)
+    """Evaluate the matrix file and the native file at random points.  Returns the differences, as texts.  A native
+    file that scone would refuse at lines 1 to 3 is one difference: scone's words."""
+    try:
+        n, objective, records = read_native(path)
+    except Refused as bad:
+        return [str(bad)], 0
     nz = conversion.nz
     zs, ys = random_points(conversion, points, seed)
     found = []
@@ -1040,7 +1188,7 @@ def check(data, places, conversion, path, points, seed):
         return ["the native file has %d unknowns and %d numbers in its objective; %d and %d were written" % (n, len(objective), conversion.n, conversion.n + 1)], 0
     full = [Fraction(t) for t in conversion.objective]
     for z, y in zip(zs, ys):
-        if sum(a * b for a, b in zip(full, z)) != Fraction(objective[-1]) + sum(Fraction(t) * x for t, x in zip(objective, y)):
+        if sum(a * b for a, b in zip(full, z)) != Fraction(objective[0]) + sum(Fraction(t) * x for t, x in zip(objective[1:], y)):
             found.append("the objective of the matrix file and line 3 of the native file differ at a point that satisfies the normalization")
             break
     if not conversion.unit:
@@ -1111,10 +1259,16 @@ def check(data, places, conversion, path, points, seed):
 
 def check_objectives(conversion, source, path, points, seed):
     """Read the two files of objectives back from the disc and compare them at the points of check(): the
-    labels, and the value of every objective.  Returns the differences, as texts, and the count of objectives."""
-    ours = [(head, numbers) for _, head, numbers in objectives_of(source, conversion.nz, "one for each variable of the matrix file") if numbers is not None]
-    theirs = [(head, numbers) for _, head, numbers in objectives_of(path, conversion.n + 1, "one for each unknown of the native file, then the constant")
-              if numbers is not None]
+    labels, and the value of every objective.  Returns the differences, as texts, and the count of objectives.  A
+    file that scone would refuse is one difference, in the words of scone where it has words for it ("PATH, line 1: ...")."""
+    read = []
+    for name, count, what, native in ((source, conversion.nz, "one for each variable of the matrix file", False),
+                                      (path, conversion.n + 1, "the constant, then one for each unknown of the native file", True)):
+        try:
+            read.append([(head, numbers) for _, head, numbers in objectives_of(name, count, what, native) if numbers is not None])
+        except Refused as bad:
+            return [("%s, %s" if str(bad).startswith("line ") else "%s: %s") % (name, bad)], 0
+    ours, theirs = read
     if len(ours) != len(theirs):
         return ["%s holds %d objectives and %s holds %d" % (source, len(ours), path, len(theirs))], 0
     zs, ys = random_points(conversion, points, seed)
@@ -1122,7 +1276,7 @@ def check_objectives(conversion, source, path, points, seed):
     for k, ((head, full), (label, numbers)) in enumerate(zip(ours, theirs), 1):
         if head.strip(" \t") != label.strip(" \t"):
             found.append("objective %d has the label '%s' in %s and '%s' in %s" % (k, head, source, label, path))
-        elif any(sum(Fraction(t) * x for t, x in zip(full, z)) != Fraction(numbers[-1]) + sum(Fraction(t) * x for t, x in zip(numbers, y))
+        elif any(sum(Fraction(t) * x for t, x in zip(full, z)) != Fraction(numbers[0]) + sum(Fraction(t) * x for t, x in zip(numbers[1:], y))
                  for z, y in zip(zs, ys)):
             found.append("objective %d of %s and of %s differ at a point that satisfies the normalization" % (k, source, path))
     return found[:5], len(ours)
@@ -1184,7 +1338,8 @@ def main(argv):
         try:
             objectives = objectives_for(conversion, options["objectives"][0])
         except Refused as bad:
-            sys.stderr.write("%s: %s: %s. Nothing is written.\n" % (ME, options["objectives"][0], bad))
+            said = str(bad)       # (the words of scone on a line 1 may end with their own full stop)
+            sys.stderr.write("%s: %s: %s%s Nothing is written.\n" % (ME, options["objectives"][0], said, "" if said.endswith(".") else "."))
             return 1
         except OSError as bad:
             sys.stderr.write("%s: %s: %s\n" % (ME, options["objectives"][0], bad.strerror))
@@ -1216,9 +1371,10 @@ def main(argv):
     print("  wrote %s: %d unknown%s, %d record%s, %d lines: %s%s"
           % (path, c.n, "" if c.n == 1 else "s", records, "" if records == 1 else "s", c.lines, ", ".join(said), ": " + sizes if sizes else ""))
     if objectives:
-        moved = "its number of z_%d moved to the end, where the constant stands" % c.pivot if c.unit else "the constant 0 added at its end"
-        print("  wrote %s: the %s of %s, %swith %s" % (options["objectives"][1], "objective" if objectives[1] == 1 else "%d objectives" % objectives[1],
-                                                    options["objectives"][0], "" if objectives[1] == 1 else "each ", moved))
+        moved = "its number of z_%d first, where the constant stands" % c.pivot if c.unit else "the constant 0 put in front"
+        print("  wrote %s: the line \"scone-objectives 3\", then the %s of %s, %swith %s"
+              % (options["objectives"][1], "objective" if objectives[1] == 1 else "%d objectives" % objectives[1], options["objectives"][0],
+                 "" if objectives[1] == 1 else "each ", moved))
     else:
         print("  several objectives: a file for --objectives that was written for the matrix file is not one for %s; --objectives IN OUT "
               "converts it" % path)

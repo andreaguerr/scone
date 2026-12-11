@@ -2,6 +2,7 @@
 build/
 # what the examples and the commands of the documents write
 examples/*/out/
+examples/*/result/
 /out/
 /sdpb_out/
 /results/

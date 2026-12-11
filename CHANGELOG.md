@@ -1,5 +1,51 @@
 # Changelog
 
+## 0.2.0 (2026-12-12)
+
+What this version changes against version 0.1.1:
+
+- **The cone format, version 3: the constant first, everywhere.** Line 1 of a cone file
+  is `scone-cone-problem 3`, and its objective line, line 3, now writes its constant
+  first, `objective b_0 b_1 ... b_n` for the quantity b_0 + b_1 y1 + ... + b_n yn to
+  maximise, as every record writes its constant first (`docs/FORMAT.md`). The records
+  are written as in 0.1.1. The program reads version 3 alone: a file of version 1 or 2,
+  whose objective line ends with its constant, is refused at its line 1, with exit
+  status 1 and a message that says how to update it: write 3 on line 1 and move the last
+  number of line 3 to its front, both together, or the file states another problem.
+  `tools/check_cone.py` reads version 3 alone as well.
+- **A list of objectives begins with a line that names its kind.** A file of
+  `--objectives` for a cone file (`--cone`) begins with the line `scone-objectives 3`,
+  and each objective after it is written as the objective line of the cone file, the
+  constant first: `[label:] <constant> <v_1> ... <v_n>`. A file for a matrix file
+  (`--pmp`) begins with the line `scone-matrix-objectives 1`; its objectives are written
+  as in 0.1.1, one number for each variable of the matrix file. A list without its first
+  line, or with the first line of the other kind of list, is refused at its line 1, with
+  exit status 1 and a message that says what to change (`docs/OPTIONS.md`).
+- **The last line of a certified run.** A run that ends with exit status 0 under the
+  default rule now ends with the line `verdict: optimal, certified`, as in the example of
+  the paper: one whose every objective is certified, and one whose equalities fix every
+  variable at a point that satisfies every constraint. Every other end keeps its own
+  words and its own exit status (`docs/OUTPUT.md`).
+- **The writers write version 3.** `tools/scone_write.py`, `tools/SconeWrite.wl` and
+  `tools/pmp_to_cone.py` write cone files of version 3, and their lists of objectives
+  begin with their first line (`docs/WRITING.md`).
+- **A new example, `examples/00_paper`:** the cone file that Appendix A of the paper
+  prints, byte for byte, with the command that the paper gives for it, `scone --cone
+  example.cone --out result`. It states unitarity, |1 + i (y1 + i y2)| <= 1, and the row
+  1.5 - y2 >= 0, and maximises y2; the answer is 3/2. `examples/run_all.sh` runs it with
+  that command and checks its last line, its two files and its two bounds. `tests/run.py`
+  runs the two commands of the appendix as printed, the one above and the one for a
+  matrix file, together with its example of the record `P`, and checks the defaults of
+  its table of options.
+- **`docs/BENCHMARKS.md`**, a new page: the measurements behind Table 1 of the paper,
+  run by run. It gives the machine and the two programs, the settings of SDPB for each
+  problem, every run of both solvers behind every time of the table, the input files with
+  their checksums, and the commands that repeat one row of each family; the tables of the
+  runs are in `docs/benchmarks/`.
+- **The solver is unchanged:** a problem given in version 3 is solved as 0.1.1 solves
+  the same problem, step for step, to the same files. The options, their defaults and
+  the meanings of the exit statuses are those of 0.1.1.
+
 ## 0.1.1 (2026-12-10)
 
 What this version changes against version 0.1.0:
@@ -110,7 +156,7 @@ The first public version. What it contains:
   certificate after its reader took blocks for bounding that leave directions of the
   unknowns unseen is made a second time by the program itself, with no block taken for
   bounding (`docs/SDPB.md`, "A second attempt on a matrix file").
-- **Input.** The native format, version 2 (`docs/FORMAT.md`), and SDPB matrix files
+- **Input.** The native format, version 2, and SDPB matrix files
   whose polynomials are constants (`docs/SDPB.md`).
 - **Output.** A report (`docs/OUTPUT.md`); `out.txt` and `y.txt` in SDPB's layout
   (`--out`); and, for a matrix file, the output folder that SDPB writes, with

@@ -20,10 +20,10 @@ example of each kind of constraint.  Only the Python standard library is used.
 
 THE PROBLEM.  Problem(unknowns, digits=None, machine_numbers=True): `unknowns` is their
 number n, or a list of n names.  Without names they are called y1 ... yn, as in
-docs/FORMAT.md.  A problem is: maximise v.y + constant over real y, subject to constraints
+docs/FORMAT.md.  A problem is: maximise constant + v.y over real y, subject to constraints
 that are affine in y.  One method for each kind of record:
 
-    objective(v, constant=0, label=None)       maximise v.y + constant
+    objective(v, constant=0, label=None)       maximise constant + v.y
     unitarity(g)                               U   |1 + i g.y| <= 1,                g a complex row
     disc(r, s0, s)                             D   |s_0 + s.y| <= r,                s_0 and s complex, r > 0
     linear_inequality(c0, p)                   L   c_0 + p.y >= 0
@@ -83,8 +83,10 @@ length, a name that is no unknown or is used twice, a missing objective, a radiu
 not positive, a matrix that is not symmetric, an unknown that is in no constraint.
 
 SEVERAL OBJECTIVES.  Each call of objective() adds one.  The first is line 3 of the problem
-file.  With more than one, write(path, objectives=FILE) also writes FILE, one objective on
-each line, for the option --objectives of scone, which then solves each of them.
+file: the word "objective", the constant, then the numbers of v.  With more than one,
+write(path, objectives=FILE) also writes FILE for the option --objectives of scone, which then
+solves each of them: the line "scone-objectives 3", then one objective on each line, the
+constant first, as on line 3.
 
 write_y(path, y) writes a point y in the layout of y.txt, for the option --eval-y.
 
@@ -377,8 +379,9 @@ class Problem:
     # ---- the objective, the records ---------------------------------------------------------------------
 
     def objective(self, v, constant=0, label=None):
-        """maximise v.y + constant.  To minimise a function, maximise its negative.  A second call adds a
-        second objective; `label` names an objective in the file of write(path, objectives=FILE)."""
+        """maximise constant + v.y.  To minimise a function, maximise its negative.  A second call adds a
+        second objective; `label` names an objective in the file of write(path, objectives=FILE).  The file
+        writes the constant first, whatever the order of the arguments."""
         where = "the objective" if not self._objectives else "the %s objective" % ordinal(len(self._objectives) + 1)
         if label is not None:
             if (not isinstance(label, str) or not label or label != label.strip() or label in (".", "..") or label.startswith("#")
@@ -393,7 +396,8 @@ class Problem:
                                "of their letters, and an objective without a label is called obj and its place, counting from 0)"
                                % (where, name, ordinal(k + 1), taken))
         texts, _ = self._row(v, where + ": the row v")
-        self._objectives.append((label, " ".join(texts + [self._number(constant, where + ": the constant")])))
+        constant = self._number(constant, where + ": the constant")      # (read after the row, so that the notes name the same first place)
+        self._objectives.append((label, " ".join([constant] + texts)))    # written first, as on line 3 of a file of version 3
 
     def comment(self, text=""):
         """a comment: one line that begins with #, or several if the text has line ends"""
@@ -525,7 +529,7 @@ class Problem:
             if not used:
                 raise UseError("the unknown %s (number %d) is in no constraint: every unknown must appear in a constraint, and scone "
                                "refuses a file in which one does not" % (self.names[k], k + 1))
-        head = ["scone-cone-problem 2", "n %d" % self.n, "objective " + self._objectives[0][1]]
+        head = ["scone-cone-problem 3", "n %d" % self.n, "objective " + self._objectives[0][1]]
         if self._named and self.names != ["y%d" % (k + 1) for k in range(self.n)]:   # the names, in comments of about a hundred characters
             line = "# The unknowns, in the order of the columns:"
             for k, name in enumerate(self.names):
@@ -548,7 +552,7 @@ class Problem:
             f.write(text)
         if objectives is not None:
             with open(objectives, "w", encoding="utf-8", newline="\n") as f:
-                f.write("".join("%s%s\n" % (label + ": " if label is not None else "", numbers) for label, numbers in self._objectives))
+                f.write("scone-objectives 3\n" + "".join("%s%s\n" % (label + ": " if label is not None else "", numbers) for label, numbers in self._objectives))
         notes = self.notes()
         if notes and not self._said:
             self._said = True
@@ -581,9 +585,9 @@ class Problem:
 
 # ---- the self-test ------------------------------------------------------------------------------------------
 
-EXAMPLE_1 = """scone-cone-problem 2
+EXAMPLE_1 = """scone-cone-problem 3
 n 4
-objective 0 0 0 1 0
+objective 0 0 0 0 1
 # A problem with four unknowns y1, y2, y3, y4, written by hand.  Line 3 says: maximise y4.
 #
 # Record U, unitarity.  With the amplitude T = y1 + i y2, the S-matrix element S = 1 + i T
@@ -629,40 +633,40 @@ def each_record():
     p = Problem(2)
     p.objective([0, 1])
     p.unitarity([1, (0, 1)])
-    out.append(("unitarity", "scone-cone-problem 2\nn 2\nobjective 0 1 0\nU 1 0 0 1\n", p))
+    out.append(("unitarity", "scone-cone-problem 3\nn 2\nobjective 0 0 1\nU 1 0 0 1\n", p))
     p = Problem(2)
     p.objective([1, 0])
     p.disc("0.5", ("-0.3", 0), [1, (0, 1)])
-    out.append(("disc", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nD 0.5 -0.3 0 1 0 0 1\n", p))
+    out.append(("disc", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nD 0.5 -0.3 0 1 0 0 1\n", p))
     p = Problem(2)
     p.objective([1, 1])
     p.linear_inequality(0, [1, 0])
     p.linear_inequality(0, {"y2": 1})
     p.linear_inequality(3, [-1, -2])
-    out.append(("linear inequalities", "scone-cone-problem 2\nn 2\nobjective 1 1 0\nL 0 1 0\nL 0 0 1\nL 3 -1 -2\n", p))
+    out.append(("linear inequalities", "scone-cone-problem 3\nn 2\nobjective 0 1 1\nL 0 1 0\nL 0 0 1\nL 3 -1 -2\n", p))
     p = Problem(2)
     p.objective({"y1": 1})
     p.disc(1, 0, [1, (0, 1)])
     p.linear_equality(0, [1, -1])
-    out.append(("linear equality", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nD 1 0 0 1 0 0 1\nE 0 1 -1\n", p))
+    out.append(("linear equality", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nD 1 0 0 1 0 0 1\nE 0 1 -1\n", p))
     p = Problem(2)
     p.objective([1, 0])
     p.second_order_cone(1, [-1, 0], 0, [1, (0, 1)])
-    out.append(("second-order cone", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nQ 1 -1 0 0 0 1 0 0 1\n", p))
+    out.append(("second-order cone", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nQ 1 -1 0 0 0 1 0 0 1\n", p))
     p = Problem(1)
     p.objective([1])
     y = (0, [1])
     p.symmetric_matrix([[1, y, 0], [y, 1, y], [0, y, 1]])
-    out.append(("symmetric matrix", "scone-cone-problem 2\nn 1\nobjective 1 0\nP 3\n1 0\n0 1\n1 0\n0 0\n0 1\n1 0\n", p))
+    out.append(("symmetric matrix", "scone-cone-problem 3\nn 1\nobjective 0 1\nP 3\n1 0\n0 1\n1 0\n0 0\n0 1\n1 0\n", p))
     p = Problem(2)
     p.objective([1, 1])
     p.hermitian_matrix([[1], [(0, [1, (0, 1)]), 1]])
-    out.append(("Hermitian matrix", "scone-cone-problem 2\nn 2\nobjective 1 1 0\nH 2\n1 0 0 0 0 0\n0 0 1 0 0 1\n1 0 0 0 0 0\n", p))
+    out.append(("Hermitian matrix", "scone-cone-problem 3\nn 2\nobjective 0 1 1\nH 2\n1 0 0 0 0 0\n0 0 1 0 0 1\n1 0 0 0 0 0\n", p))
     p = Problem(2)
     p.objective([0, 1])
     w = (0, [1, (0, 1)])
     p.coupled_channels([["0.5", w], [w, "0.5"]])
-    out.append(("coupled channels", "scone-cone-problem 2\nn 2\nobjective 0 1 0\nC 2\n0.5 0 0 0 0 0\n0 0 1 0 0 1\n0.5 0 0 0 0 0\n", p))
+    out.append(("coupled channels", "scone-cone-problem 3\nn 2\nobjective 0 0 1\nC 2\n0.5 0 0 0 0 0\n0 0 1 0 0 1\n0.5 0 0 0 0 0\n", p))
     return out
 
 
@@ -745,7 +749,7 @@ def selftest():
     case(said.count("\n") == 1 and "3 of the numbers given were machine numbers" in said and "the objective: the row v" in said,
          "numbers: machine numbers are said once", said.strip()[:50] + "...")
     with open(os.path.join(folder, "a.cone")) as f:
-        case(f.read() == "scone-cone-problem 2\nn 2\nobjective 1.5 0 0\nD 1 0 0 1 0 0.0 1.0\n", "numbers: a Python complex", "two floats")
+        case(f.read() == "scone-cone-problem 3\nn 2\nobjective 0 1.5 0\nD 1 0 0 1 0 0.0 1.0\n", "numbers: a Python complex", "two floats")
     for name, x, words in (
             ("a fraction that does not end, without digits", Fraction(1, 3), ("1/3 has no decimal expansion that ends", "digits=N")),
             ("True is no number", True, ("True or False",)),
@@ -830,14 +834,14 @@ def selftest():
     p.objective({"c": 1}, constant="2.5")
     p.linear_inequality(1, {"a": -1, "c": Fraction(1, 2)})
     p.disc(2, (0, 1), {"b": (1, -1)})
-    want = ("scone-cone-problem 2\nn 3\nobjective 0 0 1 2.5\n# The unknowns, in the order of the columns: y1 = a, y2 = b, y3 = c\n"
+    want = ("scone-cone-problem 3\nn 3\nobjective 2.5 0 0 1\n# The unknowns, in the order of the columns: y1 = a, y2 = b, y3 = c\n"
             "L 1 -1 0 0.5\nD 2 0 1 0 0 1 -1 0 0\n")
     case(p.text() == want, "rows: dictionaries and names", "the names in a comment")
     p = Problem(2)
     p.objective([1, 0])
     e = ((1, 0), [(0, 1), 2])
     p.hermitian_matrix([[2, ((1, 0), [(0, -1), 2])], [e, (3, {"y2": 1})]])
-    case(p.text() == "scone-cone-problem 2\nn 2\nobjective 1 0 0\nH 2\n2 0 0 0 0 0\n1 0 0 1 2 0\n3 0 0 0 1 0\n", "matrices: a Hermitian matrix in full")
+    case(p.text() == "scone-cone-problem 3\nn 2\nobjective 0 1 0\nH 2\n2 0 0 0 0 0\n1 0 0 1 2 0\n3 0 0 0 1 0\n", "matrices: a Hermitian matrix in full")
     p = Problem(1)
     p.objective([1])
     p.symmetric_matrix([[("1.0", ["2.50"]), 3], [3, 4]])
@@ -911,7 +915,7 @@ def selftest():
     p.objective([1, -1])
     p.write(os.path.join(folder, "c.cone"), objectives=os.path.join(folder, "c.objectives"))
     with open(os.path.join(folder, "c.objectives")) as f:
-        case(f.read() == "1 1 0\nsecond: 0 1 0.5\n1 -1 0\n", "several objectives: the file of --objectives")
+        case(f.read() == "scone-objectives 3\n0 1 1\nsecond: 0.5 0 1\n0 1 -1\n", "several objectives: the file of --objectives")
     p.write_y(os.path.join(folder, "y.txt"), [Fraction(1, 4), "-2"])
     with open(os.path.join(folder, "y.txt")) as f:
         case(f.read() == "2 1\n0.25\n-2\n", "a point in the layout of y.txt")

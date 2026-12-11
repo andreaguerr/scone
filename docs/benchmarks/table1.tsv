@@ -1,0 +1,33 @@
+# Table 1 of the paper, recomputed from runs_scone.tsv and runs_sdpb.tsv of this folder (docs/BENCHMARKS.md).
+# paper_agrees: every printed cell of the row equals the cell of Table 1 of the paper.
+# The 24 rows of Table 1 recomputed from runs_scone.tsv and runs_sdpb.tsv by the paper's rules.
+# unknowns = the unknowns of the file scone read; constraints = its blocks (scone's report).  SDPB: conversion + median of the
+# solves in the median (the rule of the row) = total, printed with 1 decimal, half up.  scone: median of the three wall times,
+# printed with 2 decimals below 10 s and 1 decimal from 10 s on, half up.  ratio_print = printed SDPB time / unrounded scone median,
+# printed with 1 decimal below 9.95 and 0 decimals from 9.95 on, half up; ratio_print_from_unrounded_sdpb uses the unrounded SDPB total.
+# bits_asked is what Table 1 prints (--precision); bits_run is what SDPB computed with.
+row	family	problem	unknowns	unknowns_solver	equalities	constraints	bits_asked	bits_run	sdpb_conv_s	sdpb_solve_median_s	sdpb_solves	sdpb_runs_at_setting	sdpb_rule	sdpb_total_s	sdpb_print	scone_runs_s	scone_median_s	scone_median_rep	scone_print	ratio_unrounded	ratio_print	ratio_print_from_unrounded_sdpb	paper_agrees
+single scalar N=8	One massive scalar	N=8	131	131		5571	320	320	1.6	49.6	3	3	all counted solves	51.2	51.2	2.170040, 2.181775, 2.197130	2.181775	2	2.18	23.4671	23	23	yes
+single scalar N=10	One massive scalar	N=10	205	205		4957	384	384	1.7	70.3	3	3	all counted solves	72.0	72.0	3.099371, 3.053530, 3.059658	3.059658	3	3.06	23.5320	24	24	yes
+single scalar N=12	One massive scalar	N=12	295	295		5855	600	640	2.0	130.65	6	6	all counted solves	132.65	132.7	5.007152, 5.048298, 5.080218	5.048298	2	5.05	26.2762	26	26	yes
+single scalar N=14	One massive scalar	N=14	401	401		6521	600	640	2.5	205.0	5	6	all counted solves	207.5	207.5	8.319784, 8.370913, 8.366459	8.366459	3	8.37	24.8014	25	25	yes
+single scalar N=16	One massive scalar	N=16	523	523		7254	600	640	3.0	303.6	3	3	all counted solves	306.6	306.6	12.593809, 14.119964, 12.571450	12.593809	1	12.6	24.3453	24	24	yes
+single scalar N=18	One massive scalar	N=18	661	661		7889	600	640	3.6	428.6	3	3	all counted solves	432.2	432.2	20.996545, 18.916325, 19.048871	19.048871	3	19.0	22.6890	23	23	yes
+single scalar N=20	One massive scalar	N=20	815	815		8659	600	640	4.6	616.7	3	3	all counted solves	621.3	621.3	26.547312, 26.295389, 26.505416	26.505416	3	26.5	23.4405	23	23	yes
+dual bound (0,0)	Dual bound	(0,0)	61	60	1	9637	128	128	1.6	29.8	3	3	one job	31.4	31.4	1.344990, 1.330253, 1.452315	1.344990	1	1.34	23.3459	23	23	yes
+dual bound (0,1)	Dual bound	(0,1)	65	64	1	9637	128	128	1.6	29.9	3	3	one job	31.5	31.5	1.393568, 1.419720, 1.429249	1.419720	2	1.42	22.1875	22	22	yes
+dual bound (2,1)	Dual bound	(2,1)	124	123	1	10638	128	128	1.6	55.2	3	3	one job	56.8	56.8	2.859907, 2.884261, 2.868839	2.868839	3	2.87	19.7990	20	20	yes
+dual bound (6,3)	Dual bound	(6,3)	240	239	1	12640	192	192	1.9	106.6	3	8	one job	108.5	108.5	16.353007, 17.357994, 16.387026	16.387026	3	16.4	6.6211	6.6	6.6	yes
+pions N=12	Pions	N=12	129	113	16	21000	192	192	3.1	188.7	4	4	clean solves pooled	191.8	191.8	15.789735, 15.815185, 15.862268	15.815185	2	15.8	12.1276	12	12	yes
+pions N=14	Pions	N=14	171	155	16	21000	192	192	3.6	223.4	3	3	clean solves pooled	227.0	227.0	18.936423, 18.796261, 18.686163	18.796261	2	18.8	12.0769	12	12	yes
+pions N=16	Pions	N=16	219	203	16	21000	192	192	4.1	269.3	3	3	clean solves pooled	273.4	273.4	22.380879, 22.583113, 22.394228	22.394228	3	22.4	12.2085	12	12	yes
+pions N=18	Pions	N=18	273	257	16	21000	192	192	4.8	326.0	3	3	clean solves pooled	330.8	330.8	29.693244, 30.030410, 29.875614	29.875614	3	29.9	11.0726	11	11	yes
+pions N=20	Pions	N=20	333	317	16	21000	192	192	5.4	387.9	3	3	clean solves pooled	393.3	393.3	36.466128, 35.784575, 35.595616	35.784575	2	35.8	10.9908	11	11	yes
+pions N=22	Pions	N=22	399	383	16	21000	192	192	6.0	458.3	3	3	clean solves pooled	464.3	464.3	42.709604, 42.308923, 42.343273	42.343273	3	42.3	10.9651	11	11	yes
+pions N=23	Pions	N=23	434	418	16	21000	192	192	6.4	500.4	3	3	clean solves pooled	506.8	506.8	48.120122, 51.264356, 47.873056	48.120122	1	48.1	10.5320	11	11	yes
+two particles M=32	Two particles in two dimensions	M=32	158	158		1446	192	192	1.3	33.0	3	3	all counted solves	34.3	34.3	2.372129, 2.560992, 2.378655	2.378655	3	2.38	14.4199	14	14	yes
+two particles M=64	Two particles in two dimensions	M=64	318	318		2459	192	192	1.75	81.75	6	6	all counted solves	83.5	83.5	7.963830, 7.910518, 7.907913	7.910518	2	7.91	10.5556	11	11	yes
+two particles M=128	Two particles in two dimensions	M=128	638	638		4114	192	192	3.1	239.1	3	3	all counted solves	242.2	242.2	36.859403, 36.889301, 37.104072	36.889301	2	36.9	6.5656	6.6	6.6	yes
+two particles M=256	Two particles in two dimensions	M=256	1278	1278		7050	192	192	7.0	775.5	3	3	all counted solves	782.5	782.5	174.167028, 175.446892, 173.429950	174.167028	1	174.2	4.4928	4.5	4.5	yes
+ten-dimensional smaller file	Ten-dimensional	smaller file	113	113		9828	640	640	26.7	298.3	1	5	one solve	325.0	325.0	18.964421, 18.775703, 19.508112	18.964421	1	19.0	17.1374	17	17	yes
+ten-dimensional larger file	Ten-dimensional	larger file	277	277		9828	640	640	63.6	563.8	3	6	first job (conversion from the single file)	627.4	627.4	49.361625, 49.022774, 48.956779	49.022774	2	49.0	12.7981	13	13	yes

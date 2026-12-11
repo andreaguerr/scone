@@ -1,6 +1,6 @@
-scone-cone-problem 2
+scone-cone-problem 3
 n 4
-objective 0 0 1 0 0
+objective 0 0 0 1 0
 E 0 1 1 0 0
 P 2
 1 0 0 0 1e-25000

@@ -76,9 +76,9 @@ def rand_aff(rng, n, c0, scale):
 
 def build(seed, n=10):
     rng = random.Random(seed)
-    cone = ["scone-cone-problem 2", f"n {n}"]
+    cone = ["scone-cone-problem 3", f"n {n}"]
     obj = [rnd(rng) for _ in range(n)]
-    cone.append("objective " + " ".join(frs(x) for x in obj) + " 0")
+    cone.append("objective 0 " + " ".join(frs(x) for x in obj))   # the constant first, then the n coefficients
     blocks = []   # real symmetric matrices of Aff, for SDPB
 
     def zero():

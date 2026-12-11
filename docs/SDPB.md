@@ -14,10 +14,10 @@ semidefinite constraint of the file; blocks are numbered from 0 in the order of 
 
 ## The short version
 
-    pmp2sdp --precision=768 --input=pmp.json --output=sdp
-    sdpb -s sdp --precision=768 --dualityGapThreshold=1e-15 --outDir out --writeSolution y,z
+    pmp2sdp --precision=448 --input=pmp.json --output=sdp
+    sdpb -s sdp --precision=448 --dualityGapThreshold=1e-15 --outDir out --writeSolution y,z
 
-become
+become, as in the paper (Appendix A),
 
     build/scone --pmp pmp.json --gap 1e-15 --outDir out --writeSolution y,z
 

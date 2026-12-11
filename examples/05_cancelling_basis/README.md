@@ -25,9 +25,9 @@ because the change of variables was made at 768 bits.
 of one run, with every time replaced by the letter T. Two things to try:
 
 - `--work double`: the iterations run in machine numbers of 16 digits, and still
-  enclose the optimum to about ten digits. The verdict is then "NOT solved to the
-  requested tolerance: the certificate holds", with exit status 1, because the gap of
-  1e-12 that is asked by default is not reached.
+  enclose the optimum to about ten digits. The line `result:` of the report then says
+  "NOT solved to the requested tolerance: the certificate holds", with exit status 1,
+  because the gap of 1e-12 that is asked by default is not reached.
 - `--prec 192`: the data are held with too few bits for this cancellation, and the
   change of variables stops with the message that an unknown is linearly dependent on
   the previous ones. `--prec 256` is enough.

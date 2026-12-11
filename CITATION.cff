@@ -1,16 +1,24 @@
 cff-version: 1.2.0
-message: "If you use scone, please cite it as below. A paper that describes it is to appear."
+message: "If you use scone, please cite the paper named under preferred-citation."
 title: "scone"
 abstract: "A solver for S-matrix bootstrap problems: a conic interior-point method in arbitrary precision."
 type: software
 authors:
   - family-names: "Guerrieri"
     given-names: "Andrea"
-version: "0.1.1"
-date-released: "2026-12-10"
+version: "0.2.0"
+date-released: "2026-12-12"
 license: MIT
 keywords:
   - "S-matrix bootstrap"
   - "conic optimization"
   - "interior-point method"
   - "arbitrary precision"
+preferred-citation:
+  type: unpublished
+  title: "scone: a cone solver for the S-matrix bootstrap"
+  authors:
+    - family-names: "Guerrieri"
+      given-names: "Andrea"
+  year: 2026
+  notes: "To appear."

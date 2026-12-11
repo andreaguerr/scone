@@ -12,8 +12,9 @@ limits y3 to 0.6, and 2 (0.8) + 0.4 + 0.6 = 2.6.
     cd examples/01_toy
     ../../build/scone --cone problem.cone --out out --threads 2
 
-Expected: the verdict "optimal to the requested tolerance, certified at high precision",
-a bound just below 2.6 and an upper bound just above it. `expected_output.txt` is the
+Expected: the result "optimal to the requested tolerance, certified at high precision",
+a bound just below 2.6 and an upper bound just above it, the last line `verdict:
+optimal, certified`, and exit status 0. `expected_output.txt` is the
 report of one run and `expected_out.txt` its file `out/out.txt`, both with every time
 replaced by the letter T. On another machine the numbers at the level of rounding
 differ: the residual columns of the two tables, `eta`, `|e|`, the last number of the

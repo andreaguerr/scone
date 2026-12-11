@@ -1,10 +1,10 @@
 # Writing a problem for scone
 
 scone solves the problem that its input file states. Its own input is the **native
-format** of `docs/FORMAT.md`: three header lines, then one **record**, a line that begins
-with a letter, for each constraint. Three tools write such a file: `tools/scone_write.py`
-from Python, `tools/SconeWrite.wl` from Mathematica, and `tools/pmp_to_cone.py` from a
-**matrix file**, the JSON input of the solver SDPB.
+format** of `docs/FORMAT.md`: three header lines, then one **record** for each
+constraint, which begins with the letter of its kind. Three tools write such a file:
+`tools/scone_write.py` from Python, `tools/SconeWrite.wl` from Mathematica, and
+`tools/pmp_to_cone.py` from a **matrix file**, the JSON input of the solver SDPB.
 
 ## The smallest complete problem
 
@@ -36,19 +36,23 @@ In Mathematica (`write_problem.wl`, in the same folder):
 
 Both write the same file, byte for byte:
 
-    scone-cone-problem 2
+    scone-cone-problem 3
     n 2
-    objective 1 0 0
+    objective 0 1 0
     # One partial wave with the amplitude T = y1 + i y2: unitarity, |1 + i T| <= 1.
     U 1 0 0 1
     # The imaginary part of T is at most 2/5: 0.4 - y2 >= 0.
     L 0.4 0 -1
 
-The command `build/scone --cone examples/06_write_your_own/problem.cone` ends "optimal to
-the requested tolerance, certified at high precision" with two bounds that enclose 4/5:
+Line 3 is the objective, its constant first: 0 + 1 y1 + 0 y2. The command
+`build/scone --cone examples/06_write_your_own/problem.cone` certifies the answer: the
+report says "optimal to the requested tolerance, certified at high precision",
+with two bounds that enclose 4/5,
 
     bound: b.y                         = 7.99999999999...e-01
     upper bound on the optimum         = 8.00000000000...e-01
+
+and its last line is `verdict: optimal, certified`, with exit status 0.
 
 ## One line for each kind of record
 
@@ -92,10 +96,13 @@ if it is the real form [[A, -B], [B, A]] of a Hermitian matrix A + i B: symmetri
 equal diagonal quarters and an antisymmetric lower left quarter B, number by number.
 
 - **Several objectives.** A matrix file has variables z_0, ..., z_N; the normalization of
-  example 2 fixes z_0 = 1. "Maximise z_4" is `0 0 0 0 1` in a file for `--objectives` of
-  the matrix file and `0 0 0 1 0` for `toy.cone`, the four unknowns and then the constant.
-  Given the first line, scone solves `toy.cone` for the constant objective 1 and ends
-  certified, with exit status 0. `--objectives IN OUT` converts IN.
+  example 2 fixes z_0 = 1. A list for `--objectives` begins with the line
+  `scone-matrix-objectives 1` for the matrix file and `scone-objectives 3` for `toy.cone`
+  (`docs/FORMAT.md`, "Two more files that scone reads"). "Maximise z_4" is the line
+  `0 0 0 0 1` in both: for the matrix file the numbers of z_0, ..., z_4; for `toy.cone` the
+  constant, which is the number of the fixed z_0, and then the four unknowns. scone refuses
+  a list of the one kind given with a problem file of the other kind, at its line 1, with
+  exit status 1. `--objectives IN OUT` converts IN.
 - **A row far from the others.** For the largest y1 + y2 on the unit disc with the row
   2.5e155 - 1e155 y1 >= 0, scone certifies sqrt 2 from the matrix file and refuses the
   converted file ("... in comparable units"); with `--metric unitarity` it certifies sqrt 2
@@ -104,6 +111,10 @@ equal diagonal quarters and an antisymmetric lower left quarter B, number by num
   from both with intervals that agree; one is certified, and one is proved infeasible,
   from the converted file only; five are solved from neither at the default precision:
   with `--prec 900` the five converted files are certified, and so are the five matrix files.
+  On some machines (Apple's arm64 builds among them) the run on the matrix file
+  `tiny_singular.json` ends on a slack that is exactly zero, which no precision decides, and
+  that file is then certified from its converted file only; `tests/writers.py` accepts either
+  end for that one file.
 
 ## Three mistakes that cost digits
 

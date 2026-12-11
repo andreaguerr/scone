@@ -2,37 +2,58 @@
 
 scone reads a problem in one of two forms.
 
-- `build/scone --cone FILE` reads the **native format**, a text file with one record for each
-  constraint. It is the recommended input, and most of this page describes it.
+- `build/scone --cone FILE` reads the **native format**, a text file (a **cone file**) with one
+  record for each constraint. It is the recommended input, and most of this page describes it.
 - `build/scone --pmp FILE` reads the JSON file that SDPB's `pmp2sdp` takes as its input, here
   called a **matrix file**, provided every polynomial in it is a constant. The section
   "SDPB matrix files" below says what is accepted and what is refused.
 
 Both state the same kind of problem:
 
-    maximise  v.y + constant   over real y = (y_1, ..., y_n)
+    maximise  b_0 + b.y   over real y = (y_1, ..., y_n)
 
 subject to a list of constraints, each of which is affine in y: every quantity below is a
 number plus a linear combination of the unknowns. A dot is a sum over the unknowns,
-`p.y = p_1 y_1 + ... + p_n y_n`. To minimise a function, maximise its negative.
+`p.y = p_1 y_1 + ... + p_n y_n`. The objective b_0 + b.y has a constant b_0 and a row
+b = (b_1, ..., b_n). To minimise a function, maximise its negative.
 
 What scone writes is described in `docs/OUTPUT.md`.
 
 ## The native file
 
-    scone-cone-problem 2
+    scone-cone-problem 3
     n <number of variables>
-    objective <v_1> ... <v_n> <constant>
+    objective <b_0> <b_1> ... <b_n>
     <records, in any order>
 
 These three header lines are lines 1, 2 and 3 of the file: nothing stands before them,
-not even a comment. The 2 is the version of the format. After the header come the
-records, one for each constraint, and comments: a line whose first character is `#`.
-A complex number is written as two numbers, its real part and then its imaginary part.
+not even a comment. Line 1 names the format, and its 3 is the version of the format; a
+file whose line 1 names another version is refused at line 1. Line 2 gives the number n
+of unknowns, and line 3 the objective: the n + 1 numbers of b_0 + b.y, the quantity to
+maximise, constant first. After the header come the records, one for each constraint,
+and comments: a line whose first character is `#`. A complex number is written as two
+numbers, its real part and then its imaginary part.
 
-Mind where the constant stands: last on the objective line, first on an `L`, `E`, `P` or
-`H` line. An objective line with its constant in front has the right count of numbers
-and states another problem.
+Wherever a quantity has a constant, the constant comes first: c + p.y is written
+`c p_1 ... p_n`, in the objective as in every record. A complete file, for two unknowns:
+
+    scone-cone-problem 3
+    n 2
+    objective 0 0 1
+    U 1 0 0 1
+    L 1.5 0 -1
+
+Line 3 is b_0 = 0 and b = (0, 1): maximise y2. The record `U` is a unitarity disc with the
+row g = (1, i), so that S = 1 + i g.y = (1 - y2) + i y1 must have |S| <= 1, and the record
+`L` is the linear inequality 1.5 - y2 >= 0. The maximum is 1.5. With these lines in
+`example.cone`, the command `build/scone --cone example.cone --out result` ends with the
+line `verdict: optimal, certified` and exit status 0, and writes the solution and the two
+bounds on the optimum into the folder `result` (`docs/OUTPUT.md`).
+
+The table lists the eight kinds of record. A record begins with the letter of its kind and
+a space. For `U`, `D`, `L`, `E` and `Q` the numbers of the constraint follow on the same
+line. A matrix record, `P`, `H` or `C`, takes one line for its letter and its size, and then
+one line for each entry of the lower triangle of the matrix.
 
 | record | constraint | numbers on the line, in this order | how many |
 |---|---|---|---|
@@ -41,22 +62,41 @@ and states another problem.
 | `L` | linear inequality: `c_0 + p.y >= 0` | `c_0 p_1 ... p_n` | n + 1 |
 | `E` | linear equality: `c_0 + p.y = 0` | `c_0 p_1 ... p_n` | n + 1 |
 | `Q` | second-order cone: `t_0 + t.y >= \|z_0 + z.y\|`, with t real and z complex | `t_0 t_1 ... t_n  Re z_0 Im z_0 ... Re z_n Im z_n` | 3n + 3 |
-| `P d` | a real symmetric d x d matrix whose entries are affine in y must be positive semidefinite | the line `P d`, then one line `c_0 p_1 ... p_n` for each entry, in the order (0,0), (1,0), (1,1), (2,0), (2,1), (2,2), ... | d(d+1)/2 lines of n + 1 |
+| `P d` | a real symmetric d x d matrix M whose entries are affine in y must be positive semidefinite | the line `P d`, then one line `c_0 p_1 ... p_n` for each entry M_ij = c_0 + p.y with i >= j, in the order (1,1), (2,1), (2,2), (3,1), (3,2), (3,3), ... | d(d+1)/2 lines of n + 1 |
 | `H d` | the same for a complex Hermitian d x d matrix M | the line `H d`, then one line `Re c_0 Im c_0 Re p_1 Im p_1 ... Re p_n Im p_n` for each entry M_ij with i >= j, in the same order | d(d+1)/2 lines of 2n + 2 |
 | `C k` | coupled channels: a complex symmetric k x k matrix S(y) must have its largest singular value at most 1 | the line `C k`, then the entries S_ij with i >= j, laid out as for `H` | k(k+1)/2 lines of 2n + 2 |
+
+Positive semidefinite means: no negative eigenvalue. For example, with n = 2 the four lines
+
+    P 2
+    1 1 0
+    0 0 1
+    1 -1 0
+
+state that the matrix M = [[1 + y1, y2], [y2, 1 - y1]] is positive semidefinite, that is
+y1^2 + y2^2 <= 1. The three lines after the first are the entries M_11, M_21 and M_22,
+each as a constant followed by the coefficients of y1 and y2.
 
 In `H` the entry M_ji is the complex conjugate of M_ij, and the entries on the diagonal
 are real: their imaginary parts must be written as zeros. In `C` the matrix is symmetric,
 S_ji = S_ij, without a conjugate.
+
+The size, d for `P` and `H` and k for `C`, is the number after the letter, a whole number
+from 1 to 64: a `P` record states a real matrix of at most 64 x 64, an `H` or a `C` record
+a complex matrix of at most 64 x 64, which the solver holds as a real matrix of twice the
+size, at most 128 x 128.
+
+The paper (to appear) lists the same records in its Appendix A, with the letters alpha for
+y, f for g, eta for r, tau for t and c for c_0.
 
 ## A complete small file
 
 This is `examples/01_toy/problem.cone`: four unknowns, one record of each of the four
 common kinds, and a comment before every record.
 
-    scone-cone-problem 2
+    scone-cone-problem 3
     n 4
-    objective 0 0 0 1 0
+    objective 0 0 0 0 1
     # A problem with four unknowns y1, y2, y3, y4, written by hand.  Line 3 says: maximise y4.
     #
     # Record U, unitarity.  With the amplitude T = y1 + i y2, the S-matrix element S = 1 + i T
@@ -78,13 +118,14 @@ The command
     build/scone --cone examples/01_toy/problem.cone --out out
 
 solves it. The exact maximum is 13/5, at y = (4/5, 2/5, 3/5, 13/5). With the default gap
-of 1e-12 the report ends with the two bounds
+of 1e-12 the report gives the two bounds
 
-    bound: b.y                         = 2.599999999999103981654908728356749644384e+00
-    upper bound on the optimum         = 2.600000000000481272622984212083933186451e+00
+    bound: b.y                         = 2.599999999999103981654908774515202599887e+00
+    upper bound on the optimum         = 2.600000000000481272622984190258033887190e+00
 
-and `out/y.txt` holds the four components of y (`docs/OUTPUT.md`). The digits beyond
-the gap differ from one machine to the next.
+its last line is `verdict: optimal, certified`, the exit status is 0, and `out/y.txt`
+holds the four components of y (`docs/OUTPUT.md`). The digits beyond the gap differ from
+one machine to the next.
 
 ## One example of each record
 
@@ -94,50 +135,50 @@ that was asked for.
 Unitarity. With g = (1, i), the amplitude is g.y = y1 + i y2 and the record says
 y1^2 + (y2 - 1)^2 <= 1. The maximum of y2 is 2.
 
-    scone-cone-problem 2
+    scone-cone-problem 3
     n 2
-    objective 0 1 0
+    objective 0 0 1
     U 1 0 0 1
 
 A disc with a centre and a radius: |(y1 - 0.3) + i y2| <= 0.5. The maximum of y1 is 0.8.
 
-    scone-cone-problem 2
+    scone-cone-problem 3
     n 2
-    objective 1 0 0
+    objective 0 1 0
     D 0.5 -0.3 0 1 0 0 1
 
 Linear inequalities: y1 >= 0, y2 >= 0 and 3 - y1 - 2 y2 >= 0. The maximum of y1 + y2
 is 3.
 
-    scone-cone-problem 2
+    scone-cone-problem 3
     n 2
-    objective 1 1 0
+    objective 0 1 1
     L 0 1 0
     L 0 0 1
     L 3 -1 -2
 
 An equality: on the unit disc with y1 = y2, the maximum of y1 is 1 / sqrt 2.
 
-    scone-cone-problem 2
+    scone-cone-problem 3
     n 2
-    objective 1 0 0
+    objective 0 1 0
     D 1 0 0 1 0 0 1
     E 0 1 -1
 
 A second-order cone: 1 - y1 >= |y1 + i y2|. The maximum of y1 is 1/2.
 
-    scone-cone-problem 2
+    scone-cone-problem 3
     n 2
-    objective 1 0 0
+    objective 0 1 0
     Q 1 -1 0 0 0 1 0 0 1
 
 A real symmetric matrix: [[1, y, 0], [y, 1, y], [0, y, 1]] is positive semidefinite for
-|y| <= 1 / sqrt 2. One unknown; six lines for the entries (0,0), (1,0), (1,1), (2,0),
-(2,1), (2,2).
+|y| <= 1 / sqrt 2. One unknown; six lines for the entries (1,1), (2,1), (2,2), (3,1),
+(3,2), (3,3).
 
-    scone-cone-problem 2
+    scone-cone-problem 3
     n 1
-    objective 1 0
+    objective 0 1
     P 3
     1 0
     0 1
@@ -147,11 +188,11 @@ A real symmetric matrix: [[1, y, 0], [y, 1, y], [0, y, 1]] is positive semidefin
     1 0
 
 A Hermitian matrix: [[1, conj w], [w, 1]] with w = y1 + i y2 is positive semidefinite
-for |w| <= 1. The maximum of y1 + y2 is sqrt 2. The second entry line is M_10 = w.
+for |w| <= 1. The maximum of y1 + y2 is sqrt 2. The second entry line is M_21 = w.
 
-    scone-cone-problem 2
+    scone-cone-problem 3
     n 2
-    objective 1 1 0
+    objective 0 1 1
     H 2
     1 0 0 0 0 0
     0 0 1 0 0 1
@@ -160,9 +201,9 @@ for |w| <= 1. The maximum of y1 + y2 is sqrt 2. The second entry line is M_10 = 
 Coupled channels: S = [[1/2, w], [w, 1/2]] with w = y1 + i y2 has the singular values
 |1/2 + w| and |1/2 - w|. The maximum of y2 is sqrt(3) / 2.
 
-    scone-cone-problem 2
+    scone-cone-problem 3
     n 2
-    objective 0 1 0
+    objective 0 0 1
     C 2
     0.5 0 0 0 0 0
     0 0 1 0 0 1
@@ -197,8 +238,12 @@ file and the line.
   with a line feed. A line can be as long, and a file as large, as the memory allows.
 - Nothing may come before or between the three header lines. A file that begins with a
   comment is refused, and the message says what line 1 must be: `line 1: not a scone
-  cone problem: line 1 must be "scone-cone-problem 2"; comments, lines that begin with
-  #, can stand after the three header lines`. The first comment can stand on line 4.
+  cone problem: line 1 must be "scone-cone-problem 3" (the objective line is then
+  objective <constant> <v_1> ... <v_n>); comments, lines that begin with #, can stand
+  after the three header lines`. The first comment can stand on line 4.
+- Line 1 is `scone-cone-problem 3`. A file whose line 1 names another version of the
+  format is refused at line 1, and the message names the version that this program
+  reads, 3.
 - After the header, empty lines, lines of blanks and lines whose first character is `#`
   are skipped between records. Inside a `P`, `H` or `C` record, from its header line to
   its last entry line, such a line is an error. A comment cannot follow the numbers on
@@ -230,7 +275,8 @@ The messages, for a file `p.cone` whose line 4 is the record at fault:
 | a comment after the numbers: `D 1 0 0 1 0 0 1 # no` | `p.cone, line 4: '#' is not a number (...); and the line holds 9 entries where 7 numbers are expected` |
 | a tab after the letter, a blank before it, or another letter | `p.cone, line 4: a record starts with one of U D L E Q P H C followed by a space` |
 | the last line has no line feed | `p.cone: the file must end with a newline` |
-| a comment or an empty line before or inside the header | `p.cone, line 1: not a scone cone problem: line 1 must be "scone-cone-problem 2"; ...`, `line 2: expected: n <number of variables>`, `line 3: expected: objective v_1 ... v_n constant` |
+| a comment or an empty line before or inside the header | `p.cone, line 1: not a scone cone problem: line 1 must be "scone-cone-problem 3" ...`, `line 2: expected: n <number of variables>`, `line 3: expected: objective <constant> <v_1> ... <v_n>` |
+| another version on line 1, such as `scone-cone-problem 4` | `p.cone, line 1: unknown version of the cone format (this program reads version 3)` |
 | the objective has n numbers, without the constant | `p.cone, line 3: the objective needs n + 1 numbers: expected 3 numbers, found 2` |
 | a radius that is zero or negative | `p.cone, line 4: the radius of a disc must be positive` |
 | an empty line inside a matrix record | `p.cone, line 6: blank or comment line inside a matrix record` |
@@ -243,12 +289,6 @@ The messages, for a file `p.cone` whose line 4 is the record at fault:
 In a message, a byte that cannot be printed (a minus sign or a blank that is not ASCII, a
 NUL, a carriage return inside a line) is shown as `\x` and its code, and a long word is
 cut.
-
-A file whose first line is `scone-cone-problem 1`, the version before this one, may hold
-`U` and `L` records only, and is otherwise read in the same way; another record in it
-is refused with `line 4: this record needs 'scone-cone-problem 2' on the first line`.
-Any other version is refused: `line 1: unknown version of the cone format (this program
-reads versions 1 and 2)`.
 
 **Checking a file before a long run.** The checker of solutions, `tools/check_cone.py
 FILE y.txt` (`docs/INSTALL.md`), reads FILE by the same rules and refuses it with the
@@ -534,19 +574,28 @@ format", has the rules to go from one to the other.
 
 ## Two more files that scone reads
 
-`--objectives FILE`: one objective on each line, an optional `label:` and then the
-numbers of an objective as the problem file has them, separated by blanks or tabs. For a
-native file these are n + 1 numbers, the n coefficients and the constant; for a matrix
-file, one number for each variable of the file, N + 1 in all. Lines without a label are
-called `obj0`, `obj1`, ..., counted from 0 over all objectives. No two labels may be the
-same, also not up to the case of their letters, and a label has no `/`. The objective of
-the problem file itself is then not solved. Example, for a native file with n = 2:
+`--objectives FILE`: a list of objectives, each solved over the same constraints. Line 1
+of the list says for which kind of problem file it is written: `scone-objectives 3` for a
+native file (`--cone`), `scone-matrix-objectives 1` for a matrix file (`--pmp`), alone on
+the line and with nothing before it, not even a comment. Then one objective on each line,
+an optional `label:` and then the numbers of an objective as the problem file has them,
+separated by blanks or tabs. For a native file these are n + 1 numbers, the constant
+first and then the n coefficients, as on line 3 of the file:
+`[label:] <b_0> <b_1> ... <b_n>`; for a matrix file, one number for each variable of the
+file, N + 1 in all. Empty lines, and lines whose first character other than a blank is
+`#`, are skipped. Lines without a label are called `obj0`, `obj1`, ..., counted from 0
+over all objectives. No two labels may be the same, also not up to the case of their
+letters, and a label has no `/`. The objective of the problem file itself is then not
+solved. A list whose line 1 is not the first line of its kind, or is that of the other
+kind, is refused at line 1, with exit status 1. Example, for a native file with n = 2:
 
-    first: 1 0 0
-    0 1 0
+    scone-objectives 3
+    first: 0 1 0
+    0 0 1
 
 solves the maximum of y1 under the label `first` and the maximum of y2 under the label
-`obj1`.
+`obj1`. When every objective is certified and the run ends with exit status 0, its last
+line is `verdict: optimal, certified`.
 
 `--eval-y FILE`: a first line `<n> 1`, then the n numbers of y, separated by blanks, tabs
 or line ends: the layout of `y.txt`. For a matrix file n is the number of variables that

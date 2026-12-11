@@ -1,6 +1,6 @@
-scone-cone-problem 2
+scone-cone-problem 3
 n 51
-objective 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0
+objective 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1
 # The unknowns y1 ... y51 are the coefficients of 1, x, ..., x^50 in a polynomial f(x).
 # Line 3 says: maximise the coefficient of x^50.
 # Two records L for each of the 51 points x = k/50: 1 - f(x) >= 0 and 1 + f(x) >= 0.

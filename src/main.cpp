@@ -105,11 +105,12 @@ static std::string usage_text() {
           "                     X_matrix_<2j>.txt, Y_matrix_<2j>.txt; an empty LIST for none of them.  y and z cost nothing; each\n"
           "                     of x, X and Y is one file for every block of the file, which on a network file system can take\n"
           "                     longer than the solve (README, \"Using scone in place of SDPB\")  [x,y]\n"
-          "  --objectives FILE  solve for several objectives over the same constraints.  One objective per\n"
-          "                     line: [label:] followed by the numbers of an objective as the input file has them\n"
-          "                     (--cone: the n coefficients, then the constant; --pmp: one number for each variable\n"
-          "                     of the file), separated by blanks or tabs.  Results go to DIR/<label>/; no two\n"
-          "                     labels may be the same.\n"
+          "  --objectives FILE  solve for several objectives over the same constraints.  Line 1 of FILE is\n"
+          "                     \"scone-objectives 3\" with --cone, \"scone-matrix-objectives 1\" with --pmp; then one\n"
+          "                     objective per line: [label:] followed by the numbers of an objective as the input file\n"
+          "                     has them (--cone: the constant, then the n coefficients; --pmp: one number for each\n"
+          "                     variable of the file), separated by blanks or tabs.  Results go to DIR/<label>/; no\n"
+          "                     two labels may be the same.\n"
           "  --eval-y FILE      do not solve: check the y of FILE against the problem and show it in the solver's\n"
           "                     variables.  FILE has the layout of y.txt: a line \"<n> 1\", then the n numbers,\n"
           "                     separated by blanks, tabs or line ends.  Exit status 0 if this y satisfies every\n"
@@ -520,6 +521,128 @@ static std::vector<std::string> blank_separated(const std::string& text) {
   return tokens;
 }
 
+// Line 1 of an --objectives file (sdpb_out::list_head, by which objective_labels judges it too): the first line of a list
+// for this kind of problem file, or the run ends here with exit status 1.  A list of the other kind, and a list without
+// its first line (whose objectives for a cone problem may end with their constant), are refused at line 1, never read
+// in another order.  next(raw): the next line of the file after line 1 (false at its end), read only where line 1 is
+// no first line.
+// The words for a list without its first line tell how to rotate its numbers, which in a list written constant first
+// would change their meaning without a word.  So they are given only where nothing shows such a list: a line 1 meant
+// as a first line and misspelled (sdpb_out::list_word), or a first line on a later line (after a comment or a blank
+// line), gets words without the rotation.
+template <class Next>
+static void objectives_first_line(const std::string& path, const std::string& line, bool native, Next next) {
+  using sdpb_out::ListHead;
+  const ListHead head = sdpb_out::list_head(line);
+  const ListHead want = native ? ListHead::cone : ListHead::matrix;
+  if (head == want) return;
+  const char* p = path.c_str();
+  if (head == ListHead::none) {
+    ListHead seen = sdpb_out::list_word(line);
+    long at = 0;   // the line of a first line found after line 1; 0: line 1 is a first line misspelled
+    if (seen == ListHead::none) {
+      std::string raw;
+      for (long ln = 2; next(raw); ++ln) {
+        if (!raw.empty() && raw.back() == '\r') raw.pop_back();
+        const ListHead h = sdpb_out::list_head(raw);
+        if (h == ListHead::cone || h == ListHead::matrix) { seen = h; at = ln; break; }
+      }
+    }
+    const std::string where = at ? "; here it stands at line " + std::to_string(at) : std::string();
+    if (seen == want) {
+      fprintf(stderr, "%s, line 1: the line \"%s\" must be line 1 of the list, alone, with nothing before it (not even a comment or a blank line) and "
+              "one blank between the word and the %s%s. Put it there and change nothing else: %s\n", p, native ? "scone-objectives 3" : "scone-matrix-objectives 1",
+              native ? "3" : "1", where.c_str(),
+              native ? "the objectives after it are read constant first." : "each line after it is read as one number for each variable of the matrix file, in the file's order.");
+      exit(1);
+    }
+    if (seen != ListHead::none) {
+      const std::string at_text = at ? " at line " + std::to_string(at) : std::string();
+      if (native)
+        fprintf(stderr, "%s, line 1: this list names \"scone-matrix-objectives\"%s, the first line of a list for a matrix file (--pmp), whose numbers are "
+                "those of the variables of the matrix file; a list of objectives for a cone problem (--cone) begins with the line \"scone-objectives 3\", "
+                "alone on line 1, and each objective after it is written constant first: [label:] <constant> <v_1> ... <v_n>.\n", p, at_text.c_str());
+      else
+        fprintf(stderr, "%s, line 1: this list names \"scone-objectives\"%s, the first line of a list for a cone problem (--cone); a list of objectives for a "
+                "matrix file (--pmp) begins with the line \"scone-matrix-objectives 1\", alone on line 1, and each line after it has one number for each "
+                "variable of the matrix file, in the file's order.\n", p, at_text.c_str());
+      exit(1);
+    }
+  }
+  if (head == ListHead::unknown)
+    fprintf(stderr, "%s, line 1: unknown version of the list of objectives (with %s this program reads a list that begins with the line \"%s\")\n", p,
+            native ? "--cone" : "--pmp", native ? "scone-objectives 3" : "scone-matrix-objectives 1");
+  else if (native && head == ListHead::matrix)
+    fprintf(stderr, "%s, line 1: \"scone-matrix-objectives 1\" begins a list for a matrix file (--pmp), whose numbers are those of the variables of "
+            "the matrix file; a list of objectives for a cone problem (--cone) begins with the line \"scone-objectives 3\", and each objective after "
+            "it is written constant first: [label:] <constant> <v_1> ... <v_n>.\n", p);
+  else if (native)
+    fprintf(stderr, "%s, line 1: a list of objectives for a cone problem begins with the line \"scone-objectives 3\", and each objective after it is "
+            "written constant first: [label:] <constant> <v_1> ... <v_n>. A list without that line is not read, as its objectives may end with "
+            "their constant: to use it, move the constant of each line to its front and add the line, both together. A list "
+            "written for a matrix file (--pmp) is not a list for a cone problem.\n", p);
+  else if (head == ListHead::cone)
+    fprintf(stderr, "%s, line 1: \"scone-objectives 3\" begins a list for a cone problem (--cone); a list of objectives for a matrix file (--pmp) "
+            "begins with the line \"scone-matrix-objectives 1\", and each line after it has one number for each variable of the matrix file, in "
+            "the file's order.\n", p);
+  else
+    fprintf(stderr, "%s, line 1: a list of objectives for a matrix file (--pmp) begins with the line \"scone-matrix-objectives 1\", and each line "
+            "after it has one number for each variable of the matrix file, in the file's order. A list without that line is not read. If it "
+            "was written for this matrix file, add the line and change nothing else; a list written for a cone "
+            "problem (--cone) is not a list for a matrix file, and adding the line does not make it one.\n", p);
+  exit(1);
+}
+
+// The lines of a regular file from its beginning, as std::getline gives them, read with pread: the offset of the
+// descriptor never moves (a path such as /dev/stdin can share its descriptor's offset with the standard input).
+struct PreadLines {
+  int fd;
+  off_t at = 0;
+  std::string buf;
+  size_t pos = 0;
+  bool end = false;
+  explicit PreadLines(int fd_) : fd(fd_) {}
+  bool next(std::string& line) {
+    for (;;) {
+      const size_t nl = buf.find('\n', pos);
+      if (nl != std::string::npos) { line.assign(buf, pos, nl - pos); pos = nl + 1; return true; }
+      if (end) {
+        if (pos == buf.size()) return false;
+        line.assign(buf, pos, std::string::npos);
+        pos = buf.size();
+        return true;
+      }
+      buf.erase(0, pos);
+      pos = 0;
+      char chunk[1 << 16];
+      const ssize_t got = pread(fd, chunk, sizeof chunk, at);
+      if (got < 0 && errno == EINTR) continue;
+      if (got <= 0) { end = true; continue; }   // (an error of reading is left to read_objectives, which reads the file again)
+      buf.append(chunk, (size_t)got);
+      at += got;
+    }
+  }
+};
+
+// Line 1 of the file of --objectives, judged before the problem file is read, with the words of read_objectives (which
+// judges it again): a problem file of a gigabyte is not read for a list that is refused at its line 1.  Only a regular
+// file that a reader opens at its beginning is read here, with pread; a pipe, a named pipe or the standard input from a
+// pipe is read once, by read_objectives (opening and closing a named pipe here could end the writer's side of it).
+static void objectives_first_line_early(const std::string& path, bool native) {
+  struct stat st;
+  if (path.empty() || stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return;
+  const int errno_before = errno;
+  const int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+  if (fd < 0) { errno = errno_before; return; }
+  if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && lseek(fd, 0, SEEK_CUR) == 0) {
+    PreadLines lines(fd);
+    std::string raw;
+    if (lines.next(raw)) objectives_first_line(path, checked_line(path, 1, raw), native, [&](std::string& s) { return lines.next(s); });
+  }
+  close(fd);
+  errno = errno_before;
+}
+
 // kept: the equalities solved in fractions, if the reader kept them; with it a line is reduced from its decimal
 // numbers, as the objective of the problem file is (cone::reduce_objective).
 static std::vector<Objective> read_objectives(const std::string& path, const HiProblem& P, const std::vector<Mp>& nrm, bool native,
@@ -537,6 +660,10 @@ static std::vector<Objective> read_objectives(const std::string& path, const HiP
   std::string raw;
   for (long ln = 1; std::getline(f, raw); ++ln) {
     const std::string line = checked_line(path, ln, raw);
+    if (ln == 1) {
+      objectives_first_line(path, line, native, [&](std::string& s) { return (bool)std::getline(f, s); });
+      continue;
+    }
     const size_t a = line.find_first_not_of(" \t");
     if (a == std::string::npos || line[a] == '#') continue;
     Objective o;
@@ -567,7 +694,7 @@ static std::vector<Objective> read_objectives(const std::string& path, const HiP
       exit(2);
     }
     std::vector<Mp> full;
-    const std::vector<std::string> toks = blank_separated(colon == std::string::npos ? line : line.substr(colon + 1));
+    std::vector<std::string> toks = blank_separated(colon == std::string::npos ? line : line.substr(colon + 1));
     for (const std::string& tok : toks) {
       full.emplace_back();
       if (!cone::set_number(full.back(), tok.data(), tok.data() + tok.size())) {
@@ -577,8 +704,15 @@ static std::vector<Objective> read_objectives(const std::string& path, const HiP
     }
     if ((int)full.size() != P.nz) {
       fprintf(stderr, "%s, line %ld: objective '%s' has %zu numbers; it needs %d: %s\n", path.c_str(), ln, o.label.c_str(), full.size(), P.nz,
-              native ? "one coefficient for each variable of the problem file, then the constant" : "one for each variable of the matrix file");
+              native ? "the constant, then one coefficient for each variable of the problem file" : "one for each variable of the matrix file");
       exit(1);
+    }
+    // A line for a cone problem has the constant first, as line 3 of the file; from here on it is held as the reader holds
+    // that line, the constant last (P.inorm = n): the numbers and the decimal texts both (after the count, which an empty
+    // line would not pass).
+    if (native) {
+      std::rotate(full.begin(), full.begin() + 1, full.end());
+      std::rotate(toks.begin(), toks.begin() + 1, toks.end());
     }
     // The bounds of pmp::reduce_block for the entries of a block: each number within one rounding of the line; with a
     // normalisation that is not a unit vector the constant is a quotient, and each coefficient a difference.
@@ -1413,6 +1547,9 @@ static int attempt(int argc, char** argv) {
     if (const char* value = getenv("SCONE_QR_FAULT")) set += (set.empty() ? "" : ", ") + std::string("SCONE_QR_FAULT=") + value;
     if (!set.empty()) printf("  NOTE: developer settings are in force (environment: %s): this run is not the solver as the README describes it\n", set.c_str());
   }
+  // The first line of the file of --objectives, before the problem file is read (and after the out.txt of its labels were
+  // emptied above, as for every list that is refused): read_objectives judges it again, with the same words.
+  if (!A.objectives.empty()) objectives_first_line_early(A.objectives, !A.cone.empty());
 
   // --eval-y on a native file: checked against the file before the file is read for solving, as the reader and the change
   // of variables can refuse a file, or find it infeasible.
@@ -1675,6 +1812,8 @@ static int attempt(int argc, char** argv) {
       }
       if (!A.out.empty() && !write_out(oi, ob.label, outcome, upper, lower, between, Mp(0), 0.0, omp_get_wtime() - T0, yfile)) return 5;
     }
+    // (the last line of a run whose every objective is certified, as at the end of attempt())
+    if (holds && all_known) printf("verdict: optimal, certified\n");
     return holds && all_known ? 0 : 1;
   }
 
@@ -3491,6 +3630,7 @@ static int attempt(int argc, char** argv) {
   // ---- objectives -----------------------------------------------------------------
   const int n = P.n;
   int n_fail = 0;
+  int n_certified = 0;   // objectives whose result is certified: with all of them, the last line of the run is its verdict
   if (!A.out.empty()) mkdir(A.out.c_str(), 0755);
   for (size_t oi = 0; oi < objs.size(); ++oi) {
     const Objective& ob = objs[oi];
@@ -4183,6 +4323,7 @@ static int attempt(int argc, char** argv) {
     if (!converged) ++n_fail;
     const bool solved = converged && feasible && nxbad == 0 && nxundecided == 0 && gap_ok;
     const bool certified = solved && certificate_rule;
+    if (certified) ++n_certified;
     const bool only_undecided = converged && file_violated == 0 && file_undecided > 0 && nxbad == 0 && gap_ok;
     const bool only_multipliers = !certificate_rule && converged && feasible && nxbad == 0 && nxundecided > 0 && gap_ok;
     // y is made from the solved form of the equalities: if it misses one, it is for lack of digits
@@ -4626,6 +4767,8 @@ static int attempt(int argc, char** argv) {
            "status 1 where it would have ended with exit status 0.\n");
     return 1;
   }
+  // The last line of a run whose every objective is certified (exit status 0); the other ends keep their own words.
+  if (n_fail == 0 && n_certified == (int)objs.size()) printf("verdict: optimal, certified\n");
   return n_fail == 0 ? 0 : 1;
 }
 

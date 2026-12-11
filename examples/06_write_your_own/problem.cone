@@ -1,6 +1,6 @@
-scone-cone-problem 2
+scone-cone-problem 3
 n 2
-objective 1 0 0
+objective 0 1 0
 # One partial wave with the amplitude T = y1 + i y2: unitarity, |1 + i T| <= 1.
 U 1 0 0 1
 # The imaginary part of T is at most 2/5: 0.4 - y2 >= 0.

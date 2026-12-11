@@ -618,8 +618,8 @@ unchanged (`docs/SDPB.md`). The native format is the better statement of a probl
 
 ## What was tried
 
-For this page the program was built and run with Apple clang on macOS (Apple silicon)
-and with g++ 11.4 on Linux (x86-64). `docs/INSTALL.md` says which compilers and systems
+For this page the program was built and run with Apple clang on macOS (Apple silicon);
+its solver, that of version 0.1.1, also with g++ 11.4 on Linux (x86-64). `docs/INSTALL.md` says which compilers and systems
 were tried and what is known not to work. `docs/SDPB.md` compares the output folders of
 scone and of SDPB on three matrix files, number by number. How long the two take is
 measured in the paper (to appear), not here.

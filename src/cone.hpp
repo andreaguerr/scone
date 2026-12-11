@@ -364,15 +364,22 @@ inline void scan(const std::string& path, File& F) {
   const std::vector<Line>& lines = F.lines;
   auto starts = [&](const Line& l, const char* w) { size_t k = strlen(w); return (size_t)(l.e - l.p) >= k && memcmp(l.p, w, k) == 0; };
   long v = 0;
+  // Version 3 alone is read: its objective line has the constant first, as every record has.  Versions 1 and 2 have it
+  // last, and read as version 3 such a file states another problem: it is refused here, with both edits that update it
+  // (line 1 changed alone would make it a file of version 3 that states another problem).
   if (!starts(lines[0], "scone-cone-problem "))
-    fail(path, 0, "not a scone cone problem: line 1 must be \"scone-cone-problem 2\"; comments, lines that begin with #, can stand after the "
-                  "three header lines");
-  if (!parse_count(lines[0].p + 19, lines[0].e, 1, 2, &v)) fail(path, 0, "unknown version of the cone format (this program reads versions 1 and 2)");
+    fail(path, 0, "not a scone cone problem: line 1 must be \"scone-cone-problem 3\" (the objective line is then objective <constant> <v_1> ... "
+                  "<v_n>); comments, lines that begin with #, can stand after the three header lines");
+  if (parse_count(lines[0].p + 19, lines[0].e, 1, 2, &v))
+    fail(path, 0, ("this file is in version " + std::to_string(v) + " of the cone format, whose objective line ends with its constant; this program "
+                   "reads version 3, where the constant comes first: objective <constant> <v_1> ... <v_n>. To update the file, write 3 on line 1 "
+                   "and move the last number of line 3 to its front: both, or the file states another problem.").c_str());
+  if (!parse_count(lines[0].p + 19, lines[0].e, 3, 3, &v)) fail(path, 0, "unknown version of the cone format (this program reads version 3)");
   F.version = (int)v;
   if (lines.size() < 2 || !starts(lines[1], "n ")) fail(path, 1, "expected: n <number of variables>");
   if (!parse_count(lines[1].p + 2, lines[1].e, 1, INT_MAX - 2, &v)) fail(path, 1, "bad number of variables");
   F.n = (int)v;
-  if (lines.size() < 3 || !starts(lines[2], "objective ")) fail(path, 2, "expected: objective v_1 ... v_n constant");
+  if (lines.size() < 3 || !starts(lines[2], "objective ")) fail(path, 2, "expected: objective <constant> <v_1> ... <v_n>");
   // n + 1 numbers take 2 n + 1 characters at least: tested before anything of size n is allocated
   if (lines[2].e - (lines[2].p + 10) < 2L * F.n + 1)
     fail(path, 2, ("the objective needs n + 1 numbers: " + malformed_text(BadNumbers{lines[2].p + 10, lines[2].e, (long)F.n + 1})).c_str());
@@ -384,7 +391,6 @@ inline void scan(const std::string& path, File& F) {
     long at = i;
     const char* msg = nullptr;
     if (l.e - l.p < 2 || l.p[1] != ' ' || !memchr("UDLEQPHC", k, 8)) msg = "a record starts with one of U D L E Q P H C followed by a space";
-    else if (k != 'U' && k != 'L' && F.version < 2) msg = "this record needs 'scone-cone-problem 2' on the first line";
     else if (k == 'P' || k == 'H' || k == 'C') {
       long sz = 0;
       if (!parse_count(l.p + 2, l.e, 1, 64, &sz)) msg = "matrix size must be between 1 and 64";
@@ -1988,6 +1994,8 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
     bool range = false;
     if (!parse_numbers(lines[2].p + 10, lines[2].e, n + 1, obj.data(), nullptr, nullptr, &range))
       fail(path, 2, range ? OUT_OF_RANGE : ("the objective needs n + 1 numbers: " + malformed_text(BadNumbers{lines[2].p + 10, lines[2].e, (long)n + 1})).c_str());
+    // the file has the constant first; held, as everywhere after the reader, last: obj[0..n-1] the coefficients, obj[n] the constant
+    std::rotate(obj.begin(), obj.begin() + 1, obj.end());
   }
 
   // blocks: the norm-bounded ones first (they can define the metric), each group in file order
@@ -2704,7 +2712,8 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
       if (by_fractions) {
         std::vector<Rat> bx(n + 1);
         std::vector<Line> tok;
-        split(lines[2].p + 10, lines[2].e, tok);
+        split(lines[2].p + 10, lines[2].e, tok);   // (n + 1 numbers: parse_numbers above took exactly that many)
+        std::rotate(tok.begin(), tok.begin() + 1, tok.end());   // the constant of the file, its first number, last as in bx
         bool ok = true;
         for (int k = 0; k <= n && ok; ++k) ok = rat_of(tok[k], bx[k]);
         reduce_objective(P, P.b, P.obj_const, P.b_err, P.obj_const_err, ok ? &form : nullptr, ok ? &bx : nullptr, &at);
@@ -3000,6 +3009,7 @@ inline Verdict verify(const std::string& path, const std::vector<Mp>& y_given, c
     bool range = false;
     if (!parse_numbers(lines[2].p + 10, lines[2].e, n + 1, obj.data(), nullptr, nullptr, &range))
       fail(path, 2, range ? OUT_OF_RANGE : ("the objective needs n + 1 numbers: " + malformed_text(BadNumbers{lines[2].p + 10, lines[2].e, (long)n + 1})).c_str());
+    std::rotate(obj.begin(), obj.begin() + 1, obj.end());   // the constant, first in the file, to obj[n] (read_once does the same)
   }
   // A y of another length is refused after the records are read at a y of zeros: an error of the file comes first.
   const bool fits = (int)y_given.size() == n;

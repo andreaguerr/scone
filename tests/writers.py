@@ -8,8 +8,9 @@ Two groups of cases, all written to build/tests_writers/:
 
   writer     tools/scone_write.py passes its own cases; it writes the problems of examples/01_toy,
              03_two_particles_2d and 05_cancelling_basis again, number for number, and the solver finds
-             their answers on what it wrote; the scripts of examples/06_write_your_own write the files
-             of that folder; several objectives and a point are written in the layouts that
+             their answers on what it wrote; the script of examples/05_cancelling_basis and the scripts
+             of examples/06_write_your_own write the files of their folders, byte for byte; several
+             objectives and a point are written in the layouts that
              --objectives and --eval-y read; the statements of docs/WRITING.md about the writer, each
              by a run: the Python lines, the file and the two bounds that the page prints, its table of
              records, what a refusal leaves behind, the three mistakes that cost digits (machine
@@ -24,7 +25,10 @@ Two groups of cases, all written to build/tests_writers/:
              what it refuses, each with its message; a key that stands twice, a text that is no
              number, a sample scaling that cannot be read and a pole next to the sample point, each
              with what scone --pmp does on the same file; a file of several objectives, converted and
-             solved from both inputs; the statements of docs/WRITING.md about the converter
+             solved from both inputs, and each kind of such file refused at its first line, with the
+             words of scone, where it is given with the other kind of problem file; --check on a
+             native file of version 2, refused as scone refuses it; the statements of docs/WRITING.md
+             about the converter
 
 The solver on a matrix file and on its converted file.  Where the run on the matrix file ends certified,
 the run on the converted file must end certified too, and the two intervals [bound, upper bound] must
@@ -196,11 +200,12 @@ def agree(lo1, up1, lo2, up2):
 
 
 def records_of(path):
-    """The records of a native file as (letter, size, numbers as fractions): the comments are passed over,
-    and the lines of a matrix record are joined."""
+    """Line 1 and n of a native file, and its records as (letter, size, numbers as fractions): the comments are
+    passed over, and the lines of a matrix record are joined.  The objective comes first, its numbers in the order
+    of the file (the constant first); line 1 is compared too, so that a file of another version never agrees."""
     with open(path) as f:
         lines = [ln for ln in f.read().split("\n")[:-1]]
-    n = int(lines[1].split()[1])
+    head = (lines[0], int(lines[1].split()[1]))
     out, at = [("objective", 0, [Fraction(t) for t in lines[2].split()[1:]])], 3
     while at < len(lines):
         line = lines[at]
@@ -215,7 +220,7 @@ def records_of(path):
             at += count
         else:
             out.append((letter, 0, [Fraction(t) for t in rest]))
-    return n, out
+    return head, out
 
 
 def checker_python():
@@ -237,9 +242,9 @@ def write_example_3(source, path):
     with open(source) as f:
         lines = f.read().split("\n")[:-1]
     n = int(lines[1].split()[1])
-    numbers = lines[2].split()[1:]
+    numbers = lines[2].split()[1:]          # the constant, then the n coefficients
     p = Problem(n)
-    p.objective([Fraction(t) for t in numbers[:n]], Fraction(numbers[n]))
+    p.objective([Fraction(t) for t in numbers[1:]], Fraction(numbers[0]))
     at = 3
     while at < len(lines):
         line = lines[at]
@@ -320,6 +325,15 @@ def writer(py):
             ok, out = obeys(py, path)
             failed += report(ok, f"writer: {name}, tools/check_cone.py", "the file obeys the rules of the format", out)
             total += 1
+
+    # the script of examples/05_cancelling_basis writes the problem.cone of its folder, byte for byte (no solver)
+    made = subprocess.run([sys.executable, "-B", os.path.join(EXAMPLES, "05_cancelling_basis", "make_problem.py"), "50"], capture_output=True)
+    with open(os.path.join(EXAMPLES, "05_cancelling_basis", "problem.cone"), "rb") as g:
+        packaged = g.read()
+    failed += report(made.returncode == 0 and made.stdout == packaged, "writer: examples/05_cancelling_basis/make_problem.py",
+                     f"exit {made.returncode}   'python3 make_problem.py 50' writes the problem.cone of its folder, {len(packaged)} bytes",
+                     made.stderr.decode("utf-8", "replace"))
+    total += 1
 
     # the scripts of examples/06_write_your_own write the files of that folder
     folder = os.path.join(EXAMPLES, "06_write_your_own")
@@ -989,10 +1003,19 @@ def many_hermitian(count):
     return matrix_file(objective, ["1"] + ["0"] * 12, blocks)
 
 
+# line 1 of a file of --objectives: a list for a matrix file (--pmp), a list for a native file (--cone)
+MATRIX_LIST = "scone-matrix-objectives 1\n"
+NATIVE_LIST = "scone-objectives 3\n"
+
+
 def several_objectives():
     """A file for --objectives of scone, written for the matrix file, is converted by --objectives IN OUT; scone then
-    finds the same bounds from both inputs.  Example 2 (z_0 is fixed: its number goes to the end, where the constant
-    stands), and a file whose normalization is not a unit vector (the constant 0 is added)."""
+    finds the same bounds from both inputs.  The file for the matrix file begins with "scone-matrix-objectives 1",
+    the converted one with "scone-objectives 3", and each objective of the converted file is written as line 3 of
+    the native file, its constant first.  Example 2 (z_0 is fixed: its number stays in front, where the constant
+    stands, and only the first line changes), and a file whose normalization is not a unit vector (the constant 0 is
+    put in front).  A file for the matrix file without that first line, or with another, is refused at line 1 with
+    the words of scone --pmp; --check refuses a converted file without its first line with the words of scone --cone."""
     failed = total = 0
 
     def objectives(tag, source, given, want, answers):
@@ -1023,15 +1046,16 @@ def several_objectives():
 
     example = os.path.join(EXAMPLES, "02_toy_sdpb", "problem.json")
     objectives("the_objectives_of_example_2", example,
-               "largest_z4:    0 0 0 0 1\n# three more, after an empty line\n\nsmallest_z4:   0 0 0 0 -1\nlargest_z2:\t0 0 1 0 0\n2 0 1 0 0\n",
-               "largest_z4: 0 0 0 1 0\n# three more, after an empty line\n\nsmallest_z4: 0 0 0 -1 0\nlargest_z2: 0 1 0 0 0\n0 1 0 0 2\n",
+               MATRIX_LIST + "largest_z4:    0 0 0 0 1\n# three more, after an empty line\n\nsmallest_z4:   0 0 0 0 -1\nlargest_z2:\t0 0 1 0 0\n2 0 1 0 0\n",
+               NATIVE_LIST + "largest_z4: 0 0 0 0 1\n# three more, after an empty line\n\nsmallest_z4: 0 0 0 0 -1\nlargest_z2: 0 0 1 0 0\n2 0 1 0 0\n",
                (("largest_z4", Fraction(13, 5), True), ("smallest_z4", Fraction(6, 5), True), ("largest_z2", Fraction(2, 5), True), ("obj3", Fraction(12, 5), True)))
     # the normalization (2, 0, 0) fixes z_0 = 1/2; the block is the unit disc |z_1 + i z_2| <= 1 with its constants doubled
     other = os.path.join(OUT, "objectives_under_another_normalization.json")
     with open(other, "w") as f:
         f.write('{"objective": ["0", "1", "1"], "normalization": ["2", "0", "0"], ' + LIST
                 + '{"polynomials": [[[["2"], ["1"], ["0"]], [["0"], ["0"], ["1"]]], [[["0"], ["0"], ["1"]], [["2"], ["-1"], ["0"]]]]}]}')
-    objectives("objectives_under_another_normalization", other, "largest_sum: 0 1 1\nwith_z0: 4 1 0\n", "largest_sum: 0 1 1 0\nwith_z0: 4 1 0 0\n",
+    objectives("objectives_under_another_normalization", other, MATRIX_LIST + "largest_sum: 0 1 1\nwith_z0: 4 1 0\n",
+               NATIVE_LIST + "largest_sum: 0 0 1 1\nwith_z0: 0 4 1 0\n",
                (("largest_sum", ROOT2, False), ("with_z0", Fraction(3), True)))
 
     # without --objectives one line of the summary names it
@@ -1042,12 +1066,13 @@ def several_objectives():
     total += 1
     # what is refused: the file of objectives is read before anything is written
     for name, given, more, status, words in (
-            ("an_objective_with_too_few_numbers", "a: 0 0 0 0 1\nb: 0 0 0 1\n", None, 1, "line 2: this objective has 4 numbers, and it needs 5"),
-            ("an_objective_with_text_that_is_no_number", "a: 0 0 x 0 1\n", None, 1, "line 1: 'x' is not a number"),
-            ("a_file_without_an_objective", "# nothing\n\n", None, 1, "the file holds no objective"),
-            ("one_file_named_for_both_files_of_objectives", "a: 0 0 0 0 1\n", "same", 2, "name one file"),
-            ("the_matrix_file_named_as_the_file_to_write", "a: 0 0 0 0 1\n", "matrix", 2, "name one file"),
-            ("one_name_behind_the_option", "a: 0 0 0 0 1\n", "one", 2, "an option without its value")):
+            ("an_objective_with_too_few_numbers", MATRIX_LIST + "a: 0 0 0 0 1\nb: 0 0 0 1\n", None, 1, "line 3: this objective has 4 numbers, and it needs 5"),
+            ("an_objective_with_text_that_is_no_number", MATRIX_LIST + "a: 0 0 x 0 1\n", None, 1, "line 2: 'x' is not a number"),
+            ("a_file_without_an_objective", MATRIX_LIST + "# nothing\n\n", None, 1, "the file holds no objective"),
+            ("a_file_of_its_first_line_alone", MATRIX_LIST, None, 1, "the file holds no objective"),
+            ("one_file_named_for_both_files_of_objectives", MATRIX_LIST + "a: 0 0 0 0 1\n", "same", 2, "name one file"),
+            ("the_matrix_file_named_as_the_file_to_write", MATRIX_LIST + "a: 0 0 0 0 1\n", "matrix", 2, "name one file"),
+            ("one_name_behind_the_option", MATRIX_LIST + "a: 0 0 0 0 1\n", "one", 2, "an option without its value")):
         copy, before, after, cone = (os.path.join(OUT, name + suffix) for suffix in (".json", "_matrix.txt", "_native.txt", ".cone"))
         for old in (after, cone):
             if os.path.exists(old):
@@ -1071,6 +1096,48 @@ def several_objectives():
         failed += report(code == status and words in out and not os.path.exists(cone) and not os.path.exists(after) and untouched,
                          "converter refuses: " + name.replace("_", " "), f"exit {code}; nothing is written   {out.strip()[-100:]}", out)
         total += 1
+
+    # A file whose line 1 is not the first line of a list for a matrix file is refused there, in the words of scone --pmp
+    # on the same two files.  A list without a first line gives the tool no way to know whether it was
+    # written for the matrix file, where adding the line is enough, or for a native file, where its constant stands
+    # last, and it refuses both, as scone does.
+    for name, given in (("a_list_without_its_first_line", "largest_z4: 0 0 0 0 1\n"),
+                        ("a_list_for_a_native_file", NATIVE_LIST + "largest_y4: 0 0 0 0 1\n"),
+                        ("a_first_line_of_another_version", "scone-matrix-objectives 2\nlargest_z4: 0 0 0 0 1\n"),
+                        ("a_comment_before_the_first_line", "# the objectives\n" + MATRIX_LIST + "largest_z4: 0 0 0 0 1\n")):
+        before, after, cone = (os.path.join(OUT, name + suffix) for suffix in ("_matrix.txt", "_native.txt", ".cone"))
+        for old in (after, cone):
+            if os.path.exists(old):
+                os.remove(old)
+        with open(before, "w") as f:
+            f.write(given)
+        code, out = run([sys.executable, "-B", CONVERTER, example, cone, "--objectives", before, after])
+        c1, out1 = run([SCONE, "--pmp", example, "--objectives", before, "--quiet", "--threads", "2", "--out", os.path.join(OUT, name)])
+        said = re.search(re.escape(before) + r", line 1: (.*)", out1)
+        same = said is not None and ("%s: line 1: %s" % (before, said.group(1))) in out
+        failed += report(code == 1 and c1 == 1 and same and out.count("\n") == 1 and "Nothing is written." in out and not os.path.exists(cone)
+                         and not os.path.exists(after), "converter refuses at line 1: " + name.replace("_", " "),
+                         f"exit {code}, scone --pmp exit {c1}; the words of scone; nothing is written   {out.strip()[-80:]}", out + out1)
+        total += 1
+
+    # --check reads the converted file as scone --cone reads it: without its first line the
+    # file is refused, and the difference that --check prints is the line of scone on that file
+    tag = "the_objectives_of_example_2"
+    before, after, cone = (os.path.join(OUT, tag + suffix) for suffix in ("_matrix.txt", "_native.txt", ".cone"))
+    old = os.path.join(OUT, tag + "_native_without_its_first_line.txt")
+    try:
+        with open(after) as f, open(old, "w") as g:
+            g.write(f.read().split("\n", 1)[1])
+        with open(example) as f:
+            conversion, _ = pmp_to_cone.read(f.read())
+        found, _ = pmp_to_cone.check_objectives(conversion, before, old, 3, 1)
+    except OSError as bad:
+        found = [str(bad)]
+    c1, out1 = run([SCONE, "--cone", cone, "--objectives", old, "--quiet", "--threads", "2", "--out", os.path.join(OUT, tag + "_without_its_first_line")])
+    said = re.search(re.escape(old) + r", line 1: .*", out1)
+    failed += report(c1 == 1 and said is not None and found == [said.group(0)], "converter: --check on a converted file without its first line",
+                     f"scone --cone exit {c1}; --check prints the line of scone   {found[0][-80:] if found else 'nothing found'}", out1)
+    total += 1
     return failed, total
 
 
@@ -1176,16 +1243,25 @@ def the_page_on_the_converter():
                      "converter: --help states each test", f"exit {code}   {out.count(chr(10))} lines")
     total += 1
 
-    # "Several objectives": the line of the matrix file, "maximise z_4", given to scone with the converted file as it is
+    # "Several objectives": a list for the matrix file and a list for the converted file differ by their first line, and
+    # scone refuses each, given with the other kind of file, at that line, with exit status 1 and no result.  (Without the
+    # first line, the line of the matrix file "maximise z_4" would read, with the converted file, as the constant objective 1.)
     code, out = run([sys.executable, "-B", CONVERTER, example, toy])
-    given = os.path.join(OUT, "toy_objective_of_the_matrix_file.txt")
-    with open(given, "w") as f:
-        f.write("largest_z4: 0 0 0 0 1\n")
-    c1, out1 = run([SCONE, "--cone", toy, "--objectives", given, "--quiet", "--threads", "2", "--out", os.path.join(OUT, "toy_trap")])
-    lower, upper = bounds_of(os.path.join(OUT, "toy_trap", "largest_z4"))
-    failed += report(code == 0 and c1 == 0 and lower == 1 and upper == 1, "converter: an objective of the matrix file that is not converted",
-                     f"exit {c1}   scone ends certified at [{show(lower)}, {show(upper)}], the constant objective 1, where the matrix file gives 13/5", out1)
-    total += 1
+    for tag, option, problem, given in (
+            ("toy_list_for_the_matrix_file", "--cone", toy, MATRIX_LIST + "largest_z4: 0 0 0 0 1\n"),
+            ("toy_list_for_the_native_file", "--pmp", example, NATIVE_LIST + "largest_y4: 0 0 0 0 1\n"),
+            ("toy_old_list_without_its_first_line", "--cone", toy, "largest_z4: 0 0 0 0 1\n")):
+        path = os.path.join(OUT, tag + ".txt")
+        with open(path, "w") as f:
+            f.write(given)
+        c1, out1 = run([SCONE, option, problem, "--objectives", path, "--quiet", "--threads", "2", "--out", os.path.join(OUT, tag)])
+        label = given.split("\n")[-2].split(":")[0]
+        lower, upper = bounds_of(os.path.join(OUT, tag, label))
+        lines = given.split("\n")[:-1]
+        words = "%s, line 1: %s" % (path, pmp_to_cone.list_refused(lines[0], option == "--cone", lines[1:]))       # (the words of scone)
+        failed += report(code == 0 and c1 == 1 and words in out1 and lower is None and upper is None, "converter: " + tag.replace("_", " ") + ", given with " + option,
+                         f"exit {c1}   refused at line 1, no result   {words[len(path) + 2:][:70]}", out1)
+        total += 1
 
     # "A row far from the others": the unit disc and the row 2.5e155 - 1e155 y1 >= 0, which does not bind; maximise y1 + y2
     name = "a_row_far_from_the_others"
@@ -1236,6 +1312,14 @@ def converter(py):
             ok = (c1 == 0 and c2 == 0 and None not in (lo1, up1, lo2, up2) and max(lo1, lo2) <= min(up1, up2)
                   and abs(lo1 - lo2) <= 10 * GAP * size and abs(up1 - up2) <= 10 * GAP * size and (optimum is None or (encloses(c1, lo1, up1, optimum) and encloses(c2, lo2, up2, optimum))))
             what = "both certified, the intervals agree" + ("" if optimum is None else f", and enclose {optimum}")
+            # tiny_singular: its optimum lies where the slack of one block is exactly zero.  Where the arithmetic of the
+            # machine brings the iteration onto that point (some machines do, Apple's arm64 builds among them), the run
+            # on the matrix file ends there and no precision decides that block; the converted file is still certified
+            # (docs/WRITING.md, "Both inputs").
+            if (not ok and name == "tiny_singular.json" and c1 == 1 and up1 is None and "No precision decides a slack that is exactly zero" in out1
+                    and encloses(c2, lo2, up2, optimum)):
+                ok = True
+                what += "; here the run on the matrix file ends on a slack that is exactly zero, which no precision decides (docs/WRITING.md)"
         elif kind == "native":
             ok = c1 == 1 and encloses(c2, lo2, up2, optimum)
             what = f"the converted file alone is certified, at {optimum}"
@@ -1260,7 +1344,10 @@ def converter(py):
     # the converted example 2 has the records of example 1, and example 4 the kinds of example 3
     with open(os.path.join(OUT, "02_toy_sdpb_problem.cone")) as f, open(os.path.join(EXAMPLES, "01_toy", "problem.cone")) as g:
         mine, theirs = ([ln for ln in h.read().split("\n") if not ln.startswith("#")] for h in (f, g))
-    failed += report(mine == theirs, "converter: 02_toy_sdpb gives the records of 01_toy", "line 3 and the five records, the same text")
+    # (and lines 1 to 3 as they are written by hand, so that the converter is not checked against example 1 alone: the
+    # constant 0 first, then the coefficients of y1 ... y4)
+    failed += report(mine == theirs and mine[:3] == ["scone-cone-problem 3", "n 4", "objective 0 0 0 0 1"], "converter: 02_toy_sdpb gives the records of 01_toy",
+                     "line 3 and the five records, the same text; line 3 is \"objective 0 0 0 0 1\"")
     total += 1
     with open(os.path.join(OUT, "04_two_particles_2d_sdpb_problem.cone")) as f:
         kinds = [ln if ln[0] in "PC" else ln[0] for ln in f.read().split("\n") if ln[:2] in ("U ", "D ", "L ", "E ", "P ", "C ")]
@@ -1325,11 +1412,29 @@ def converter(py):
     failed += report(clean == [] and compared == 6 and found and all("block 1 of the matrix file and the record at line 10" in line for line in found),
                      "converter: --check finds a changed digit", found[0][:100] if found else "nothing found")
     total += 1
+    # --check reads the native file in version 3 alone, as scone does.  The same problem in version 2 (line 1, and the
+    # constant at the end of line 3) is refused, and the difference that --check prints is the line of scone on that
+    # file; with line 1 changed alone, the constant of version 2 is read as the first number, and the objective differs
+    lines = text.split("\n")
+    version_2 = "\n".join(["scone-cone-problem 2", lines[1], "objective 1 1 0"] + lines[3:])
+    for what, new in (("a file of version 2", version_2), ("a file of version 2 with line 1 changed alone", version_2.replace("problem 2\n", "problem 3\n", 1))):
+        with open(path, "w") as f:
+            f.write(new)
+        found, _ = pmp_to_cone.check(data, places, conversion, path, 3, 1)
+        if what == "a file of version 2":
+            c1, out1 = run([SCONE, "--cone", path, "--quiet", "--threads", "2", "--out", os.path.join(OUT, "tampered_version_2")])
+            said = re.search(re.escape(path) + r", line 1: .*", out1)
+            ok, out1 = c1 == 1 and said is not None and found == [said.group(0)] and "this file is in version 2 of the cone format" in found[0], out1
+        else:
+            ok, out1 = len(found) == 1 and "the objective of the matrix file and line 3 of the native file differ" in found[0], ""
+        failed += report(text.startswith("scone-cone-problem 3\nn 2\nobjective 0 1 1\n") and ok, "converter: --check on " + what,
+                         found[0][-100:] if found else "nothing found", out1)
+        total += 1
     # --no-comments
     code, out = run([sys.executable, "-B", CONVERTER, source, path, "--no-comments", "--check", "--points", "5", "--seed", "7"])
     with open(path) as f:
         text = f.read()
-    failed += report(code == 0 and text == "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1 0 0 1 0 0 1\nL 3 -1 -2\n" and "at 5 random points" in out,
+    failed += report(code == 0 and text == "scone-cone-problem 3\nn 2\nobjective 0 1 1\nD 1 0 0 1 0 0 1\nL 3 -1 -2\n" and "at 5 random points" in out,
                      "converter: --no-comments, --points, --seed", f"exit {code}", out)
     total += 1
     return failed, total

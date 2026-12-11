@@ -26,5 +26,5 @@ far_solution.cone
     larger start: with --work dd it ends with exit status 1.)
 
 objective_without_optimum.txt
-    The objective line of the same file with theta larger by one part in 1e9, written with 60 digits: with it
-    the objective grows without bound, and no start can arrive.
+    The objective line of the same file (line 3, its constant first) with theta larger by one part in 1e9, written with
+    60 digits: with it the objective grows without bound, and no start can arrive.

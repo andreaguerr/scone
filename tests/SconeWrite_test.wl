@@ -68,7 +68,7 @@ digitsOf[text_String] := StringLength[StringDelete[First[StringSplit[text, "e" |
 
 (* ---- the file of examples/01_toy ------------------------------------------------------------------------- *)
 
-example1 = "scone-cone-problem 2\nn 4\nobjective 0 0 0 1 0\n# A problem with four unknowns y1, y2, y3, y4, written by hand.  Line 3 says: maximise y4.\n#\n# Record U, unitarity.  With the amplitude T = y1 + i y2, the S-matrix element S = 1 + i T\n# must satisfy |S| <= 1.  The record holds the complex row g of T = g.y, here g = (1, i, 0, 0),\n# as pairs \"real part, imaginary part\".  In the plane (y1, y2) this is the disc of radius 1\n# around the point (0, 1).\nU 1 0 0 1 0 0 0 0\n# Record D, a disc with a centre and a radius: |s_0 + s.y| <= r.  Here r = 1, s_0 = 0 and\n# s = (i, 0, 1, 0), that is |y3 + i y1| <= 1.  The radius is the first number of the record.\nD 1 0 0 0 1 0 0 1 0 0 0\n# Records L, linear inequalities c_0 + p.y >= 0.  Here 0.4 - y2 >= 0 and y3 >= 0.\nL 0.4 0 -1 0 0\nL 0 0 0 1 0\n# Record E, a linear equality c_0 + p.y = 0.  Here 2 y1 + y2 + y3 - y4 = 0.\nE 0 2 1 1 -1\n";
+example1 = "scone-cone-problem 3\nn 4\nobjective 0 0 0 0 1\n# A problem with four unknowns y1, y2, y3, y4, written by hand.  Line 3 says: maximise y4.\n#\n# Record U, unitarity.  With the amplitude T = y1 + i y2, the S-matrix element S = 1 + i T\n# must satisfy |S| <= 1.  The record holds the complex row g of T = g.y, here g = (1, i, 0, 0),\n# as pairs \"real part, imaginary part\".  In the plane (y1, y2) this is the disc of radius 1\n# around the point (0, 1).\nU 1 0 0 1 0 0 0 0\n# Record D, a disc with a centre and a radius: |s_0 + s.y| <= r.  Here r = 1, s_0 = 0 and\n# s = (i, 0, 1, 0), that is |y3 + i y1| <= 1.  The radius is the first number of the record.\nD 1 0 0 0 1 0 0 1 0 0 0\n# Records L, linear inequalities c_0 + p.y >= 0.  Here 0.4 - y2 >= 0 and y3 >= 0.\nL 0.4 0 -1 0 0\nL 0 0 0 1 0\n# Record E, a linear equality c_0 + p.y = 0.  Here 2 y1 + y2 + y3 - y4 = 0.\nE 0 2 1 1 -1\n";
 
 writes[
   SconeWrite[path["example_01.cone"], {y1, y2, y3, y4}, y4, {
@@ -90,45 +90,45 @@ If[FileExistsQ[packaged],
 
 (* ---- docs/FORMAT.md, "One example of each record" ------------------------------------------------------- *)
 
-head2[objective_String] := "scone-cone-problem 2\nn 2\nobjective " <> objective <> "\n";
-writes[SconeWrite[path["u.cone"], {y1, y2}, y2, {SconeUnitarity[y1 + I y2]}], path["u.cone"], head2["0 1 0"] <> "U 1 0 0 1\n",
+head2[objective_String] := "scone-cone-problem 3\nn 2\nobjective " <> objective <> "\n";
+writes[SconeWrite[path["u.cone"], {y1, y2}, y2, {SconeUnitarity[y1 + I y2]}], path["u.cone"], head2["0 0 1"] <> "U 1 0 0 1\n",
   "docs/FORMAT.md: unitarity"];
-writes[SconeWrite[path["d.cone"], {y1, y2}, y1, {SconeDisc[1/2, -3/10 + y1 + I y2]}], path["d.cone"], head2["1 0 0"] <> "D 0.5 -0.3 0 1 0 0 1\n",
+writes[SconeWrite[path["d.cone"], {y1, y2}, y1, {SconeDisc[1/2, -3/10 + y1 + I y2]}], path["d.cone"], head2["0 1 0"] <> "D 0.5 -0.3 0 1 0 0 1\n",
   "docs/FORMAT.md: disc"];
 writes[SconeWrite[path["l.cone"], {y1, y2}, y1 + y2, {SconeLinear[y1], SconeLinear[y2], SconeLinear[3 - y1 - 2 y2]}], path["l.cone"],
-  head2["1 1 0"] <> "L 0 1 0\nL 0 0 1\nL 3 -1 -2\n", "docs/FORMAT.md: linear inequalities"];
+  head2["0 1 1"] <> "L 0 1 0\nL 0 0 1\nL 3 -1 -2\n", "docs/FORMAT.md: linear inequalities"];
 writes[SconeWrite[path["e.cone"], {y1, y2}, y1, {SconeDisc[1, y1 + I y2], SconeEquality[y1 - y2]}], path["e.cone"],
-  head2["1 0 0"] <> "D 1 0 0 1 0 0 1\nE 0 1 -1\n", "docs/FORMAT.md: linear equality"];
-writes[SconeWrite[path["q.cone"], {y1, y2}, y1, {SconeCone[1 - y1, y1 + I y2]}], path["q.cone"], head2["1 0 0"] <> "Q 1 -1 0 0 0 1 0 0 1\n",
+  head2["0 1 0"] <> "D 1 0 0 1 0 0 1\nE 0 1 -1\n", "docs/FORMAT.md: linear equality"];
+writes[SconeWrite[path["q.cone"], {y1, y2}, y1, {SconeCone[1 - y1, y1 + I y2]}], path["q.cone"], head2["0 1 0"] <> "Q 1 -1 0 0 0 1 0 0 1\n",
   "docs/FORMAT.md: second-order cone"];
 writes[SconeWrite[path["p.cone"], {y1}, y1, {SconeSymmetric[{{1, y1, 0}, {y1, 1, y1}, {0, y1, 1}}]}], path["p.cone"],
-  "scone-cone-problem 2\nn 1\nobjective 1 0\nP 3\n1 0\n0 1\n1 0\n0 0\n0 1\n1 0\n", "docs/FORMAT.md: symmetric matrix"];
+  "scone-cone-problem 3\nn 1\nobjective 0 1\nP 3\n1 0\n0 1\n1 0\n0 0\n0 1\n1 0\n", "docs/FORMAT.md: symmetric matrix"];
 writes[SconeWrite[path["h.cone"], {y1, y2}, y1 + y2, {SconeHermitian[{{1}, {y1 + I y2, 1}}]}], path["h.cone"],
-  head2["1 1 0"] <> "H 2\n1 0 0 0 0 0\n0 0 1 0 0 1\n1 0 0 0 0 0\n", "docs/FORMAT.md: Hermitian matrix, lower triangle"];
+  head2["0 1 1"] <> "H 2\n1 0 0 0 0 0\n0 0 1 0 0 1\n1 0 0 0 0 0\n", "docs/FORMAT.md: Hermitian matrix, lower triangle"];
 writes[SconeWrite[path["h.cone"], {y1, y2}, y1 + y2, {SconeHermitian[{{1, y1 - I y2}, {y1 + I y2, 1}}]}], path["h.cone"],
-  head2["1 1 0"] <> "H 2\n1 0 0 0 0 0\n0 0 1 0 0 1\n1 0 0 0 0 0\n", "docs/FORMAT.md: Hermitian matrix, in full"];
+  head2["0 1 1"] <> "H 2\n1 0 0 0 0 0\n0 0 1 0 0 1\n1 0 0 0 0 0\n", "docs/FORMAT.md: Hermitian matrix, in full"];
 writes[SconeWrite[path["c.cone"], {y1, y2}, y2, {SconeCoupled[{{1/2, y1 + I y2}, {y1 + I y2, 1/2}}]}], path["c.cone"],
-  head2["0 1 0"] <> "C 2\n0.5 0 0 0 0 0\n0 0 1 0 0 1\n0.5 0 0 0 0 0\n", "docs/FORMAT.md: coupled channels"];
+  head2["0 0 1"] <> "C 2\n0.5 0 0 0 0 0\n0 0 1 0 0 1\n0.5 0 0 0 0 0\n", "docs/FORMAT.md: coupled channels"];
 
 (* ---- rows of numbers, names, several objectives ---------------------------------------------------------- *)
 
 writes[SconeWrite[path["names.cone"], {alpha, beta, gamma}, gamma + 5/2, {SconeLinear[1 - alpha + gamma/2], SconeDisc[2, I + (1 - I) beta]}],
   path["names.cone"],
-  "scone-cone-problem 2\nn 3\nobjective 0 0 1 2.5\n# The unknowns, in the order of the columns: y1 = alpha, y2 = beta, y3 = gamma\nL 1 -1 0 0.5\nD 2 0 1 0 0 1 -1 0 0\n",
+  "scone-cone-problem 3\nn 3\nobjective 2.5 0 0 1\n# The unknowns, in the order of the columns: y1 = alpha, y2 = beta, y3 = gamma\nL 1 -1 0 0.5\nD 2 0 1 0 0 1 -1 0 0\n",
   "names in a comment, a complex constant"];
 writes[SconeWrite[path["indexed.cone"], {g[1], g[2]}, g[2], {SconeUnitarity[g[1] + I g[2]]}], path["indexed.cone"],
-  "scone-cone-problem 2\nn 2\nobjective 0 1 0\n# The unknowns, in the order of the columns: y1 = g[1], y2 = g[2]\nU 1 0 0 1\n",
+  "scone-cone-problem 3\nn 2\nobjective 0 0 1\n# The unknowns, in the order of the columns: y1 = g[1], y2 = g[2]\nU 1 0 0 1\n",
   "unknowns such as g[1]"];
 writes[SconeWrite[path["many.cone"], Table[x[k], {k, 30}], x[1], {SconeLinear[1 - Sum[x[k], {k, 30}]]}], path["many.cone"],
-  "scone-cone-problem 2\nn 30\nobjective 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n# The unknowns, in the order of the columns: y1 = x[1], y2 = x[2], y3 = x[3], y4 = x[4], y5 = x[5],\n# y6 = x[6], y7 = x[7], y8 = x[8], y9 = x[9], y10 = x[10], y11 = x[11], y12 = x[12], y13 = x[13],\n# y14 = x[14], y15 = x[15], y16 = x[16], y17 = x[17], y18 = x[18], y19 = x[19], y20 = x[20],\n# y21 = x[21], y22 = x[22], y23 = x[23], y24 = x[24], y25 = x[25], y26 = x[26], y27 = x[27],\n# y28 = x[28], y29 = x[29], y30 = x[30]\nL 1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1\n",
+  "scone-cone-problem 3\nn 30\nobjective 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n# The unknowns, in the order of the columns: y1 = x[1], y2 = x[2], y3 = x[3], y4 = x[4], y5 = x[5],\n# y6 = x[6], y7 = x[7], y8 = x[8], y9 = x[9], y10 = x[10], y11 = x[11], y12 = x[12], y13 = x[13],\n# y14 = x[14], y15 = x[15], y16 = x[16], y17 = x[17], y18 = x[18], y19 = x[19], y20 = x[20],\n# y21 = x[21], y22 = x[22], y23 = x[23], y24 = x[24], y25 = x[25], y26 = x[26], y27 = x[27],\n# y28 = x[28], y29 = x[29], y30 = x[30]\nL 1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1\n",
   "thirty names in comments of a hundred characters"];
 writes[SconeWrite[path["affine.cone"], {y1, y2}, SconeAffine[0, {1, 1}], {SconeLinear[SconeAffine[3, {-1, -2}]],
     SconeSymmetric[{{SconeAffine[1, {0, 0}]}, {SconeAffine[0, {1, 0}], 1 + y2}}]}], path["affine.cone"],
-  head2["1 1 0"] <> "L 3 -1 -2\nP 2\n1 0 0\n0 1 0\n1 0 1\n", "SconeAffine, rows of numbers"];
+  head2["0 1 1"] <> "L 3 -1 -2\nP 2\n1 0 0\n0 1 0\n1 0 1\n", "SconeAffine, rows of numbers"];
 writes[SconeWrite[path["hfull.cone"], {y1, y2}, y1, {SconeHermitian[{{2, 1 - I y1 + 2 y2}, {1 + I y1 + 2 y2, 3 + y2}}]}], path["hfull.cone"],
-  head2["1 0 0"] <> "H 2\n2 0 0 0 0 0\n1 0 0 1 2 0\n3 0 0 0 1 0\n", "a Hermitian matrix in full"];
+  head2["0 1 0"] <> "H 2\n2 0 0 0 0 0\n1 0 0 1 2 0\n3 0 0 0 1 0\n", "a Hermitian matrix in full"];
 writes[SconeObjectives[path["objectives.txt"], {y1, y2}, {y1 + y2, "second" -> y2 + 1/2, y1 - y2}], path["objectives.txt"],
-  "1 1 0\nsecond: 0 1 0.5\n1 -1 0\n", "several objectives: the file of --objectives"];
+  "scone-objectives 3\n0 1 1\nsecond: 0.5 0 1\n0 1 -1\n", "several objectives: the file of --objectives"];
 
 (* ---- numbers ---------------------------------------------------------------------------------------------- *)
 
@@ -217,12 +217,12 @@ Module[{r, said},
 (* what is said once *)
 Module[{r, said, f = path["machine.cone"]},
   {r, said} = withMessages[SconeWrite[f, {y1, y2}, 1.5 y1, {SconeDisc[1, y1 + 1. I y2]}]];
-  case[r === f && fileText[f] === head2["1.5 0 0"] <> "D 1 0 0 1 0 0 1\n" && StringCount[said, "SconeWrite::machine"] == 1
+  case[r === f && fileText[f] === head2["0 1.5 0"] <> "D 1 0 0 1 0 0 1\n" && StringCount[said, "SconeWrite::machine"] == 1
       && StringContainsQ[said, "2 of the numbers given were machine numbers"] && StringContainsQ[said, "the first in the objective"],
     "machine numbers are written, and said once", StringTake[StringReplace[said, "\n" -> " "], UpTo[70]]]];
 Module[{r, said, f = path["rounded.cone"]},
   {r, said} = withMessages[SconeWrite[f, {y1}, y1, {SconeLinear[1/3 - y1/7]}, "Digits" -> 12]];
-  case[r === f && fileText[f] === "scone-cone-problem 2\nn 1\nobjective 1 0\nL 0.333333333333 -0.142857142857\n" && StringCount[said, "SconeWrite::rounded"] == 1
+  case[r === f && fileText[f] === "scone-cone-problem 3\nn 1\nobjective 0 1\nL 0.333333333333 -0.142857142857\n" && StringCount[said, "SconeWrite::rounded"] == 1
       && StringContainsQ[said, "2 of the numbers"] && StringContainsQ[said, "constraint 1 (SconeLinear)"],
     "rounded numbers are said once", StringTake[StringReplace[said, "\n" -> " "], UpTo[70]]]];
 
@@ -290,7 +290,7 @@ Module[{f = path["earlier.cone"], before, r, said},
   SconeWrite[f, {y1}, y1, {SconeLinear[1 - y1]}];
   before = fileText[f];
   {r, said} = withMessages[SconeWrite[f, {y1}, y1, {SconeLinear[1/3 - y1]}]];
-  case[r === $Failed && StringContainsQ[said, "SconeWrite::digits"] && fileText[f] === before && before === "scone-cone-problem 2\nn 1\nobjective 1 0\nL 1 -1\n",
+  case[r === $Failed && StringContainsQ[said, "SconeWrite::digits"] && fileText[f] === before && before === "scone-cone-problem 3\nn 1\nobjective 0 1\nL 1 -1\n",
     "after an error of use the file of an earlier run stays", "the call returns $Failed, and the file has the text of the earlier call"]];
 
 (* ---- the scripts of examples/06_write_your_own, where that folder is next to this file --------------------- *)

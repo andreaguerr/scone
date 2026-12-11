@@ -476,19 +476,26 @@ def main():
         k = bisect.bisect_right(starts, here) - 1
         return k >= 0 and here <= boundary[k][1]
 
-    # ---- header: lines 1, 2 and 3, nothing before or between them
+    # ---- header: lines 1, 2 and 3, nothing before or between them.  Version 3 alone, whose objective line has the
+    # constant first; a file of version 1 or 2 (the constant last) is refused with both edits that update it.
     if not lines[0].startswith(b"scone-cone-problem "):
-        stop(path, 1, 'not a scone cone problem: line 1 must be "scone-cone-problem 2"; comments, lines that begin with #, can stand after the '
-                      "three header lines")
-    version = count_of(path, 1, lines[0][19:], 1, 2, "unknown version of the cone format (this program reads versions 1 and 2)")
+        stop(path, 1, 'not a scone cone problem: line 1 must be "scone-cone-problem 3" (the objective line is then objective <constant> <v_1> ... '
+                      "<v_n>); comments, lines that begin with #, can stand after the three header lines")
+    old = COUNT.fullmatch(lines[0][19:])
+    if old and 1 <= int(old.group(1)) <= 2:
+        stop(path, 1, f"this file is in version {int(old.group(1))} of the cone format, whose objective line ends with its constant; this program "
+                      "reads version 3, where the constant comes first: objective <constant> <v_1> ... <v_n>. To update the file, write 3 on line 1 "
+                      "and move the last number of line 3 to its front: both, or the file states another problem.")
+    count_of(path, 1, lines[0][19:], 3, 3, "unknown version of the cone format (this program reads version 3)")
     if len(lines) < 2 or not lines[1].startswith(b"n "):
         stop(path, 2, "expected: n <number of variables>")
     n = count_of(path, 2, lines[1][2:], 1, 2**31 - 3, "bad number of variables")
     if len(lines) < 3 or not lines[2].startswith(b"objective "):
-        stop(path, 3, "expected: objective v_1 ... v_n constant")
+        stop(path, 3, "expected: objective <constant> <v_1> ... <v_n>")
     if len(lines[2]) - 10 < 2 * n + 1:
         stop(path, 3, "the objective needs n + 1 numbers: " + malformed_text(lines[2][10:], n + 1))
     obj = [ball(t) for t in tokens(path, 3, lines[2][10:], n + 1, "the objective needs n + 1 numbers: ")]
+    obj = obj[1:] + obj[:1]   # the constant, the first number of the file, last (obj[n]), as the solver holds it
     # A y of another length cannot be evaluated.  The records are read all the same, without a y: an
     # error of the file comes before this one, as it does for the solver.
     misfit = next(((p, len(y)) for p, y, _ in ys if len(y) != n), None)
@@ -542,8 +549,6 @@ def main():
         kind = line[:1].decode("latin-1")
         if len(line) < 2 or line[1:2] != b" " or kind not in "UDLEQPHC":
             stop(path, here, "a record starts with one of U D L E Q P H C followed by a space")
-        if kind not in "UL" and version < 2:
-            stop(path, here, "this record needs 'scone-cone-problem 2' on the first line")
         rest = line[2:]
         if kind == "U":
             tok = tokens(path, here, rest, 2 * n)

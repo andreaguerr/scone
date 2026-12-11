@@ -126,16 +126,69 @@ inline bool same_directory(const std::string& a, const std::string& b) {
   };
   return plain(a) == plain(b);
 }
+// Line 1 of an --objectives file, the first line of the list, with nothing before it (not even a comment), as line 1 of
+// a cone file: "scone-objectives 3" begins a list for a cone problem (--cone), whose objectives are written as line 3 of
+// the cone file, the constant first; "scone-matrix-objectives 1" a list for a matrix file (--pmp).  The word, a blank,
+// then the number, with blanks or tabs around it; `line` without the CR of a CR LF.  A line that begins with one of the
+// two words and a blank is the first line of a list, `unknown` when its number is not the one read here.  A line that
+// holds a colon is never a first line (`none`): it is an objective with a label, as scone 0.1 read the label
+// "scone-objectives 3" of `scone-objectives 3: 3 4 0`, and a list of 0.1 must get the words for a list of 0.1.
+// read_objectives (src/main.cpp) and objective_labels judge line 1 by this function and list_word alone.
+enum class ListHead { none, cone, matrix, unknown };
+inline ListHead list_head(const std::string& line) {
+  if (line.find(':') != std::string::npos) return ListHead::none;
+  auto number_is = [&](size_t from, long want) {   // the rest of the line, as cone::parse_count reads the number of line 1
+    size_t a = from, b = line.size();
+    while (a < b && (line[a] == ' ' || line[a] == '\t')) ++a;
+    while (b > a && (line[b - 1] == ' ' || line[b - 1] == '\t')) --b;
+    if (a == b || b - a > 18) return false;   // 18 digits fit in a long
+    long v = 0;
+    for (size_t k = a; k < b; ++k) {
+      if (line[k] < '0' || line[k] > '9') return false;
+      v = 10 * v + (line[k] - '0');
+    }
+    return v == want;
+  };
+  if (line.compare(0, 17, "scone-objectives ") == 0) return number_is(17, 3) ? ListHead::cone : ListHead::unknown;
+  if (line.compare(0, 24, "scone-matrix-objectives ") == 0) return number_is(24, 1) ? ListHead::matrix : ListHead::unknown;
+  return ListHead::none;
+}
+
+// A line 1 that is no first line (list_head none) but is meant as one, misspelled: after an optional UTF-8 byte order
+// mark and blanks it is not a comment, it holds no colon, and it names one of the two words ("scone-objectives\t3", a
+// byte order mark before "scone-objectives 3").  `cone` or `matrix` by the word; `none` for any other line.  No list of
+// scone 0.1 has such a line 1: 0.1 reads a line without a colon that is not blank or a comment as numbers alone, and
+// refuses the word ("'scone-objectives' is not a number").
+inline ListHead list_word(const std::string& line) {
+  if (line.find(':') != std::string::npos) return ListHead::none;
+  size_t a = line.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0;
+  while (a < line.size() && (line[a] == ' ' || line[a] == '\t')) ++a;
+  if (a < line.size() && line[a] == '#') return ListHead::none;
+  if (line.find("scone-matrix-objectives", a) != std::string::npos) return ListHead::matrix;
+  if (line.find("scone-objectives", a) != std::string::npos) return ListHead::cone;
+  return ListHead::none;
+}
+
 // The labels of an --objectives file, by the rules of read_objectives (src/main.cpp), which this must follow.
-// Silent; it stops at the first line that read_objectives refuses, so that no folder outside DIR is touched.
+// Silent; it stops at the first line whose label read_objectives refuses, or that holds a control character, so that no
+// folder outside DIR is touched.  Line 1 names no objective when it is the first line of a list (list_head), of either
+// kind, or a first line misspelled (list_word): this pass does not know the kind of the problem file, and
+// read_objectives refuses the wrong kind, and a misspelled line, at line 1.  A first line on a later line (after a
+// comment or a blank line, which read_objectives refuses at line 1 as well) names no objective either.  Any other line
+// 1, which read_objectives refuses too (a list without its first line, as scone 0.1 wrote them), is read here as a line
+// of objectives, as scone 0.1 read it: the folders of the labels of such a list are emptied as well (a run that ends
+// early must not leave the words of an earlier run).
 inline std::vector<std::string> objective_labels(const std::string& path) {
   std::vector<std::string> labels;
   std::ifstream f(path);
   std::string line;
-  while (f && std::getline(f, line)) {
+  for (long ln = 1; f && std::getline(f, line); ++ln) {
     if (!line.empty() && line.back() == '\r') line.pop_back();
     for (const unsigned char ch : line)
       if ((ch < 0x20 && ch != '\t') || ch == 0x7f) return labels;
+    const ListHead head = list_head(line);
+    if (ln == 1 && (head != ListHead::none || list_word(line) != ListHead::none)) continue;
+    if (head == ListHead::cone || head == ListHead::matrix) continue;
     const size_t a = line.find_first_not_of(" \t");
     if (a == std::string::npos || line[a] == '#') continue;
     const size_t colon = line.find(':');

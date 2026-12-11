@@ -12,11 +12,12 @@ y1^2 <= 1 - (3/5)^2.
     python3 write_problem.py              # or: math -script write_problem.wl
     ../../build/scone --cone problem.cone --out out --threads 2
 
-Both scripts write `problem.cone`, the same seven lines byte for byte. Expected: the
-verdict "optimal to the requested tolerance, certified at high precision", a bound just
-below 0.8 and an upper bound just above it. `expected_output.txt` and `expected_out.txt`
-are the report and the file `out/out.txt` of one run, with every time replaced by the
-letter T.
+Both scripts write `problem.cone`, the same seven lines byte for byte; its line 3,
+`objective 0 1 0`, is the constant 0 and then the coefficients of y1 and y2. Expected:
+the result "optimal to the requested tolerance, certified at high precision", a bound
+just below 0.8 and an upper bound just above it, and the last line
+`verdict: optimal, certified`. `expected_output.txt` and `expected_out.txt` are the
+report and the file `out/out.txt` of one run, with every time replaced by the letter T.
 
 **One record of each kind.** `each_record.py` and `each_record.wl` write
 `each_record.cone`: ten unknowns and one record of each of the eight kinds of

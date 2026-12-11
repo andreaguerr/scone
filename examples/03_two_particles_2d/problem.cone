@@ -1,6 +1,6 @@
-scone-cone-problem 2
+scone-cone-problem 3
 n 45
-objective 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+objective 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 # Two-particle S-matrix bootstrap in two dimensions with a Z2 symmetry, after
 # "The S-matrix bootstrap IV: multiple amplitudes" (arXiv:1905.06905), at equal masses.
 #

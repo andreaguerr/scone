@@ -65,8 +65,8 @@
    one stood.  With "MachineNumbers" -> False a machine number stops the call instead.
 
    SEVERAL OBJECTIVES.  SconeObjectives[file, unknowns, {objective, "label" -> objective,
-   ...}] writes a file with one objective on each line, for the option --objectives of
-   scone.
+   ...}] writes a file for the option --objectives of scone: the line "scone-objectives 3",
+   then one objective on each line, written as line 3 of a problem file, the constant first.
 
    SconeNumber[x] gives the text with which a real number x is written.
 
@@ -87,7 +87,7 @@ SconeHermitian::usage = "SconeHermitian[m] says that the complex Hermitian matri
 SconeCoupled::usage = "SconeCoupled[m] says that the complex symmetric matrix m, whose entries are affine in the unknowns, has its largest singular value at most 1 (record C): the unitarity of coupled channels. m is the matrix in full, or its lower triangle.";
 SconeComment::usage = "SconeComment[\"text\"], in the list of constraints, is a comment: a line that begins with #, or several if the text has line ends.";
 SconeAffine::usage = "SconeAffine[c0, {p1, ..., pn}] stands for the affine function c0 + p1 y1 + ... + pn yn, given by its numbers. It can be used wherever a constraint takes an expression in the unknowns.";
-SconeObjectives::usage = "SconeObjectives[file, {y1, ..., yn}, {objective, \"label\" -> objective, ...}] writes a file of objectives, one on each line, for the option --objectives of scone. It takes the options of SconeWrite.";
+SconeObjectives::usage = "SconeObjectives[file, {y1, ..., yn}, {objective, \"label\" -> objective, ...}] writes a file of objectives for the option --objectives of scone: the line \"scone-objectives 3\", then one objective on each line, the constant first. It takes the options of SconeWrite.";
 SconeNumber::usage = "SconeNumber[x] gives the text with which SconeWrite writes the real number x. It takes the options of SconeWrite.";
 
 Begin["`Private`"];
@@ -332,7 +332,7 @@ SconeWrite[file_String, unknowns_List, objective_, constraints_List, opts : Opti
         checkOptions[Flatten[{opts}]];
         checkUnknowns[unknowns];
         {c, p} = affine[objective, n];
-        head = {"scone-cone-problem 2", "n " <> IntegerString[n], "objective " <> StringRiffle[Append[realOnly /@ p, realOnly[c]], " "]};
+        head = {"scone-cone-problem 3", "n " <> IntegerString[n], "objective " <> StringRiffle[Prepend[realOnly /@ p, realOnly[c]], " "]};   (* the constant first *)
         body = Table[
           $position = i;
           $where = "constraint " <> IntegerString[i] <> " (" <> ToString[Head[constraints[[i]]]] <> ")";
@@ -363,9 +363,9 @@ SconeObjectives[file_String, unknowns_List, objectives_List, opts : OptionsPatte
           AppendTo[taken, ToLowerCase[name]];
           $where = "objective " <> IntegerString[i];
           {c, p} = affine[expr, n];
-          If[label === None, "", label <> ": "] <> StringRiffle[Append[realOnly /@ p, realOnly[c]], " "],
+          If[label === None, "", label <> ": "] <> StringRiffle[Prepend[realOnly /@ p, realOnly[c]], " "],   (* as line 3: the constant first *)
           {i, Length[objectives]}];
-        writeLines[file, lines];
+        writeLines[file, Prepend[lines, "scone-objectives 3"]];
         say[];
         file]],
     sconeTag];

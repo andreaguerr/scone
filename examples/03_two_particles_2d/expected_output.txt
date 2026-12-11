@@ -1,4 +1,4 @@
-scone 0.1.1: problem.cone
+scone 0.2.0: problem.cone
   threads 2; --prec 768 bits: the precision of the data and of the final checks (and of Gram-Schmidt, if it computes the change of variables)
   native cone problem; metric from all constraint rows, in the units of the file
   5 equalities eliminated 5 of the 45 variables
@@ -13,49 +13,49 @@ scone 0.1.1: problem.cone
 [dd] centring:   3   1.04e+01   1.07e-01   1.01e+00  [1.2e-01, 9.7e-01]  0.749  0.408  3.32e+01    T s
 [dd] centring:   4   9.03e+00   2.67e-02   5.97e-01  [1.2e-01, 1.0e+00]  1.000  0.581  9.15e+01    T s
 [dd] centring:   5   7.70e+00   0.00e+00   2.50e-01  [2.6e-01, 1.2e+00]  1.000  0.537  2.29e+02    T s
-[dd] centring:   6   7.14e+00   2.52e-29   1.16e-01  [2.9e-01, 1.1e+00]  1.000  0.628  5.49e+02    T s
+[dd] centring:   6   7.14e+00   1.26e-29   1.16e-01  [2.9e-01, 1.1e+00]  1.000  0.628  5.49e+02    T s
 [dd] centring:   7   7.70e+00   0.00e+00   4.31e-02  [2.6e-01, 1.1e+00]  1.000  0.530  1.22e+03    T s
-[dd] centring:   8   7.02e+00   6.31e-29   2.03e-02  [2.9e-01, 1.1e+00]  1.000  0.632  3.00e+03    T s
+[dd] centring:   8   7.02e+00   5.68e-29   2.03e-02  [2.9e-01, 1.1e+00]  1.000  0.632  3.00e+03    T s
 [dd] centring:   9   7.58e+00   0.00e+00   7.46e-03  [2.6e-01, 1.1e+00]  1.000  0.533  6.70e+03    T s
-[dd] centring:  10   6.88e+00   6.06e-28   3.48e-03  [2.9e-01, 1.1e+00]  1.000  0.637  1.65e+04    T s
+[dd] centring:  10   6.88e+00   5.05e-28   3.48e-03  [2.9e-01, 1.1e+00]  1.000  0.637  1.65e+04    T s
 [dd] centring:  11   7.37e+00   0.00e+00   1.26e-03  [2.6e-01, 1.2e+00]  1.000  0.544  3.70e+04    T s
 [dd] centring:  12   6.53e+00   2.83e-27   5.75e-04  [2.9e-01, 1.1e+00]  1.000  0.664  9.10e+04    T s
 [dd] centring:  13   6.54e+00   0.00e+00   1.94e-04  [2.5e-01, 1.2e+00]  1.000  0.606  2.00e+05    T s
-[dd] centring:  14   4.40e+00   1.29e-26   7.62e-05  [2.7e-01, 1.2e+00]  1.000  0.971  4.63e+05    T s
+[dd] centring:  14   4.40e+00   8.89e-27   7.62e-05  [2.7e-01, 1.2e+00]  1.000  0.971  4.63e+05    T s
 [dd] centring:  15   1.38e+00   0.00e+00   2.22e-06  [2.1e-01, 1.4e+00]  1.000  1.000  8.21e+05    T s
-[dd] centring:  16   2.61e-01   1.94e-26   4.89e-30  [8.6e-01, 1.2e+00]  1.000  1.000  9.90e+05    T s
-[dd] centring:  17   5.14e-04   0.00e+00   1.25e-30  [1.0e+00, 1.0e+00]  1.000  1.000  9.61e+05    T s
+[dd] centring:  16   2.61e-01   2.91e-26   4.22e-30  [8.6e-01, 1.2e+00]  1.000  1.000  9.90e+05    T s
+[dd] centring:  17   5.14e-04   0.00e+00   1.04e-30  [1.0e+00, 1.0e+00]  1.000  1.000  9.61e+05    T s
 [dd]  it      mu           c.x                   b.y          cert.gap     rho    A^Tx+b  c+Ay-s   step-y step-x    time
-[dd]   0   2.74e+00   4.4629129977752e+02   3.9745742930266e-02   1.0e+00   2.7e-30   1.3e-30  0.0e+00   0.000  0.000     T s
-[dd]   1   1.41e-01   2.3375158508773e+01   3.3138507883373e-01   9.7e-01   7.0e-29   2.8e-31  3.2e-26   1.000  0.948     T s
-[dd]   2   3.48e-02   9.2443967456497e+00   3.5736422719786e+00   4.4e-01   7.5e-28   1.7e-31  1.7e-26   0.794  0.828     T s
-[dd]   3   9.09e-03   5.9435929734597e+00   4.4627165501195e+00   1.4e-01   1.2e-26   1.5e-30  1.6e-26   0.793  0.918     T s
-[dd]   4   1.02e-03   4.9537402284316e+00   4.7876204188027e+00   1.7e-02   7.8e-26   3.5e-30  1.6e-26   0.939  0.883     T s
-[dd]   5   8.52e-05   4.8475332167529e+00   4.8336540250714e+00   1.4e-03   2.3e-24   8.0e-30  1.9e-26   0.850  0.983     T s
-[dd]   6   4.63e-06   4.8396994627542e+00   4.8389451859104e+00   7.8e-05   8.6e-24   4.9e-30  1.3e-26   0.961  0.948     T s
-[dd]   7   3.24e-07   4.8392177612790e+00   4.8391650519924e+00   5.4e-06   2.0e-22   1.7e-29  1.9e-26   0.863  0.965     T s
-[dd]   8   5.46e-08   4.8391945576996e+00   4.8391856629794e+00   9.2e-07   2.1e-21   4.3e-29  1.6e-26   0.802  0.868     T s
-[dd]   9   9.03e-09   4.8391917861262e+00   4.8391903155766e+00   1.5e-07   9.9e-22   4.4e-29  1.3e-26   0.929  0.787     T s
-[dd]  10   8.95e-10   4.8391907415066e+00   4.8391905957893e+00   1.5e-08   7.5e-23   1.6e-28  1.6e-26   0.779  0.975     T s
-[dd]  11   1.69e-10   4.8391906877651e+00   4.8391906602337e+00   2.8e-09   1.1e-22   8.5e-28  1.6e-26   0.782  0.855     T s
-[dd]  12   2.33e-11   4.8391906801877e+00   4.8391906763973e+00   3.9e-10   1.7e-20   2.4e-25  1.9e-26   0.960  0.900     T s
-[dd]  13   4.31e-12   4.8391906778188e+00   4.8391906771176e+00   7.2e-11   1.5e-20   8.3e-26  1.3e-26   0.808  0.832     T s
-[dd]  14   2.55e-13   4.8391906773148e+00   4.8391906772733e+00   4.3e-12   1.6e-20   1.1e-24  2.1e-26   0.984  0.980     T s
-[dd]  15   2.13e-14   4.8391906772834e+00   4.8391906772799e+00   3.6e-13   4.9e-20   9.4e-25  2.6e-26   0.890  0.923     T s
+[dd]   0   2.74e+00   4.4629129977752e+02   3.9745742930266e-02   1.0e+00   6.0e-30   1.0e-30  0.0e+00   0.000  0.000     T s
+[dd]   1   1.41e-01   2.3375158508773e+01   3.3138507883373e-01   9.7e-01   9.6e-29   3.1e-31  2.9e-26   1.000  0.948     T s
+[dd]   2   3.48e-02   9.2443967456497e+00   3.5736422719786e+00   4.4e-01   6.7e-28   2.7e-31  1.6e-26   0.794  0.828     T s
+[dd]   3   9.09e-03   5.9435929734597e+00   4.4627165501195e+00   1.4e-01   3.6e-27   5.6e-31  2.1e-26   0.793  0.918     T s
+[dd]   4   1.02e-03   4.9537402284316e+00   4.7876204188027e+00   1.7e-02   6.6e-26   1.4e-30  2.2e-26   0.939  0.883     T s
+[dd]   5   8.52e-05   4.8475332167529e+00   4.8336540250714e+00   1.4e-03   2.0e-24   8.3e-30  1.5e-26   0.850  0.983     T s
+[dd]   6   4.63e-06   4.8396994627542e+00   4.8389451859104e+00   7.8e-05   3.2e-25   3.3e-30  2.1e-26   0.961  0.948     T s
+[dd]   7   3.24e-07   4.8392177612790e+00   4.8391650519924e+00   5.4e-06   1.6e-22   1.8e-29  1.3e-26   0.863  0.965     T s
+[dd]   8   5.46e-08   4.8391945576996e+00   4.8391856629794e+00   9.2e-07   8.0e-22   4.9e-29  2.9e-26   0.802  0.868     T s
+[dd]   9   9.03e-09   4.8391917861262e+00   4.8391903155766e+00   1.5e-07   3.7e-22   1.3e-28  2.3e-26   0.929  0.787     T s
+[dd]  10   8.95e-10   4.8391907415066e+00   4.8391905957893e+00   1.5e-08   4.9e-23   7.3e-29  1.6e-26   0.779  0.975     T s
+[dd]  11   1.69e-10   4.8391906877651e+00   4.8391906602337e+00   2.8e-09   1.2e-22   3.8e-27  1.6e-26   0.782  0.855     T s
+[dd]  12   2.33e-11   4.8391906801877e+00   4.8391906763973e+00   3.9e-10   7.4e-21   1.2e-25  2.2e-26   0.960  0.900     T s
+[dd]  13   4.31e-12   4.8391906778188e+00   4.8391906771176e+00   7.2e-11   1.0e-20   4.8e-26  1.9e-26   0.808  0.832     T s
+[dd]  14   2.55e-13   4.8391906773148e+00   4.8391906772733e+00   4.3e-12   1.1e-20   1.4e-25  1.6e-26   0.984  0.980     T s
+[dd]  15   2.13e-14   4.8391906772834e+00   4.8391906772799e+00   3.6e-13   8.4e-20   2.4e-24  1.3e-26   0.890  0.923     T s
 [dd] centred on the path at mu = 2.740e+00 in 17 Newton iterations
 [dd] path following: target reached after 15 iterations; stage time T s (path: scaling T, Schur T, Cholesky T, rest T)
 [dd]   the last iterations factorised through QR (Schur complement too ill-conditioned for Cholesky)
 [dd]   8 factorisations through QR in T s, all by the Gram-Schmidt loop (the fast routine is asked from 64 unknowns and 4 rows for each: here 166 rows, 40 unknowns)
 result: optimal to the requested tolerance, certified at high precision: no point that satisfies the constraints has an objective above the upper bound (see below)
-  bound: b.y                         = 4.839190677279899184321675581815678957259e+00
-  upper bound on the optimum         = 4.839190677283373455601193892013484455164e+00
-  relative gap 3.590e-13  (in units of the objective: 3.47e-12 the complementarity xh.s of the certifying multipliers, 4.88e-16 for eta
+  bound: b.y                         = 4.839190677279899184321675691879588227568e+00
+  upper bound on the optimum         = 4.839190677283374401531934900472521022361e+00
+  relative gap 3.591e-13  (in units of the objective: 3.47e-12 the complementarity xh.s of the certifying multipliers, 1.43e-15 for eta
     and for rounding)
-  certificate at 768 bits: eta = 1.40e-04 (limit 0.5), lam = 1.06e-20, sigma = 1.00e+00, |e| = 1.49e-24, 0 correction solves (T s)
+  certificate at 768 bits: eta = 4.13e-04 (limit 0.5), lam = 1.06e-20, sigma = 1.00e+00, |e| = 4.39e-24, 0 correction solves (T s)
     What is proved.  y satisfies every constraint of the file (the check below).  Multipliers xh inside the cone are
     exhibited: the smallest eigenvalue of every one of them is at least lam (in the units in which the constraints stood before the solver
     brought them to unit size).
-    They miss their equation A^T xh + b = 0 by e, with |e| as above: 1.49e-24 as evaluated from the rows at 768 bits,
+    They miss their equation A^T xh + b = 0 by e, with |e| as above: 4.39e-24 as evaluated from the rows at 768 bits,
     plus 1.08e-227 for the rounding of that evaluation, 9.48e-78 for what the rows that the solver holds can differ
     from the rows of the file, and 2.77e-230 for what the objective vector that it holds can differ from that of the
     file.  sigma is a lower bound on the smallest singular value of the constraint rows
@@ -76,3 +76,4 @@ result: optimal to the requested tolerance, certified at high precision: no poin
   wrote out/out.txt and y.txt
 
 time: read T + precondition T + 1 objective(s) T = T s
+verdict: optimal, certified

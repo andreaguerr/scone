@@ -1,6 +1,6 @@
-scone-cone-problem 2
+scone-cone-problem 3
 n 4
-objective 0 0 0 1 0
+objective 0 0 0 0 1
 # A problem with four unknowns y1, y2, y3, y4, written by hand.  Line 3 says: maximise y4.
 #
 # Record U, unitarity.  With the amplitude T = y1 + i y2, the S-matrix element S = 1 + i T

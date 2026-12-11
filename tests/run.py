@@ -49,7 +49,11 @@ variable SCONE_CHECK_PYTHON, or with this one if it can import flint; otherwise 
 skipped, and the summary says so.
 
 The groups after the first print a label in front of the names of their cases: "checker" (tools/check_cone.py on
-a problem and a y), "scales" (the route of the change of variables and the scales of a file), "signs and options"
+a problem and a y), "format" (the cone format of scone 0.2.0, version 3 alone: files written by hand with their exact
+optima, lists of objectives on them, and the files and lists that are refused at their line 1), "paper" (the files and
+the commands of the paper's Appendix A, as printed: its example and its command for SDPB's input, in a folder of their
+own), "scales" (the route of
+the change of variables and the scales of a file), "signs and options"
 (signs of small matrices, the command line, files of objectives, developer settings), "pairs" (two opposite
 inequalities are an equality), "routes", "reader" (the reader, the final check, the precision ladder, the checker
 next to the solver), "centring" (a centring that cannot succeed, the fallback start), "stopping rule" (the gap
@@ -102,8 +106,36 @@ OUT = os.path.join(ROOT, "build", "tests")
 TEST_ARGS = shlex.split(os.environ.get("SCONE_TEST_ARGS", ""))
 
 S2 = math.sqrt(2.0)
-HEAD2 = "scone-cone-problem 2\nn 2\nobjective 1 -1 0\n"
+HEAD2 = "scone-cone-problem 3\nn 2\nobjective 0 1 -1\n"
 BOX3 = "D 3 0 0 1 0 0 1\n"   # |y1 + i y2| <= 3, to keep the toy problems bounded
+
+# ---- the cone format: version 3 alone (scone 0.2.0) ----
+# Line 1 of every cone text of these tests is "scone-cone-problem 3", and line 3 "objective <constant> <v_1> ... <v_n>":
+# the constant first, as every record writes its constants.  Versions 1 and 2, whose objective line ends with its
+# constant, are refused at line 1 with message O, and a file whose line 1 is not "scone-cone-problem" and a number with
+# message N.  The texts that test this keep such a line 1 on purpose: write() lets them through by their names
+# (CONE_TEXTS_AS_WRITTEN, below DISC), and the last case of the suite fails on any other cone text whose line 1 is not
+# that of version 3, so that no text is left behind on version 1 or 2, where a case that reads only the exit status
+# would pass without testing anything.
+MESSAGE_O = ("line 1: this file is in version %d of the cone format, whose objective line ends with its constant; this program reads version 3, "
+             "where the constant comes first: objective <constant> <v_1> ... <v_n>. To update the file, write 3 on line 1 and move the last number of "
+             "line 3 to its front: both, or the file states another problem.")
+MESSAGE_N = ('line 1: not a scone cone problem: line 1 must be "scone-cone-problem 3" (the objective line is then objective <constant> <v_1> ... <v_n>); '
+             "comments, lines that begin with #, can stand after the three header lines")
+# The first line of a file of --objectives: for a cone problem (--cone), whose objectives are written as line 3 is,
+# constant first; for a matrix file (--pmp), whose lines have one number for each variable of the file, in its order.
+# Each kind of list is refused at line 1 with the other kind of file, and so is a list without its first line.
+CONE_LIST = "scone-objectives 3\n"
+PMP_LIST = "scone-matrix-objectives 1\n"
+
+
+def replaced(text, old, new):
+    """text.replace(old, new), where old must be in text.  str.replace returns the text unchanged, without a word, where
+    old is not in it, and the case would then test the base text instead of its variant (a pattern written for the
+    version-2 form of a cone text, for one)."""
+    if old not in text:
+        raise ValueError("tests/run.py: %r is not in the text %r" % (old, text[:80]))
+    return text.replace(old, new)
 
 
 def many_rows_problem(n=40, rows=1300):
@@ -115,7 +147,7 @@ def many_rows_problem(n=40, rows=1300):
     With other numbers: n unknowns (n even, at most 190 so that no row can become active), n / 2 discs and
     `rows` linear rows; the optimum is (n / 2) sqrt 2."""
     rng = random.Random(20261129)
-    lines = ["scone-cone-problem 2", "n %d" % n, "objective " + " ".join(["1"] * n) + " 0"]
+    lines = ["scone-cone-problem 3", "n %d" % n, "objective 0 " + " ".join(["1"] * n)]
     for k in range(n // 2):
         s = ["0 0"] * n
         s[2 * k], s[2 * k + 1] = "1 0", "0 1"
@@ -131,65 +163,65 @@ MANY_ROWS = many_rows_problem()
 TOYS = [
     ("disc_shifted", 0.8,
      # max y1 on the disc |(y1 + i y2) - 0.3| <= 0.5
-     "scone-cone-problem 2\nn 2\nobjective 1 0 0\n"
+     "scone-cone-problem 3\nn 2\nobjective 0 1 0\n"
      "D 0.5 -0.3 0 1 0 0 1\n"),
     ("disc_direction", S2,
      # max y1 + y2 on the unit disc
-     "scone-cone-problem 2\nn 2\nobjective 1 1 0\n"
+     "scone-cone-problem 3\nn 2\nobjective 0 1 1\n"
      "D 1 0 0 1 0 0 1\n"),
     ("unitarity_elastic", 2.0,
      # |1 + i g.y| <= 1 with g = (1, i): g.y = y1 + i y2, max Im(g.y) = max y2 = 2
-     "scone-cone-problem 2\nn 2\nobjective 0 1 0\n"
+     "scone-cone-problem 3\nn 2\nobjective 0 0 1\n"
      "U 1 0 0 1\n"),
     ("unitarity_as_disc", 2.0,
      # the same constraint written as a disc: |1 + i (y1 + i y2)| = |(1 - y2) + i y1| <= 1
-     "scone-cone-problem 2\nn 2\nobjective 0 1 0\n"
+     "scone-cone-problem 3\nn 2\nobjective 0 0 1\n"
      "D 1 1 0 0 1 -1 0\n"),
     ("second_order_cone", 0.5,
      # 1 - y1 >= |y1 + i y2|, max y1
-     "scone-cone-problem 2\nn 2\nobjective 1 0 0\n"
+     "scone-cone-problem 3\nn 2\nobjective 0 1 0\n"
      "Q 1 -1 0 0 0 1 0 0 1\n"),
     ("second_order_cone_slanted", 1.0 / 3.0 + 0.0,
      # 1 - y1 - y2 >= |y1 + i y2| and y2 >= 1/3, max y1: at y2 = 1/3, 2/3 - y1 >= sqrt(y1^2 + 1/9), y1 <= 1/4 (EXACT)
      None),
     ("symmetric_3x3", 1.0 / S2,
      # [[1, y, 0], [y, 1, y], [0, y, 1]] >= 0: eigenvalues 1, 1 +- sqrt(2) y
-     "scone-cone-problem 2\nn 1\nobjective 1 0\n"
+     "scone-cone-problem 3\nn 1\nobjective 0 1\n"
      "P 3\n1 0\n0 1\n1 0\n0 0\n0 1\n1 0\n"),
     ("hermitian_2x2", S2,
      # [[1, w], [conj w, 1]] >= 0 with w = y1 + i y2  <=>  |w| <= 1; max y1 + y2
-     "scone-cone-problem 2\nn 2\nobjective 1 1 0\n"
+     "scone-cone-problem 3\nn 2\nobjective 0 1 1\n"
      "H 2\n1 0 0 0 0 0\n0 0 1 0 0 1\n1 0 0 0 0 0\n"),
     ("hermitian_3x3", 1.0 / S2,
      # the 3x3 matrix above with purely imaginary off-diagonal entries i y: same eigenvalues
-     "scone-cone-problem 2\nn 1\nobjective 1 0\n"
+     "scone-cone-problem 3\nn 1\nobjective 0 1\n"
      "H 3\n1 0 0 0\n0 0 0 1\n1 0 0 0\n0 0 0 0\n0 0 0 1\n1 0 0 0\n"),
     ("coupled_2_imag", math.sqrt(3.0) / 2.0,
      # S = [[1/2, w], [w, 1/2]], w = y1 + i y2: singular values |1/2 +- w|; max y2 = sqrt(3)/2
-     "scone-cone-problem 2\nn 2\nobjective 0 1 0\n"
+     "scone-cone-problem 3\nn 2\nobjective 0 0 1\n"
      "C 2\n0.5 0 0 0 0 0\n0 0 1 0 0 1\n0.5 0 0 0 0 0\n"),
     ("coupled_2_real", 0.5,
      # the same S, max y1 = 1/2
-     "scone-cone-problem 2\nn 2\nobjective 1 0 0\n"
+     "scone-cone-problem 3\nn 2\nobjective 0 1 0\n"
      "C 2\n0.5 0 0 0 0 0\n0 0 1 0 0 1\n0.5 0 0 0 0 0\n"),
     ("coupled_1_is_disc", 0.8,
      # C 1 is a disc: |S| <= 1 with S = -0.2 + y1 + i y2, max y1 = 1.2 (EXACT)
      None),
     ("equality", 0.8,
      # unit disc, y2 = 0.6 imposed as an equality: max y1 = 0.8
-     "scone-cone-problem 2\nn 2\nobjective 1 0 0\n"
+     "scone-cone-problem 3\nn 2\nobjective 0 1 0\n"
      "D 1 0 0 1 0 0 1\nE -0.6 0 1\n"),
     ("equalities_dependent", 0.8,
      # three variables, y3 = y2, y2 = 0.6, and a third equality that follows from the two
-     "scone-cone-problem 2\nn 3\nobjective 1 0 0 0\n"
+     "scone-cone-problem 3\nn 3\nobjective 0 1 0 0\n"
      "D 1 0 0 1 0 0 0.5 0 0.5\nE 0 0 1 -1\nE -0.6 0 1 0\nE -1.2 0 1 1\n"),
     ("equality_in_objective", 1.4,
      # max y1 + y3 with y3 = y2 and y2 = 0.6 on the unit disc of (y1, y2): 0.8 + 0.6
-     "scone-cone-problem 2\nn 3\nobjective 1 0 1 0\n"
+     "scone-cone-problem 3\nn 3\nobjective 0 1 0 1\n"
      "D 1 0 0 1 0 0 1 0 0\nE 0 0 1 -1\nE -0.6 0 1 0\n"),
     ("linear_only", 3.0,
      # a small linear program: max y1 + y2 with 0 <= y1 <= 2 and 0 <= y2 <= 1
-     "scone-cone-problem 2\nn 2\nobjective 1 1 0\n"
+     "scone-cone-problem 3\nn 2\nobjective 0 1 1\n"
      "L 2 -1 0\nL 1 0 -1\nL 0 1 0\nL 0 0 1\n"),
     # An amplitude near threshold, S = 1 + i T with Re T = 1e-170 y1 and Im T = 1e-340 y2, as D, C 1 and Q: unitarity is
     # y1^2 <= 2 y2 to all the digits there are, so max y1 - y2 = 1/2 (a final check that formed 1 + tiny would lose the slack).
@@ -200,32 +232,32 @@ TOYS = [
     ("threshold_disc_tenths", 0.5, HEAD2 + "D 0.1 0.1 0 0 1e-171 -1e-341 0\n" + BOX3),
     ("threshold_coupled_2", 1.5 + S2,
      # an elastic channel of order one (|1 + i (y1 + i y2)| <= 1: y1 + y2 <= 1 + sqrt 2) next to one near threshold
-     "scone-cone-problem 2\nn 4\nobjective 1 1 1 -1 0\n"
+     "scone-cone-problem 3\nn 4\nobjective 0 1 1 1 -1\n"
      "C 2\n1 0 0 1 -1 0 0 0 0 0\n0 0 0 0 0 0 0 0 0 0\n1 0 0 0 0 0 0 1e-170 -1e-340 0\n"
      "D 3 0 0 0 0 0 0 1 0 0 1\n"),
     ("crlf_comments_blanks", 0.8,
-     "scone-cone-problem 2\r\nn 2\r\nobjective 1 0 0\r\n# the disc\r\n\r\nD 0.5 -0.3 0 1 0 0 1\r\n \t \r\n# a row that is not active\r\nL 5 -1\t0\r\n"),
+     "scone-cone-problem 3\r\nn 2\r\nobjective 0 1 0\r\n# the disc\r\n\r\nD 0.5 -0.3 0 1 0 0 1\r\n \t \r\n# a row that is not active\r\nL 5 -1\t0\r\n"),
 
     # ---- the elimination of the equalities ----
     # An equality that follows from the others.  Its rounding residue (1/3 is not a binary number) must not be taken
     # for a contradiction ("this equality contradicts the others").
     ("equality_redundant_thirds", math.sqrt(851.0) / 30.0,
      # y1 = 3 y2, 3 y2 = 7 y3, y1 = 7 y3 (the sum of the two), y3 = 0.1; max y4 on y2^2 + y4^2 <= 1
-     "scone-cone-problem 2\nn 4\nobjective 0 0 0 1 0\nD 1 0 0 0 0 1 0 0 0 0 1\n"
+     "scone-cone-problem 3\nn 4\nobjective 0 0 0 0 1\nD 1 0 0 0 0 1 0 0 0 0 1\n"
      "E 0 1 -3 0 0\nE 0 0 3 -7 0\nE 0 1 0 -7 0\nE -0.1 0 0 1 0\n",
      [], "line 7: this equality follows from the others"),
     ("equality_redundant_large_constant", 1.0,
      # 3 y1 = 1e40, 3 y1 + 3 y2 = 1e40 + 3, y2 = 1: the 3 that is left of 1e40 + 3 carries the rounding of 1e40 / 3
-     "scone-cone-problem 2\nn 4\nobjective 0 0 1 0 0\nD 1 0 0 0 0 0 0 1 0 0 1\n"
+     "scone-cone-problem 3\nn 4\nobjective 0 0 0 1 0\nD 1 0 0 0 0 0 0 1 0 0 1\n"
      "E -1" + "0" * 40 + " 3 0 0 0\nE -1" + "0" * 39 + "3 3 3 0 0\nE -1 0 1 0 0\n"),
     ("equality_residue_in_a_used_row", math.sqrt(851.0) / 30.0 + 1.0 / S2,
      # as the first, with the residue in an equality that is itself used later
-     "scone-cone-problem 2\nn 6\nobjective 0 0 0 1 0 1 0\nD 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0\nD 1 0 0 0 0 0 0 0 0 0 0 0 1 1 0\n"
+     "scone-cone-problem 3\nn 6\nobjective 0 0 0 0 1 0 1\nD 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0\nD 1 0 0 0 0 0 0 0 0 0 0 0 1 1 0\n"
      "E 0 1 -3 0 0 0 0\nE 0 0 3 -7 0 0 0\nE -0.7 0 0 7 0 0 0\nE 0 1 0 -7 0 1 -1\nE 0 0 0 0 0 1 -1\n"),
     # The residue of a redundant equality is no pivot: the second equality is the first plus 1e-40 (y2 - y3), the third
     # half their difference.
     ("equality_residue_is_no_pivot", 3.0 / 14.0 + math.sqrt(113.0) / 35.0 + 1.0 / math.sqrt(5.0),
-     "scone-cone-problem 2\nn 6\nobjective 3e-1 -2e-1 7e-1 5e-1 1e-1 2e-1 0\n"
+     "scone-cone-problem 3\nn 6\nobjective 0 3e-1 -2e-1 7e-1 5e-1 1e-1 2e-1\n"
      "D 2 0 0 1 0 0 1 0 0 0 0 0 0 0 0\nD 2 0 0 0 0 0 0 1 0 0 1 0 0 0 0\nD 2 0 0 0 0 0 0 0 0 0 0 1 0 0 1\n"
      "E -5e-1 7e-1 3e-1 11e-1 9e-1 0 0\n"
      "E -5e-1 7e-1 3" + "0" * 38 + "1e-40 10" + "9" * 39 + "e-40 9e-1 0 0\n"
@@ -233,160 +265,160 @@ TOYS = [
     ("equality_variables_fixed_at_zero", 31.0 / 70.0 + 1.0 / math.sqrt(5.0),
      # the second equality has 3 + 1e-40 for y2: with the third, y2 = y3, it says y2 = y3 = 0, and the two must come out
      # as zeros: as rounding noise they satisfy y2 = y3 to no digit
-     "scone-cone-problem 2\nn 6\nobjective 3e-1 -2e-1 7e-1 5e-1 1e-1 2e-1 0\n"
+     "scone-cone-problem 3\nn 6\nobjective 0 3e-1 -2e-1 7e-1 5e-1 1e-1 2e-1\n"
      "D 2 0 0 1 0 0 1 0 0 0 0 0 0 0 0\nD 2 0 0 0 0 0 0 1 0 0 1 0 0 0 0\nD 2 0 0 0 0 0 0 0 0 0 0 1 0 0 1\n"
      "E -5e-1 7e-1 3e-1 11e-1 9e-1 0 0\n"
      "E -5e-1 7e-1 3" + "0" * 39 + "1e-40 10" + "9" * 39 + "e-40 9e-1 0 0\n"
      "E 0 0 5e-41 -5e-41 0 0 0\n"),
     ("equality_residue_exact_data", 1.0,
      # the same with numbers that are all binary: the third equality is a tiny multiple of 3 y3 + 7 y4, which the first two leave
-     "scone-cone-problem 2\nn 4\nobjective 0 0 1 0 0\nD 1 0 0 0 0 0 1 1 0 0 0\nE 0 3 7 5 11\n"
+     "scone-cone-problem 3\nn 4\nobjective 0 0 0 1 0\nD 1 0 0 0 0 0 1 1 0 0 0\nE 0 3 7 5 11\n"
      "E 0 3" + "0" * 40 + " 7" + "0" * 40 + " 5" + "0" * 39 + "3 11" + "0" * 39 + "7\n"
      "E 0 0 0 320731765211063477536864376058177825457823625612605843755432499059247836918455643040459790427121333777904510498046875e-166"
      " 748374118825814780919350210802414926068255126429413635429342497804911619476396500427739510996616445481777191162109375e-166\n"),
     # Equalities in very different units: a coefficient far below the largest entry of its column is no noise.
     ("equality_units_chain", 1.5,
      # y1 = 0.5; y1 + 1e-60 y2 = 1; 1e60 y2 + 1e-60 y3 = 0; 1e60 (y3 + y4) = 0: y = (1/2, 5e59, -5e179, 5e179)
-     "scone-cone-problem 2\nn 6\nobjective 1 0 0 0 1 0 0\nD 1 0 0 0 0 0 0 0 0 0 0 1 0 0 1\n"
+     "scone-cone-problem 3\nn 6\nobjective 0 1 0 0 0 1 0\nD 1 0 0 0 0 0 0 0 0 0 0 1 0 0 1\n"
      "E -0.5 1 0 0 0 0 0\nE -1 1 1e-60 0 0 0 0\nE 0 0 1e60 1e-60 0 0 0\nE 0 0 0 1e60 1e60 0 0\n"),
     ("equality_units_chain_fixes_objective", 1.0,
      # the same chain with constants that give y2 = y3 = y4 = 0; max y4 + y5 on y4^2 + y5^2 <= 1
-     "scone-cone-problem 2\nn 5\nobjective 0 0 0 1 1 0\nD 1 0 0 0 0 0 0 0 0 1 0 0 1\n"
+     "scone-cone-problem 3\nn 5\nobjective 0 0 0 0 1 1\nD 1 0 0 0 0 0 0 0 0 1 0 0 1\n"
      "E -0.5 1 0 0 0 0\nE -0.5 1 1e-60 0 0 0\nE 0 0 1e60 1e-60 0 0\nE 0 0 0 1e60 1e60 0\n"),
     ("equality_units_row_1e202", math.sqrt(3.0) / 2.0,
      # y1 = 0.5, y1 + y2 = 1, 1e202 (y2 - y3) = 0: the "1" of the second line is no noise next to 1e202
-     "scone-cone-problem 2\nn 4\nobjective 0 0 0 1 0\nD 1 0 0 0 0 0 0 1 0 0 1\nE -0.5 1 0 0 0\nE -1 1 1 0 0\nE 0 0 1e202 -1e202 0\n"),
+     "scone-cone-problem 3\nn 4\nobjective 0 0 0 0 1\nD 1 0 0 0 0 0 0 1 0 0 1\nE -0.5 1 0 0 0\nE -1 1 1 0 0\nE 0 0 1e202 -1e202 0\n"),
     # Which variable an equality is solved for: solved for y1, the first one of its line, y1 + y2 + y3 = 1e20 would put
     # the feasible set 1e20 away from the origin.
     ("equality_defines_a_variable", S2,
-     "scone-cone-problem 2\nn 3\nobjective 1 1 0 0\nD 1 0 0 1 0 0 1 0 0\nE -1e20 1 1 1\n"),
+     "scone-cone-problem 3\nn 3\nobjective 0 1 1 0\nD 1 0 0 1 0 0 1 0 0\nE -1e20 1 1 1\n"),
     ("equality_weak_coefficient", S2,
-     "scone-cone-problem 2\nn 3\nobjective 1 0 1 0\nD 1 0 0 1 0 0 0 0 1\nE -1 1e-20 1 0\n"),
+     "scone-cone-problem 3\nn 3\nobjective 0 1 0 1\nD 1 0 0 1 0 0 0 0 1\nE -1 1e-20 1 0\n"),
     ("equality_pivot_units", (1.0 + math.sqrt(7.0)) / 4.0,
-     "scone-cone-problem 2\nn 3\nobjective 0 0 1 0\nD 1 0 0 1 0 0 0 0 1\nE 0.3e60 1e-60 1e60 0\nE -0.2e-60 1e-60 1e-60 1e-60\n"),
+     "scone-cone-problem 3\nn 3\nobjective 0 0 0 1\nD 1 0 0 1 0 0 0 0 1\nE 0.3e60 1e-60 1e60 0\nE -0.2e-60 1e-60 1e-60 1e-60\n"),
     ("equality_pivot_random_units", 1.9430676489110187,
      # (the optimum: Newton on the optimality conditions of this file, 80 digits)
-     "scone-cone-problem 2\nn 6\nobjective 894e-3 596e-3 942e-3 -407e-3 827e-3 699e-3 0\n"
+     "scone-cone-problem 3\nn 6\nobjective 0 894e-3 596e-3 942e-3 -407e-3 827e-3 699e-3\n"
      "D 1 0 0 1 0 0 1 0 0 0 0 0 0 0 0\nD 1 0 0 0 0 0 0 1 0 0 1 0 0 0 0\nD 1 0 0 0 0 0 0 0 0 0 0 1 0 0 1\n"
      "L 1 -415e-3 -483e-3 106e-3 -186e-3 -67e-3 -112e-3\nL 1 42e-3 -134e-3 -367e-3 243e-3 -304e-3 -227e-3\n"
      "L 1 -45e-3 -486e-3 -274e-3 135e-3 -35e-3 423e-3\n"
      "E -1259773313e-16 889e-13 0 0 773e-9 -901e-13 0\nE 4411699999999623250100156e-15 0 686e-12 281e8 0 685e-5 0\n"),
     # Two equalities that differ in the 100th digit are two equalities: y2 = y3 = 0.
     ("equalities_differ_in_100th_digit", 1.0,
-     "scone-cone-problem 2\nn 3\nobjective 1 0 1 0\nD 1 0 0 1 0 0 0 0 1\nE 0 0 1 1\nE 0 0 1 1." + "0" * 99 + "1\n"),
+     "scone-cone-problem 3\nn 3\nobjective 0 1 0 1\nD 1 0 0 1 0 0 0 0 1\nE 0 0 1 1\nE 0 0 1 1." + "0" * 99 + "1\n"),
     ("equalities_differ_in_9th_digit_128_bits", 1.0,
      # at --prec 128 a difference in the 9th digit is not dropped: two equalities, as above
-     "scone-cone-problem 2\nn 3\nobjective 1 0 1 0\nD 1 0 0 1 0 0 0 0 1\nE 0 0 1 1\nE 0 0 1 1.000000001\n",
+     "scone-cone-problem 3\nn 3\nobjective 0 1 0 1\nD 1 0 0 1 0 0 0 0 1\nE 0 0 1 1\nE 0 0 1 1.000000001\n",
      ["--prec", "128", "--work", "dd"]),
     # The equalities fix every variable: the optimum is the objective at that point, where the point is feasible
     ("equalities_fix_every_variable", 0.3,
-     "scone-cone-problem 2\nn 2\nobjective 1 0 0\nD 1 0 0 1 0 0 1\nE -0.6 0 1\nE -0.3 1 0\n"),
+     "scone-cone-problem 3\nn 2\nobjective 0 1 0\nD 1 0 0 1 0 0 1\nE -0.6 0 1\nE -0.3 1 0\n"),
     ("equalities_fix_a_point_on_the_edge", 0.28,
      # 0.28^2 + 0.96^2 = 1: the point is on the unit circle, which no rounded number can show
-     "scone-cone-problem 2\nn 2\nobjective 1 0 0\nD 1 0 0 1 0 0 1\nE -0.96 0 1\nE -0.28 1 0\n"),
+     "scone-cone-problem 3\nn 2\nobjective 0 1 0\nD 1 0 0 1 0 0 1\nE -0.96 0 1\nE -0.28 1 0\n"),
     ("equalities_and_nothing_else", 2.0,
-     "scone-cone-problem 2\nn 2\nobjective 0 1 0\nE -1 1 0\nE -2 0 1\n"),
+     "scone-cone-problem 3\nn 2\nobjective 0 0 1\nE -1 1 0\nE -2 0 1\n"),
 
     # ---- records that the equalities, or their own numbers, put on the boundary for every y ----
     ("inequality_repeats_an_equality", 1.0,
-     "scone-cone-problem 2\nn 3\nobjective 1 0 0 0\nD 1 0 0 1 0 0 1 0 0\nE -0.8 -0.3 -0.7 0.8\nL -0.8 -0.3 -0.7 0.8\n",
+     "scone-cone-problem 3\nn 3\nobjective 0 1 0 0\nD 1 0 0 1 0 0 1 0 0\nE -0.8 -0.3 -0.7 0.8\nL -0.8 -0.3 -0.7 0.8\n",
      ["--metric", "unitarity"], "certified at high precision"),
     ("inequality_is_three_times_an_equality", (math.sqrt(1.1172) - 0.06) / 1.16,
-     "scone-cone-problem 2\nn 2\nobjective 1 0 0\nD 1 0 0 1 0 0 1\nE 0.1 0.3 0.7\nL 0.3 0.9 2.1\n"),
+     "scone-cone-problem 3\nn 2\nobjective 0 1 0\nD 1 0 0 1 0 0 1\nE 0.1 0.3 0.7\nL 0.3 0.9 2.1\n"),
     ("inequality_nearly_repeats_an_equality", 1.0,
      # the inequality is the equality minus 1e-225 y2: with it, the half-plane y2 <= 0, which 1024 bits see (the optimum
      # of y1 + y2 is 1, not sqrt 2)
-     "scone-cone-problem 2\nn 3\nobjective 1 1 0 0\nD 1 0 0 1 0 0 1 0 0\nE -0.8 -0.3 -0.7 0.8\nL -0.8 -0.3 -0.7" + "0" * 223 + "1 0.8\n",
+     "scone-cone-problem 3\nn 3\nobjective 0 1 1 0\nD 1 0 0 1 0 0 1 0 0\nE -0.8 -0.3 -0.7 0.8\nL -0.8 -0.3 -0.7" + "0" * 223 + "1 0.8\n",
      ["--prec", "1024"]),
     ("matrix_entry_repeats_an_equality", 1.0,
      # [[E, 0], [0, 1 - y2]] with E the left-hand side of the equality: the first index goes, 1 - y2 >= 0 stays
-     "scone-cone-problem 2\nn 3\nobjective 1 0 0 0\nD 1 0 0 1 0 0 1 0 0\nE -0.8 -0.3 -0.7 0.8\nP 2\n-0.8 -0.3 -0.7 0.8\n0 0 0 0\n1 0 -1 0\n"),
+     "scone-cone-problem 3\nn 3\nobjective 0 1 0 0\nD 1 0 0 1 0 0 1 0 0\nE -0.8 -0.3 -0.7 0.8\nP 2\n-0.8 -0.3 -0.7 0.8\n0 0 0 0\n1 0 -1 0\n"),
     # A block that the equalities make constant, on the boundary of its cone
     ("unitarity_pinned_to_the_circle", 2.0,
      # the equalities fix the first amplitude at 1 + i, that is S = i
-     "scone-cone-problem 2\nn 4\nobjective 0 0 0 1 0\nU 1 0 0 1 0.5 0 0 0\nU 0 0 0 0 1 0 0 1\nE -1 1 0 0.5 0\nE -1 0 1 0 0\n"),
+     "scone-cone-problem 3\nn 4\nobjective 0 0 0 0 1\nU 1 0 0 1 0.5 0 0 0\nU 0 0 0 0 1 0 0 1\nE -1 1 0 0.5 0\nE -1 0 1 0 0\n"),
     ("disc_pinned_to_its_edge", 1.0,
      # (0.6, 0.8) is on the unit circle in the file, not in binary
-     "scone-cone-problem 2\nn 3\nobjective 0 0 1 0\nD 1 0 0 1 0 0 1 0 0\nL 1 0 0 -1\nL 1 0 0 1\nE -0.6 1 0 0\nE -0.8 0 1 0\n"),
+     "scone-cone-problem 3\nn 3\nobjective 0 0 0 1\nD 1 0 0 1 0 0 1 0 0\nL 1 0 0 -1\nL 1 0 0 1\nE -0.6 1 0 0\nE -0.8 0 1 0\n"),
     ("linear_row_pinned_to_zero", 0.8,
-     "scone-cone-problem 2\nn 2\nobjective 1 0 0\nD 1 0 0 1 0 0 1\nL 0.6 0 -1\nE -0.6 0 1\n"),
+     "scone-cone-problem 3\nn 2\nobjective 0 1 0\nD 1 0 0 1 0 0 1\nL 0.6 0 -1\nE -0.6 0 1\n"),
     ("unitarity_fixed_to_zero", 121.0 / 425.0,
      # two equalities say that the amplitude of the second record vanishes
-     "scone-cone-problem 2\nn 3\nobjective 0 1 0 0\nU 1 0 0 1 0 0\nU 0.3 0.2 0.1 -0.4 0.5 0.7\nE 0 0.3 0.1 0.5\nE 0 0.2 -0.4 0.7\n"),
+     "scone-cone-problem 3\nn 3\nobjective 0 0 1 0\nU 1 0 0 1 0 0\nU 0.3 0.2 0.1 -0.4 0.5 0.7\nE 0 0.3 0.1 0.5\nE 0 0.2 -0.4 0.7\n"),
     # Records that do not depend on y and hold with equality: 0 >= 0, |1| <= 1, |i| <= 1, a zero matrix
-    ("constant_linear_zero", S2, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1 0 0 1 0 0 1\nL 0 0 0\n"),
-    ("constant_unitarity_zero", S2, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1 0 0 1 0 0 1\nU 0 0 0 0\n"),
-    ("constant_disc_on_its_edge", S2, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1 0 0 1 0 0 1\nD 1 1 0 0 0 0 0\n"),
-    ("constant_cone_zero", S2, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1 0 0 1 0 0 1\nQ 0 0 0 0 0 0 0 0 0\n"),
-    ("constant_matrix_zero", S2, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1 0 0 1 0 0 1\nP 2\n0 0 0\n0 0 0\n0 0 0\n"),
-    ("constant_channel_unitary", S2, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1 0 0 1 0 0 1\nC 1\n0 1 0 0 0 0\n"),
+    ("constant_linear_zero", S2, "scone-cone-problem 3\nn 2\nobjective 0 1 1\nD 1 0 0 1 0 0 1\nL 0 0 0\n"),
+    ("constant_unitarity_zero", S2, "scone-cone-problem 3\nn 2\nobjective 0 1 1\nD 1 0 0 1 0 0 1\nU 0 0 0 0\n"),
+    ("constant_disc_on_its_edge", S2, "scone-cone-problem 3\nn 2\nobjective 0 1 1\nD 1 0 0 1 0 0 1\nD 1 1 0 0 0 0 0\n"),
+    ("constant_cone_zero", S2, "scone-cone-problem 3\nn 2\nobjective 0 1 1\nD 1 0 0 1 0 0 1\nQ 0 0 0 0 0 0 0 0 0\n"),
+    ("constant_matrix_zero", S2, "scone-cone-problem 3\nn 2\nobjective 0 1 1\nD 1 0 0 1 0 0 1\nP 2\n0 0 0\n0 0 0\n0 0 0\n"),
+    ("constant_channel_unitary", S2, "scone-cone-problem 3\nn 2\nobjective 0 1 1\nD 1 0 0 1 0 0 1\nC 1\n0 1 0 0 0 0\n"),
     ("constant_matrix_singular_decimal", S2,
      # [[1, 0.3], [0.3, 0.09]]: rank one in the file, and of either sign once 0.3 and 0.09 are rounded
-     "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1 0 0 1 0 0 1\nP 2\n1 0 0\n0.3 0 0\n0.09 0 0\n"),
-    ("unitarity_zero_version_1", 1.0, "scone-cone-problem 1\nn 1\nobjective 1 0\nL 1 -1\nU 0 0\n"),
+     "scone-cone-problem 3\nn 2\nobjective 0 1 1\nD 1 0 0 1 0 0 1\nP 2\n1 0 0\n0.3 0 0\n0.09 0 0\n"),
+    ("unitarity_zero_version_1", 1.0, "scone-cone-problem 3\nn 1\nobjective 0 1\nL 1 -1\nU 0 0\n"),
     # Blocks that vanish on a direction for every y and still depend on y
     ("closed_channel", 1.0 + S2,
      # C 2 with S = diag(1 + i (y1 + i y2), 1): the second channel is closed
-     "scone-cone-problem 2\nn 2\nobjective 1 1 0\nC 2\n1 0 0 1 -1 0\n0 0 0 0 0 0\n1 0 0 0 0 0\n"),
+     "scone-cone-problem 3\nn 2\nobjective 0 1 1\nC 2\n1 0 0 1 -1 0\n0 0 0 0 0 0\n1 0 0 0 0 0\n"),
     ("closed_channel_rotated", 1.0 + S2,
      # the same in the basis rotated by (0.6, 0.8): no entry of the matrix is zero, and the direction is one only to rounding
-     "scone-cone-problem 2\nn 2\nobjective 1 1 0\nC 2\n1 0 0 0.36 -0.36 0\n0 0 0 0.48 -0.48 0\n1 0 0 0.64 -0.64 0\n"),
+     "scone-cone-problem 3\nn 2\nobjective 0 1 1\nC 2\n1 0 0 0.36 -0.36 0\n0 0 0 0.48 -0.48 0\n1 0 0 0.64 -0.64 0\n"),
     ("zero_padded_symmetric", 0.8,
-     "scone-cone-problem 2\nn 2\nobjective 1 0 0\nD 0.5 -0.3 0 1 0 0 1\nP 2\n1 0 1\n0 0 0\n0 0 0\n"),
+     "scone-cone-problem 3\nn 2\nobjective 0 1 0\nD 0.5 -0.3 0 1 0 0 1\nP 2\n1 0 1\n0 0 0\n0 0 0\n"),
     ("zero_padded_hermitian", 0.8,
-     "scone-cone-problem 2\nn 2\nobjective 1 0 0\nD 0.5 -0.3 0 1 0 0 1\nH 2\n1 0 0 0 1 0\n0 0 0 0 0 0\n0 0 0 0 0 0\n"),
+     "scone-cone-problem 3\nn 2\nobjective 0 1 0\nD 0.5 -0.3 0 1 0 0 1\nH 2\n1 0 0 0 1 0\n0 0 0 0 0 0\n0 0 0 0 0 0\n"),
     ("cone_that_is_a_half_line", 1.0,
      # y1 >= |y1|
-     "scone-cone-problem 2\nn 2\nobjective 1 0 0\nD 1 0 0 1 0 0 1\nQ 0 1 0 0 0 1 0 0 0\n"),
+     "scone-cone-problem 3\nn 2\nobjective 0 1 0\nD 1 0 0 1 0 0 1\nQ 0 1 0 0 0 1 0 0 0\n"),
     # Equalities in disguise: a zero on the diagonal for every y next to an entry that is not zero.
     # The entry is imposed as an equality and the report says so.
     ("equality_in_disguise", 1.0,
      # [[1, y1], [y1, 0]] holds only where y1 = 0
-     "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1 0 0 1 0 0 1\nP 2\n1 0 0\n0 1 0\n0 0 0\n",
+     "scone-cone-problem 3\nn 2\nobjective 0 1 1\nD 1 0 0 1 0 0 1\nP 2\n1 0 0\n0 1 0\n0 0 0\n",
      [], "line 5: a diagonal entry of the matrix of this record is zero for every y"),
     ("unitarity_with_a_real_row", 1.0 / math.sqrt(5.0),
      # |1 + i (y1 + 0.5 y2)| <= 1 holds only where y1 + 0.5 y2 = 0
-     "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1 0 0 1 0 0 1\nU 1 0 0.5 0\n"),
+     "scone-cone-problem 3\nn 2\nobjective 0 1 1\nD 1 0 0 1 0 0 1\nU 1 0 0.5 0\n"),
     ("disc_pinned_to_a_single_point", 0.0,
      # y1 = 1 leaves the one point (1, 0) of the unit disc: y2 = 0 is an equality in disguise
-     "scone-cone-problem 2\nn 2\nobjective 0 1 0\nD 1 0 0 1 0 0 1\nE -1 1 0\n"),
+     "scone-cone-problem 3\nn 2\nobjective 0 0 1\nD 1 0 0 1 0 0 1\nE -1 1 0\n"),
 
     # ---- the stopping test ----
     # With rows written at a large scale the complementarity is tiny in units of the objective: the starting point must
     # not be reported as the optimum.
     ("rows_at_1e20_next_to_unitarity", 2.0 + 2.0 * S2,
      # the disc of radius 2 around (0, 2), y1 >= 0 and y2 >= y1 written at 1e20
-     "scone-cone-problem 1\nn 2\nobjective 1 1 0\nU 0.5 0 0 0.5\nL 0 1e20 0\nL 0 -1e20 1e20\n"),
+     "scone-cone-problem 3\nn 2\nobjective 0 1 1\nU 0.5 0 0 0.5\nL 0 1e20 0\nL 0 -1e20 1e20\n"),
     ("disc_at_1e30_next_to_unitarity", S2,
-     "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1e30 0 0 1e30 0 0 1e30\nU 0.5 0 0 0.5\n"),
+     "scone-cone-problem 3\nn 2\nobjective 0 1 1\nD 1e30 0 0 1e30 0 0 1e30\nU 0.5 0 0 0.5\n"),
     ("linear_rows_at_1e30_bootstrap_shape", 2.49165869485863545,
      # three unitarity rows of order one and three rows through the origin at 1e30 (the optimum: its optimality conditions, 60 digits)
-     "scone-cone-problem 1\nn 3\nobjective -0.308599 0.353697 0.521895 0\n"
+     "scone-cone-problem 3\nn 3\nobjective 0 -0.308599 0.353697 0.521895\n"
      "U -0.244931 -0.004565 -0.050509 0.151593 0.288723 -0.406140\nU -0.471653 0.335765 -0.067233 0.262280 -0.497894 -0.054613\n"
      "U 0.221540 -0.271238 0.445271 0.401427 -0.469410 -0.474554\n"
      "L 0 -0.981590e30 0.762468e30 0.372968e30\nL 0 0.938081e30 0.451705e30 0.055259e30\nL 0 0.527402e30 0.878334e30 0.105719e30\n"),
     ("generic_start_is_not_the_optimum", 1.5,
      # 0 <= y <= 1.5 with the second row at 1e13, from the generic start
-     "scone-cone-problem 1\nn 1\nobjective 1 0\nL 0 1\nL 1.5e13 -1e13\n", ["--no-center"]),
+     "scone-cone-problem 3\nn 1\nobjective 0 1\nL 0 1\nL 1.5e13 -1e13\n", ["--no-center"]),
     # --feas, the tolerance of the residual of the multiplier equation under the rule "distance", which the case names: the
     # report says what was reached
     ("residual_tolerance_asked", S2,
-     "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1 0 0 1 0 0 1\n", ["--gap-rule", "distance", "--feas", "1e-25"], "within --feas 1.0e-25"),
+     "scone-cone-problem 3\nn 2\nobjective 0 1 1\nD 1 0 0 1 0 0 1\n", ["--gap-rule", "distance", "--feas", "1e-25"], "within --feas 1.0e-25"),
     # a centring that fails is tried at the next entry of --work before the generic start
     ("centring_at_the_next_precision", 1.5,
-     "scone-cone-problem 2\nn 2\nobjective 0 1 0\nU 1 0 0 1\nL 1.5e40 0 -1e40\n", [], "[mp192/dd] centred on the path"),
+     "scone-cone-problem 3\nn 2\nobjective 0 0 1\nU 1 0 0 1\nL 1.5e40 0 -1e40\n", [], "[mp192/dd] centred on the path"),
     # One row at 1e30 among rows of order one: the feasible set is 1e30 long in the solver's variables
     ("one_row_at_1e30", 3.0,
-     "scone-cone-problem 2\nn 2\nobjective 1 1 0\nL 2e30 -1e30 0\nL 1 0 -1\nL 0 1 0\nL 0 0 1\n"),
+     "scone-cone-problem 3\nn 2\nobjective 0 1 1\nL 2e30 -1e30 0\nL 1 0 -1\nL 0 1 0\nL 0 0 1\n"),
     # At 1e50 the residual needed is below the last digit of 192 bits: whether the mixed rung reports its target reached
     # or no progress depends on the last bits of its iterates; either way a higher entry takes over and solves the file.
     ("one_row_at_1e50_longer_ladder", 3.0,
-     "scone-cone-problem 2\nn 2\nobjective 1 1 0\nL 2e50 -1e50 0\nL 1 0 -1\nL 0 1 0\nL 0 0 1\n", ["--work", "dd,mp192/dd,mp320"]),
+     "scone-cone-problem 3\nn 2\nobjective 0 1 1\nL 2e50 -1e50 0\nL 1 0 -1\nL 0 1 0\nL 0 0 1\n", ["--work", "dd,mp192/dd,mp320"]),
 
     # ---- the precision ladder ----
     # A linear program hidden in a coupled-channel block: optimum -2399/5960
     ("ladder_rung_becomes_feasible", -2399.0 / 5960.0,
-     "scone-cone-problem 2\nn 3\nobjective -2 1.5 1 0\nC 4\n"
+     "scone-cone-problem 3\nn 3\nobjective 0 -2 1.5 1\nC 4\n"
      "-0.558315625 0.0421546875 -0.0671609375 0.1979 0.7696078125 0.55051875 0.67070625 -0.1779125\n"
      "-0.5047078125 0.352915625 0.224871875 0.1680453125 0.008978125 -1.3791359375 0.2337625 -0.75180625\n"
      "0.545153125 0.0565453125 -0.7135203125 0.71811875 0.5624359375 -0.572325 0.34489375 -0.8487875\n"
@@ -402,7 +434,7 @@ TOYS = [
     # iterates; here the file is solved to a gap of 1e-25 either way.
     ("ladder_keeps_the_best_iterate", -0.58637357086766226668984189697195829346,
      # (the optimum: a log-barrier Newton solve at 60 digits)
-     "scone-cone-problem 2\nn 5\nobjective 0.798 0.211 -0.286 0.189 0.619 -0.778\n"
+     "scone-cone-problem 3\nn 5\nobjective -0.778 0.798 0.211 -0.286 0.189 0.619\n"
      "U -6.4764 6.2994 2.3887 -0.3879 -3.7196 -1.2481 1.9667 2.7126 4.5535 -4.6902\n"
      "U 9.25 -28.5205 -10.9202 36.3036 16.8294 -25.5455 10.9513 4.6909 -14.2718 36.6275\n"
      "U -0.3319 1.8011 -0.1867 4.6684 -0.3325 0.1972 6.2249 3.5911 6.0872 0.9859\n"
@@ -413,33 +445,33 @@ TOYS = [
 
     # ---- the metric of the norm-bounded blocks ----
     ("loose_disc_is_certified", 2.0,
-     "scone-cone-problem 2\nn 2\nobjective 0 1 0\nU 1 0 0 1\nD 1e60 0 0 1 0 0 1\n", ["--metric", "unitarity"], "certified at high precision"),
+     "scone-cone-problem 3\nn 2\nobjective 0 0 1\nU 1 0 0 1\nD 1e60 0 0 1 0 0 1\n", ["--metric", "unitarity"], "certified at high precision"),
     ("loose_disc_1e155_is_certified", 2.0,
-     "scone-cone-problem 2\nn 2\nobjective 0 1 0\nU 1 0 0 1\nD 1e155 0 0 1 0 0 1\n", ["--metric", "unitarity"], "certified at high precision"),
+     "scone-cone-problem 3\nn 2\nobjective 0 0 1\nU 1 0 0 1\nD 1e155 0 0 1 0 0 1\n", ["--metric", "unitarity"], "certified at high precision"),
     ("tight_disc_in_large_units_is_certified", 1.0,
-     "scone-cone-problem 2\nn 2\nobjective 0 1 0\nU 1 0 0 1\nD 1e200 0 0 1e200 0 0 1e200\n", ["--metric", "unitarity"], "certified at high precision"),
+     "scone-cone-problem 3\nn 2\nobjective 0 0 1\nU 1 0 0 1\nD 1e200 0 0 1e200 0 0 1e200\n", ["--metric", "unitarity"], "certified at high precision"),
     ("disc_with_equality_is_certified", 1.6,
      # |y1 + i y2| <= 2 with y1 = 1.2
-     "scone-cone-problem 2\nn 2\nobjective 0 1 0\nD 2 0 0 1 0 0 1\nE -1.2 1 0\n", ["--metric", "unitarity"], "certified at high precision"),
+     "scone-cone-problem 3\nn 2\nobjective 0 0 1\nD 2 0 0 1 0 0 1\nE -1.2 1 0\n", ["--metric", "unitarity"], "certified at high precision"),
 
     # ---- files written at a very large or a very small scale ----
     # The unit disc as D, Q, P 2 and H 2, and a linear program, every number multiplied by 1e155 or 1e-300: the
     # constraints do not change.
-    ("disc_at_1e155", S2, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1e155 0e155 0e155 1e155 0e155 0e155 1e155\n",
+    ("disc_at_1e155", S2, "scone-cone-problem 3\nn 2\nobjective 0 1 1\nD 1e155 0e155 0e155 1e155 0e155 0e155 1e155\n",
      [], "a scale common to all constraints is removed"),
-    ("cone_at_1e155", S2, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nQ 1e155 0 0 0 0 1e155 0 0 1e155\n"),
-    ("symmetric_at_1e155", S2, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nP 2\n1e155 1e155 0\n0 0 1e155\n1e155 -1e155 0\n"),
-    ("hermitian_at_1e155", S2, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nH 2\n1e155 0 0 0 0 0\n0 0 1e155 0 0 1e155\n1e155 0 0 0 0 0\n"),
-    ("hermitian_at_1e-300", S2, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nH 2\n1e-300 0 0 0 0 0\n0 0 1e-300 0 0 1e-300\n1e-300 0 0 0 0 0\n"),
-    ("disc_at_1e-300", S2, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1e-300 0 0 1e-300 0 0 1e-300\n"),
-    ("linear_program_at_1e300", 3.0, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nL 2e300 -1e300 0\nL 1e300 0 -1e300\nL 0 1e300 0\nL 0 0 1e300\n"),
-    ("disc_at_1e155_mixed_rung", S2, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1e155 0 0 1e155 0 0 1e155\n", ["--work", "mp192/dd"]),
+    ("cone_at_1e155", S2, "scone-cone-problem 3\nn 2\nobjective 0 1 1\nQ 1e155 0 0 0 0 1e155 0 0 1e155\n"),
+    ("symmetric_at_1e155", S2, "scone-cone-problem 3\nn 2\nobjective 0 1 1\nP 2\n1e155 1e155 0\n0 0 1e155\n1e155 -1e155 0\n"),
+    ("hermitian_at_1e155", S2, "scone-cone-problem 3\nn 2\nobjective 0 1 1\nH 2\n1e155 0 0 0 0 0\n0 0 1e155 0 0 1e155\n1e155 0 0 0 0 0\n"),
+    ("hermitian_at_1e-300", S2, "scone-cone-problem 3\nn 2\nobjective 0 1 1\nH 2\n1e-300 0 0 0 0 0\n0 0 1e-300 0 0 1e-300\n1e-300 0 0 0 0 0\n"),
+    ("disc_at_1e-300", S2, "scone-cone-problem 3\nn 2\nobjective 0 1 1\nD 1e-300 0 0 1e-300 0 0 1e-300\n"),
+    ("linear_program_at_1e300", 3.0, "scone-cone-problem 3\nn 2\nobjective 0 1 1\nL 2e300 -1e300 0\nL 1e300 0 -1e300\nL 0 1e300 0\nL 0 0 1e300\n"),
+    ("disc_at_1e155_mixed_rung", S2, "scone-cone-problem 3\nn 2\nobjective 0 1 1\nD 1e155 0 0 1e155 0 0 1e155\n", ["--work", "mp192/dd"]),
     ("tight_disc_in_large_units", 1.0,
      # a unitarity record of order one next to the unit disc written at 1e60 (default metric)
-     "scone-cone-problem 2\nn 2\nobjective 0 1 0\nU 1 0 0 1\nD 1e60 0 0 1e60 0 0 1e60\n"),
+     "scone-cone-problem 3\nn 2\nobjective 0 0 1\nU 1 0 0 1\nD 1e60 0 0 1e60 0 0 1e60\n"),
     ("records_each_at_their_own_scale", S2,
      # every record multiplied by 1e300 or by 1e-300, two left as they are
-     "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1e300 0 0 1e300 0 0 1e300\nU 0.5 0 0 0.5\nL 2e300 -1e300 0\n"
+     "scone-cone-problem 3\nn 2\nobjective 0 1 1\nD 1e300 0 0 1e300 0 0 1e300\nU 0.5 0 0 0.5\nL 2e300 -1e300 0\n"
      "Q 3e-300 0 0 0 0 1e-300 0 0 1e-300\nP 2\n3e300 1e300 0\n0 0 1e300\n3e300 -1e300 0\n"
      "H 2\n3e-300 0 0 0 0 0\n0 0 1e-300 0 0 1e-300\n3e-300 0 0 0 0 0\n"
      "C 2\n0.1 0 0 0 0 0\n0 0 0.2 0 0 0.2\n0.1 0 0 0 0 0\nL 5e-300 0 -1e-300\n"),
@@ -453,15 +485,15 @@ TOYS = [
 # the optimum and the text of the TOYS entries whose text is None
 EXACT = {
     "second_order_cone_slanted": (0.25,
-        "scone-cone-problem 2\nn 2\nobjective 1 0 0\n"
+        "scone-cone-problem 3\nn 2\nobjective 0 1 0\n"
         "Q 1 -1 -1 0 0 1 0 0 1\nL -0.3333333333333333333333333333333333333333333333333333333333333333333333333333 0 1\n"),
     "coupled_1_is_disc": (1.2,
-        "scone-cone-problem 2\nn 2\nobjective 1 0 0\n"
+        "scone-cone-problem 3\nn 2\nobjective 0 1 0\n"
         "C 1\n-0.2 0 1 0 0 1\n"),
 }
 
 # ---- verdicts: name, problem, y, (violated, undecided, equalities not satisfied), extra options --
-P1 = "scone-cone-problem 2\nn 1\nobjective 1 0\n"
+P1 = "scone-cone-problem 3\nn 1\nobjective 0 1\n"
 VERDICTS = [
     # Matrix blocks whose entries differ by more than the working precision
     ("graded_P2_violated", P1 + "P 2\n1 0\n1e-232 0\n0 1\n", ["1e-470"], (1, 0, 0), []),        # det = 1e-470 - 1e-464
@@ -478,8 +510,8 @@ VERDICTS = [
     ("singular_P2_decimal", P1 + "P 2\n1 0\n0.1 0\n0.01 0\n", ["0.3"], (0, 0, 0), []),
     # On the boundary of |1 + i (y1 + i y2)| <= 1.  At (1, 1) every number is exact and the constraint holds, with
     # equality.  At (0.6, 0.2) it holds as well, but 0.6 and 0.2 are rounded when y is read: undecided.
-    ("on_the_boundary_exact", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nU 1 0 0 1\n", ["1", "1"], (0, 0, 0), []),
-    ("on_the_boundary_rounded", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nU 1 0 0 1\n", ["0.6", "0.2"], (0, 1, 0), []),
+    ("on_the_boundary_exact", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nU 1 0 0 1\n", ["1", "1"], (0, 0, 0), []),
+    ("on_the_boundary_rounded", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nU 1 0 0 1\n", ["0.6", "0.2"], (0, 1, 0), []),
     # near threshold the check must neither fail a feasible y (above) nor go blind: y1^2 <= 2 y2 is violated here
     ("threshold_disc_outside", HEAD2 + "D 1 1 0 0 1e-170 -1e-340 0\n" + BOX3, ["1", "0.4"], (1, 0, 0), []),
     ("threshold_coupled_outside", HEAD2 + "C 1\n1 0 0 1e-240 -1e-480 0\n" + BOX3, ["1", "0.4"], (1, 0, 0), []),
@@ -487,24 +519,34 @@ VERDICTS = [
     ("threshold_cone_inside", HEAD2 + "Q 1 0 0 1 0 0 1e-170 -1e-340 0\n" + BOX3, ["1", "0.6"], (0, 0, 0), []),
     # A slack that 768 bits cannot see: S = y1 + 1e-170 i y2 - 1e-340 y3 at (1, 1, 0.6) has |S|^2 = 1 - 0.2e-340, but
     # 1 - 0.6e-340 rounds to 1: undecided, and decided at a higher precision.
-    ("undecided_at_768_bits", "scone-cone-problem 2\nn 3\nobjective 1 0 0 0\nD 1 0 0 1 0 0 1e-170 -1e-340 0\n",
+    ("undecided_at_768_bits", "scone-cone-problem 3\nn 3\nobjective 0 1 0 0\nD 1 0 0 1 0 0 1e-170 -1e-340 0\n",
      ["1", "1", "0.6"], (0, 1, 0), []),
-    ("decided_at_1536_bits", "scone-cone-problem 2\nn 3\nobjective 1 0 0 0\nD 1 0 0 1 0 0 1e-170 -1e-340 0\n",
+    ("decided_at_1536_bits", "scone-cone-problem 3\nn 3\nobjective 0 1 0 0\nD 1 0 0 1 0 0 1e-170 -1e-340 0\n",
      ["1", "1", "0.6"], (0, 0, 0), ["--prec", "1536"]),
     # equalities whose terms are below the range of a double: compared as doubles they would all be zero, and pass
-    ("equality_tiny_units", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nD 10 0 0 1 0 0 1\nE 1e-330 -1e-330 0\n",
+    ("equality_tiny_units", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nD 10 0 0 1 0 0 1\nE 1e-330 -1e-330 0\n",
      ["5", "1"], (0, 0, 1), []),
-    ("equality_tiny_units_holds", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nD 10 0 0 1 0 0 1\nE 1e-330 -1e-330 0\n",
+    ("equality_tiny_units_holds", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nD 10 0 0 1 0 0 1\nE 1e-330 -1e-330 0\n",
      ["1", "1"], (0, 0, 0), []),
-    ("equality_huge_units", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nD 10 0 0 1 0 0 1\nE 1e330 -1e330 0\n",
+    ("equality_huge_units", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nD 10 0 0 1 0 0 1\nE 1e330 -1e330 0\n",
      ["5", "1"], (0, 0, 1), []),
     # --eval-y checks the components of the eliminated variables too: y2 = y3 - 0.25 fails here
-    ("eval_y_checks_equalities", "scone-cone-problem 2\nn 3\nobjective 0 1 0 0\nD 1 0 0 1 0 0 1 0 0\nE 0.25 0 1 -1\n",
+    ("eval_y_checks_equalities", "scone-cone-problem 3\nn 3\nobjective 0 0 1 0\nD 1 0 0 1 0 0 1 0 0\nE 0.25 0 1 -1\n",
      ["0.5", "0.1", "99"], (0, 0, 1), []),
 ]
 
 # ---- refused: name, file contents (bytes), exit status, what the message must contain -----------
-DISC = b"scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1 0 0 1 0 0 1\n"
+DISC = b"scone-cone-problem 3\nn 2\nobjective 0 1 1\nD 1 0 0 1 0 0 1\n"
+# DISC as scone 0.1 wrote it (version 2, the constant last), and the case unitarity_zero_version_1 of TOYS as it was
+# written there (version 1): refused at line 1, with message O
+OLD_DISC = b"scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1 0 0 1 0 0 1\n"
+OLD_VERSION_1 = b"scone-cone-problem 1\nn 1\nobjective 1 0\nL 1 -1\nU 0 0\n"
+# The cone texts that are written with a line 1 other than that of version 3, on purpose, by the names that write() is
+# given (each case tests line 1: a version that is not 3, or a header of version 1 or 2); see MESSAGE_O above.
+CONE_TEXTS_AS_WRITTEN = {"refused_version_then_junk.cone", "refused_version_fraction.cone", "refused_old_header_2.cone", "refused_old_header_1.cone",
+                         "check_version_1_with_disc.cone", "reader_both_version_4.cone", "reader_both_old_header_2.cone",
+                         "reader_both_old_header_2_crlf.cone", "reader_both_old_header_02.cone", "reader_both_old_header_1.cone",
+                         "format_labels_problem.cone"}
 P2 = b"3 1 0\n0 0 1\n3 -1 0\n"   # the entries of [[3 + y1, y2], [y2, 3 - y1]]
 REFUSED = [
     # the version, n and the matrix sizes are whole numbers, digits alone
@@ -515,14 +557,19 @@ REFUSED = [
     ("n_then_junk", DISC.replace(b"n 2\n", b"n 2 junk\n"), 1, "line 2: bad number of variables"),
     ("n_wraps_around", DISC.replace(b"n 2\n", b"n 4294967298\n"), 1, "line 2: bad number of variables"),
     ("n_then_nul", DISC.replace(b"n 2\n", b"n 2\x00 3 junk\n"), 1, "line 2: bad number of variables"),
-    ("version_then_junk", DISC.replace(b"problem 2\n", b"problem 2abc\n"), 1, "line 1: unknown version"),
-    ("version_fraction", DISC.replace(b"problem 2\n", b"problem 1.9\n"), 1, "line 1: unknown version"),
+    ("version_then_junk", replaced(DISC, b"problem 3\n", b"problem 3abc\n"), 1, "line 1: unknown version"),
+    ("version_fraction", replaced(DISC, b"problem 3\n", b"problem 1.9\n"), 1, "line 1: unknown version"),
+    # a file of version 2 or 1 (the objective line ends with its constant) is refused at line 1, with both edits that
+    # update it, and so is a file whose line 1 is not the header
+    ("old_header_2", OLD_DISC, 1, MESSAGE_O % 2),
+    ("old_header_1", OLD_VERSION_1, 1, MESSAGE_O % 1),
+    ("no_header", replaced(DISC, b"scone-cone-problem 3\n", b""), 1, MESSAGE_N),
     # a blank line inside a matrix record of a CR LF file is reported at its own line
     ("crlf_blank_in_matrix", (DISC + b"P 2\n3 1 0\n\n0 0 1\n3 -1 0\n").replace(b"\n", b"\r\n"), 1,
      "line 7: blank or comment line inside a matrix record"),
     ("blanks_in_matrix", DISC + b"P 2\n3 1 0\n \t\n0 0 1\n3 -1 0\n", 1, "line 7: blank or comment line inside a matrix record"),
     ("comment_in_matrix", DISC + b"P 2\n3 1 0\n# no\n0 0 1\n3 -1 0\n", 1, "line 7: blank or comment line inside a matrix record"),
-    ("comment_before_header", b"# no\n" + DISC, 1, 'line 1: not a scone cone problem: line 1 must be "scone-cone-problem 2"; comments, lines that begin with #, can stand after the three header lines'),
+    ("comment_before_header", b"# no\n" + DISC, 1, MESSAGE_N),
     ("comment_in_header", DISC.replace(b"n 2\n", b"# no\nn 2\n"), 1, "line 2: expected: n <number of variables>"),
     # tokens that MPFR takes and that are not decimal numbers
     ("nul_in_number", DISC + b"L 0.5\x00999 -1 0\n", 1, r"line 5: '0.5\x00999' is not a number (a number is written in decimal, as in -1.5 or 2.5e-7)"),
@@ -536,35 +583,35 @@ REFUSED = [
     ("empty_file", b"", 1, "the file is empty"),
     ("no_final_newline", DISC[:-1], 1, "the file must end with a newline"),
     ("radius_not_positive", DISC + b"D 0 0 0 1 0 0 1\n", 1, "line 5: the radius of a disc must be positive"),
-    ("unused_variable_after_equality", b"scone-cone-problem 2\nn 3\nobjective 1 1 0 0\nD 1 0 0 1 0 0 1 0 0\nE -0.6 0 1 0\n", 1,
+    ("unused_variable_after_equality", b"scone-cone-problem 3\nn 3\nobjective 0 1 1 0\nD 1 0 0 1 0 0 1 0 0\nE -0.6 0 1 0\n", 1,
      "variable 3 of the file (counting from 1): no inequality constraint depends on it once the equalities are imposed"),
-    ("unused_variable", b"scone-cone-problem 2\nn 3\nobjective 1 1 0 0\nD 1 0 0 1 0 0 1 0 0\n", 1,
+    ("unused_variable", b"scone-cone-problem 3\nn 3\nobjective 0 1 1 0\nD 1 0 0 1 0 0 1 0 0\n", 1,
      "variable 3 of the file (counting from 1): no inequality constraint depends on it."),
     # Infeasible, and seen when the file is read (exit status 3)
     ("infeasible_constant_disc", DISC + b"D 1 1.5 0 0 0 0 0\n", 3,
      "line 5: this constraint does not depend on y, and it does not hold: the problem is infeasible"),
     ("infeasible_constant_matrix", DISC + b"P 2\n1 0 0\n2 0 0\n1 0 0\n", 3,
      "line 5: this constraint does not depend on y, and it does not hold: the problem is infeasible"),
-    ("infeasible_through_equalities", b"scone-cone-problem 2\nn 3\nobjective 0 0 1 0\nD 1 0 0 1 0 0 1 0 0\nL 1 0 0 -1\nL 1 0 0 1\n"
+    ("infeasible_through_equalities", b"scone-cone-problem 3\nn 3\nobjective 0 0 0 1\nD 1 0 0 1 0 0 1 0 0\nL 1 0 0 -1\nL 1 0 0 1\n"
      b"E -0.9 1 0 0\nE -0.8 0 1 0\n", 3,
      "line 4: this constraint does not depend on y once the equalities are imposed, and it does not hold: the problem is infeasible"),
-    ("infeasible_fixed_point", b"scone-cone-problem 2\nn 2\nobjective 1 0 0\nD 1 0 0 1 0 0 1\nE -0.6 0 1\nE -3 1 0\n", 3,
+    ("infeasible_fixed_point", b"scone-cone-problem 3\nn 2\nobjective 0 1 0\nD 1 0 0 1 0 0 1\nE -0.6 0 1\nE -3 1 0\n", 3,
      "line 4: the equalities fix every variable, and at that point this constraint does not hold: the problem is infeasible"),
     ("equalities_contradict", DISC + b"E -0.6 0 1\nE -0.7 0 1\n", 3, "line 6: this equality contradicts the others"),
-    ("equalities_contradict_by_1e-45", b"scone-cone-problem 2\nn 3\nobjective 1 0 1 0\nD 1 0 0 1 0 0 0 0 1\n"
+    ("equalities_contradict_by_1e-45", b"scone-cone-problem 3\nn 3\nobjective 0 1 0 1\nD 1 0 0 1 0 0 0 0 1\n"
      b"E 0 0 0.1 0.3\nE 1e-45 0 0.2 0.6\n", 3, "line 6: this equality contradicts the others"),
     ("equality_without_variable", DISC + b"E 1 0 0\n", 3, "line 5: this equality has no variable and a non-zero constant: the problem is infeasible"),
     # What 768 bits do not decide is refused, with the line and the precision that would do
-    ("inequality_nearly_repeats_an_equality", b"scone-cone-problem 2\nn 3\nobjective 1 1 0 0\nD 1 0 0 1 0 0 1 0 0\n"
+    ("inequality_nearly_repeats_an_equality", b"scone-cone-problem 3\nn 3\nobjective 0 1 1 0\nD 1 0 0 1 0 0 1 0 0\n"
      b"E -0.8 -0.3 -0.7 0.8\nL -0.8 -0.3 -0.7" + b"0" * 223 + b"1 0.8\n", 1,
      "line 6: once the equalities are substituted, the coefficients of this record cancel to within"),
     # [[1 + y2, 0.5], [0.5, 0]]: a zero on the diagonal next to a constant that is not zero
     ("infeasible_zero_diagonal", DISC + b"P 2\n1 0 1\n0.5 0 0\n0 0 0\n", 3,
      "line 5: a diagonal entry of the matrix of this record is zero for every y, and an entry of its row is a constant that is not zero"),
-    ("no_constraint_is_left", b"scone-cone-problem 2\nn 2\nobjective 1 1 0\nL 0 0 0\n", 1, "no inequality constraint depends on y"),
+    ("no_constraint_is_left", b"scone-cone-problem 3\nn 2\nobjective 0 1 1\nL 0 0 0\n", 1, "no inequality constraint depends on y"),
     # Two discs, one at 1e160: no factor common to all variables removes that, and the rows of the second are beyond the
     # range of the iteration.  The record is named.
-    ("scales_too_far_apart", b"scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1 0 0 1 0 0 0\nD 1e160 0 0 0 0 1e160 0\n", 1,
+    ("scales_too_far_apart", b"scone-cone-problem 3\nn 2\nobjective 0 1 1\nD 1 0 0 1 0 0 0\nD 1e160 0 0 0 0 1e160 0\n", 1,
      "line 5: in the variables of the solver the rows of this constraint are 2^-532 times the size of its constants"),
 ]
 # The advice of the report on ONE_ROW_1E50 under --gap-rule distance; under the default rule, the certificate, the
@@ -577,31 +624,33 @@ TWO_KINDS = DISC + b"E 0 1 x\n" + b"L 5 -1 0\n" * 3 + b"L 5 -1 x\n"
 
 # ---- checker: name, problem, y, exit status, what the output must contain, options ---------------------
 CHECKS = [
-    ("solved_disc", "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1 0 0 1 0 0 1\n", ["0.5", "0.5"], 0,
+    ("solved_disc", "scone-cone-problem 3\nn 2\nobjective 0 1 1\nD 1 0 0 1 0 0 1\n", ["0.5", "0.5"], 0,
      ["constraints violated      = 0 of 1"]),
     # its exit status follows what it finds
-    ("outside_disc", "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1 0 0 1 0 0 1\n", ["3", "4"], 1,
+    ("outside_disc", "scone-cone-problem 3\nn 2\nobjective 0 1 1\nD 1 0 0 1 0 0 1\n", ["3", "4"], 1,
      ["constraints violated      = 1 of 1"]),
     # an equality missed by 70% is counted, with its size
-    ("equality_missed", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nD 1 0 0 1 0 0 1\nE -0.6 0 1\n", ["0.5", "0.1"], 1,
+    ("equality_missed", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nD 1 0 0 1 0 0 1\nE -0.6 0 1\n", ["0.5", "0.1"], 1,
      ["equalities not satisfied  = 1 of 1", "largest 0.71"]),
-    ("equality_held", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nD 1 0 0 1 0 0 1\nE -0.6 0 1\n", ["0.5", "0.6"], 0,
+    ("equality_held", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nD 1 0 0 1 0 0 1\nE -0.6 0 1\n", ["0.5", "0.6"], 0,
      ["equalities not satisfied  = 0 of 1"]),
     # terms and squares beyond the range of Python floats
-    ("equality_tiny_units", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nD 1 0 0 1 0 0 1\nE -1e-330 2e-330 0\n", ["0.9", "0"], 1,
+    ("equality_tiny_units", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nD 1 0 0 1 0 0 1\nE -1e-330 2e-330 0\n", ["0.9", "0"], 1,
      ["equalities not satisfied  = 1 of 1", "largest 0.29"]),
-    ("equality_huge_units", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nD 1 0 0 1 0 0 1\nE -1e310 2e310 0\n", ["0.9", "0"], 1,
+    ("equality_huge_units", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nD 1 0 0 1 0 0 1\nE -1e310 2e310 0\n", ["0.9", "0"], 1,
      ["equalities not satisfied  = 1 of 1", "largest 0.29"]),
-    ("tiny_radius", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nD 1e-170 0 0 1e-170 0 0 1e-170\n", ["0.5", "0.5"], 0,
+    ("tiny_radius", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nD 1e-170 0 0 1e-170 0 0 1e-170\n", ["0.5", "0.5"], 0,
      ["constraints violated      = 0 of 1", "smallest relative slack   = 0.5000"]),
     # what the reader refuses
-    ("radius_negative", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nD -1 0 0 1 0 0 1\n", ["0.5", "0"], 2,
+    ("radius_negative", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nD -1 0 0 1 0 0 1\n", ["0.5", "0"], 2,
      ["line 4: the radius of a disc must be positive"]),
-    ("hermitian_diagonal_complex", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nH 2\n1 0 0 0 0 0\n0 0 1 0 0 1\n1 0.75 0 0 0 0\n",
+    ("hermitian_diagonal_complex", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nH 2\n1 0 0 0 0 0\n0 0 1 0 0 1\n1 0.75 0 0 0 0\n",
      ["0.5", "0"], 2, ["line 7: a diagonal entry of a Hermitian matrix must be real"]),
+    # (a file of version 1, which held U and L records only: refused at line 1 as every file of version 1 is, its disc
+    # unread)
     ("version_1_with_disc", "scone-cone-problem 1\nn 2\nobjective 1 0 0\nD 1 0 0 1 0 0 1\n", ["0.5", "0"], 2,
-     ["line 4: this record needs 'scone-cone-problem 2' on the first line"]),
-    ("comment_in_header", "scone-cone-problem 2\n# no\nn 2\nobjective 1 0 0\nD 1 0 0 1 0 0 1\n", ["0.5", "0"], 2,
+     [MESSAGE_O % 1]),
+    ("comment_in_header", "scone-cone-problem 3\n# no\nn 2\nobjective 0 1 0\nD 1 0 0 1 0 0 1\n", ["0.5", "0"], 2,
      ["line 2: expected: n <number of variables>"]),
     # [[0, 1], [1, 0]] has the eigenvalue -1
     ("zero_pivot", P1 + "P 2\n0 0\n1 0\n0 1\n", ["0"], 1, ["constraints violated      = 1 of 1"]),
@@ -613,16 +662,16 @@ CHECKS = [
     ("threshold_coupled_inside", HEAD2 + "C 1\n1 0 0 1e-170 -1e-340 0\n" + BOX3, ["1", "0.6"], 0, ["constraints violated      = 0 of 2"]),
     ("threshold_cone_outside", HEAD2 + "Q 1 0 0 1 0 0 1e-170 -1e-340 0\n" + BOX3, ["1", "0.4"], 1, ["constraints violated      = 1 of 2"]),
     # 0.6 and 0.8 are not binary numbers: the ball of 1 - 0.36 - 0.64 contains zero, and the checker says so
-    ("on_the_boundary", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nU 1 0 0 1\n", ["0.6", "0.2"], 3, ["undecided at 1000 bits    = 1"]),
+    ("on_the_boundary", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nU 1 0 0 1\n", ["0.6", "0.2"], 3, ["undecided at 1000 bits    = 1"]),
     ("graded_P2_violated", P1 + "P 2\n1 0\n1e-232 0\n0 1\n", ["1e-470"], 1, ["constraints violated      = 1 of 1"]),
     # An inequality that repeats an equality, at a y that satisfies the equality to 40 digits: the inequality is then
     # violated by rounding.  Named with --boundary it is judged as the equality is.
-    ("boundary_record_as_it_stands", "scone-cone-problem 2\nn 3\nobjective 1 0 0 0\nD 1 0 0 1 0 0 1 0 0\nE -0.8 -0.3 -0.7 0.8\nL -0.8 -0.3 -0.7 0.8\n",
+    ("boundary_record_as_it_stands", "scone-cone-problem 3\nn 3\nobjective 0 1 0 0\nD 1 0 0 1 0 0 1 0 0\nE -0.8 -0.3 -0.7 0.8\nL -0.8 -0.3 -0.7 0.8\n",
      ["0.5", "0.2", "1.3624" + "9" * 36], 1, ["constraints violated      = 1 of 2", "equalities not satisfied  = 0 of 1"]),
-    ("boundary_record_named", "scone-cone-problem 2\nn 3\nobjective 1 0 0 0\nD 1 0 0 1 0 0 1 0 0\nE -0.8 -0.3 -0.7 0.8\nL -0.8 -0.3 -0.7 0.8\n",
+    ("boundary_record_named", "scone-cone-problem 3\nn 3\nobjective 0 1 0 0\nD 1 0 0 1 0 0 1 0 0\nE -0.8 -0.3 -0.7 0.8\nL -0.8 -0.3 -0.7 0.8\n",
      ["0.5", "0.2", "1.3624" + "9" * 36], 0, ["constraints violated      = 0 of 2", "on the boundary (--boundary) = 1"], ["--boundary", "6"]),
     # the option does not excuse a record that is violated by more than rounding
-    ("boundary_record_violated", "scone-cone-problem 2\nn 3\nobjective 1 0 0 0\nD 1 0 0 1 0 0 1 0 0\nE -0.8 -0.3 -0.7 0.8\nL -0.8 -0.3 -0.7 0.8\n",
+    ("boundary_record_violated", "scone-cone-problem 3\nn 3\nobjective 0 1 0 0\nD 1 0 0 1 0 0 1 0 0\nE -0.8 -0.3 -0.7 0.8\nL -0.8 -0.3 -0.7 0.8\n",
      ["0.5", "0.2", "1.36"], 1, ["constraints violated      = 1 of 2"], ["--boundary", "6"]),
 ]
 
@@ -632,7 +681,7 @@ def nearly_repeated_column(k):
     """|u1 + i u2| <= 1 and |u2 + i u3| <= 1, maximise u1 + u3 (the optimum is 2, at u = (1, 0, 1)), written in
     variables y with u1 = y1 + y3, u2 = y2, u3 = 1e-k y3.  The third column of the constraint rows is the first
     one up to 1e-k: a cancellation depth of 2^(3.32 k), and a solution of size 1e+k in the variables of the file."""
-    return ("scone-cone-problem 2\nn 3\nobjective 1 0 1." + "0" * (k - 1) + "1 0\n"
+    return ("scone-cone-problem 3\nn 3\nobjective 0 1 0 1." + "0" * (k - 1) + "1\n"
             "D 1 0 0 1 0 0 1 1 0\nD 1 0 0 0 0 1 0 0 1e-%d\n" % k)
 
 
@@ -648,7 +697,7 @@ def polynomial_on_a_grid():
     sum_j 1 / prod_{i != j} |x_j - x_i| = 40^40 / 40!.  82 linear rows in the 41 coefficients of the monomials, whose
     columns cancel by 2^52: every number of the file is an exact decimal (x_j^k = (5 (j - 20))^k / 100^k)."""
     n = 40
-    lines = ["scone-cone-problem 2", "n %d" % (n + 1), "objective " + " ".join(["0"] * n + ["1"]) + " 0"]
+    lines = ["scone-cone-problem 3", "n %d" % (n + 1), "objective 0 " + " ".join(["0"] * n + ["1"])]
     for j in range(n + 1):
         powers = [(5 * (j - 20)) ** k for k in range(n + 1)]
         lines.append("L 1 " + " ".join(decimal(-v, 2 * k) for k, v in enumerate(powers)))
@@ -657,7 +706,7 @@ def polynomial_on_a_grid():
 
 
 LADDER_RUNG = [t for t in TOYS if t[0] == "ladder_rung_becomes_feasible"][0][2]   # a linear program in a coupled-channel block
-ONE_ROW_1E50 = "scone-cone-problem 2\nn 2\nobjective 1 1 0\nL 2e50 -1e50 0\nL 1 0 -1\nL 0 1 0\nL 0 0 1\n"
+ONE_ROW_1E50 = "scone-cone-problem 3\nn 2\nobjective 0 1 1\nL 2e50 -1e50 0\nL 1 0 -1\nL 0 1 0\nL 0 0 1\n"
 BEST_ITERATE = [t for t in TOYS if t[0] == "ladder_keeps_the_best_iterate"][0]
 # name, exact optimum, problem, options, and possibly a text: solved with --ortho gs and with --ortho fast.  Both
 # must give the optimum, name their route in the report, print the same cancellation depth, and print the text.
@@ -669,9 +718,9 @@ ROUTES_SOLVED = [
     ("many_rows", 20.0 * S2, MANY_ROWS, []),
     # equalities: the columns are those of the free variables
     ("equalities", math.sqrt(851.0) / 30.0 + 1.0 / S2, [t for t in TOYS if t[0] == "equality_residue_in_a_used_row"][0][2], []),
-    ("common_scale", S2, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1e155 0e155 0e155 1e155 0e155 0e155 1e155\n", [],
+    ("common_scale", S2, "scone-cone-problem 3\nn 2\nobjective 0 1 1\nD 1e155 0e155 0e155 1e155 0e155 0e155 1e155\n", [],
      "a scale common to all constraints is removed: the solver's variables are divided by 2^514"),
-    ("common_scale_small", S2, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nH 2\n1e-300 0 0 0 0 0\n0 0 1e-300 0 0 1e-300\n1e-300 0 0 0 0 0\n", [],
+    ("common_scale_small", S2, "scone-cone-problem 3\nn 2\nobjective 0 1 1\nH 2\n1e-300 0 0 0 0 0\n0 0 1e-300 0 0 1e-300\n1e-300 0 0 0 0 0\n", [],
      "a scale common to all constraints is removed: the solver's variables are divided by 2^-997"),
     # an entry of --work that iterates at 512 bits, more than the 261 the fast route certifies of each row, to a gap of
     # 1e-60: allowed by the rule on the tolerances (1e-60 is above 3e-67)
@@ -680,7 +729,7 @@ ROUTES_SOLVED = [
     ("one_row_at_1e50", 3.0, ONE_ROW_1E50, ["--work", "dd,mp192/dd,mp320"]),
     ("best_iterate", BEST_ITERATE[1], BEST_ITERATE[2], ["--gap", "1e-25"]),
     # a metric of norm-bounded blocks that happen to be all the blocks: the inner product is over all rows
-    ("unitarity_metric_all_rows", 2.0, "scone-cone-problem 2\nn 2\nobjective 0 1 0\nU 1 0 0 1\nD 1e60 0 0 1 0 0 1\n", ["--metric", "unitarity"]),
+    ("unitarity_metric_all_rows", 2.0, "scone-cone-problem 3\nn 2\nobjective 0 0 1\nU 1 0 0 1\nD 1e60 0 0 1 0 0 1\n", ["--metric", "unitarity"]),
 ]
 # The fast route computes with integers only: its T and Q (SCONE_ORTHO_HASH=1) hash the same on every machine, with
 # every compiler and on any number of threads.  Replace a hash only after a deliberate change of the rows that the
@@ -694,12 +743,12 @@ ROUTES_HASHES = [
 # cannot certify and Gram-Schmidt names the variable); --ortho fast refuses with the reason of its own routine.
 ROUTES_REFUSED = [
     # two rows, three unknowns
-    ("fewer_rows_than_unknowns", "scone-cone-problem 2\nn 3\nobjective 1 1 0 0\nD 1 0 0 1 0 0 1 1 1\n", [],
+    ("fewer_rows_than_unknowns", "scone-cone-problem 3\nn 3\nobjective 0 1 1 0\nD 1 0 0 1 0 0 1 1 1\n", [],
      "variable 3 of the file (counting from 1) is linearly dependent on the previous ones: the problem is rank deficient at 768 bits (raise --prec)"),
-    ("column_of_zeros", "scone-cone-problem 2\nn 3\nobjective 1 1 0 0\nD 1 0 0 1 0 0 1 0 0\nD 2 0 0 1 0 0 1 0 0\n", [],
+    ("column_of_zeros", "scone-cone-problem 3\nn 3\nobjective 0 1 1 0\nD 1 0 0 1 0 0 1 0 0\nD 2 0 0 1 0 0 1 0 0\n", [],
      "variable 3 of the file (counting from 1): no inequality constraint depends on it."),
     # six rows; the third column is the first one
-    ("repeated_column", "scone-cone-problem 2\nn 3\nobjective 1 1 0 0\nD 1 0 0 1 0 0 1 1 0\nD 1 0 0 2 0 0 3 2 0\nD 1 0 0 0 1 1 0 0 1\n", [],
+    ("repeated_column", "scone-cone-problem 3\nn 3\nobjective 0 1 1 0\nD 1 0 0 1 0 0 1 1 0\nD 1 0 0 2 0 0 3 2 0\nD 1 0 0 0 1 1 0 0 1\n", [],
      "variable 3 of the file (counting from 1) is linearly dependent on the previous ones: the problem is rank deficient at 768 bits (raise --prec)"),
     # a depth of 2^698, beyond what Gram-Schmidt accepts at 768 bits (and beyond the range of the fast routine)
     ("nearly_repeated_column_1e-210", nearly_repeated_column(210), [],
@@ -718,13 +767,13 @@ def nines(k):
 
 
 DISC_TEXT = DISC.decode()
-TINY_PIVOT = ("scone-cone-problem 2\nn 5\nobjective 0 0 0 0 1 0\nD 2 0 0 1 0 0 1 0 0 0 0 0 0\nD 2 0 0 0 0 0 0 1 0 0 1 0 0\n"
+TINY_PIVOT = ("scone-cone-problem 3\nn 5\nobjective 0 0 0 0 0 1\nD 2 0 0 1 0 0 1 0 0 0 0 0 0\nD 2 0 0 0 0 0 0 1 0 0 1 0 0\n"
               "L 1 0 0 0 -1 -1\nL 1 0 0 0 0 1\nE -0.5 0.7 0.3 1.1 0 0\n")
-EQ_AND_ROW = "scone-cone-problem 2\nn 3\nobjective 1 0 0 0\nD 1 0 0 1 0 0 1 0 0\nE -0.8 -0.3 -0.7 0.8\n"
-TWO_EQUALITIES_202 = "scone-cone-problem 2\nn 3\nobjective 1 0 1 0\nD 1 0 0 1 0 0 0 0 1\nE 0 0 1 1\nE 0 0 1 1." + "0" * 201 + "1\n"
+EQ_AND_ROW = "scone-cone-problem 3\nn 3\nobjective 0 1 0 0\nD 1 0 0 1 0 0 1 0 0\nE -0.8 -0.3 -0.7 0.8\n"
+TWO_EQUALITIES_202 = "scone-cone-problem 3\nn 3\nobjective 0 1 0 1\nD 1 0 0 1 0 0 0 0 1\nE 0 0 1 1\nE 0 0 1 1." + "0" * 201 + "1\n"
 # 0.3 y2 + 0.1 y3 = 0.1 and 0.6 y2 + 0.2 y3 = 0.2 + 1e-250
-CONTRADICT_250 = "scone-cone-problem 2\nn 3\nobjective 1 0 1 0\nD 1 0 0 1 0 0 0 0 1\nE -0.1 0 0.3 0.1\nE -0.2" + "0" * 248 + "1 0 0.6 0.2\n"
-NEARLY_SINGULAR = "scone-cone-problem 2\nn 2\nobjective 1 0 0\nD 1 0 0 1 0 0 1\nP 2\n1 1 0\n0.3 0.3 0\n%s %s 0\n"   # (1 + y1) [[1, 0.3], [0.3, x]]
+CONTRADICT_250 = "scone-cone-problem 3\nn 3\nobjective 0 1 0 1\nD 1 0 0 1 0 0 0 0 1\nE -0.1 0 0.3 0.1\nE -0.2" + "0" * 248 + "1 0 0.6 0.2\n"
+NEARLY_SINGULAR = "scone-cone-problem 3\nn 2\nobjective 0 1 0\nD 1 0 0 1 0 0 1\nP 2\n1 1 0\n0.3 0.3 0\n%s %s 0\n"   # (1 + y1) [[1, 0.3], [0.3, x]]
 # name, exact optimum, problem, options, texts the output must contain
 READER_SOLVED = [
     # A fixed part of the amplitude near threshold, S_0 = 1 - 3e-226 next to eta = 1: unitarity is y1^2 <= 6 + 2 y2 and
@@ -736,15 +785,15 @@ READER_SOLVED = [
     ("fixed_part_below_the_rounding", 1.5, HEAD2 + "D 1 " + nines(340) + " 0 0 1e-170 -1e-340 0\n" + BOX3, [], []),
     # |(1 - 1e-231) + 1e-115 i y1| <= 1 is y1^2 <= 1/5.  Were the constant 1e-231 taken for zero for every y,
     # y1 = 0 would be imposed as an equality in disguise: optimum 0.
-    ("pole_231_nines", math.sqrt(0.2), "scone-cone-problem 2\nn 1\nobjective 1 0\nD 1 " + nines(231) + " 0 0 1e-115\n", [], []),
+    ("pole_231_nines", math.sqrt(0.2), "scone-cone-problem 3\nn 1\nobjective 0 1\nD 1 " + nines(231) + " 0 0 1e-115\n", [], []),
     # |(1 - 1e-250) + 1e-125 i y1| <= 1 is y1^2 <= 2, next to |y2| <= 1: max y1 + y2 = sqrt 2 + 1 (with the same zero
     # it would be 1).  The rows of the first disc are 2^415 times its constants.
-    ("pole_250_nines_longer_ladder", 1.0 + S2, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1 " + nines(250) + " 0 0 1e-125 0 0\nD 1 0 0 0 0 1 0\n",
+    ("pole_250_nines_longer_ladder", 1.0 + S2, "scone-cone-problem 3\nn 2\nobjective 0 1 1\nD 1 " + nines(250) + " 0 0 1e-125 0 0\nD 1 0 0 0 0 1 0\n",
      ["--metric", "unitarity", "--work", "dd,mp192/dd,mp576"], ["certified at high precision"]),
     # Two channels, the second nearly closed: S = [[(y1 + i y2) / 2, 1e-128], [1e-128, 1 - 1e-250]]; the largest singular
     # value is 1 where (1 - y1 / 2) 1e-250 = 1e-256, so max y1 = 2 - 2e-6 (with 1e-250 taken for zero: "infeasible").
     ("nearly_closed_channel", 2.0 - 2e-6,
-     "scone-cone-problem 2\nn 2\nobjective 1 0 0\nC 2\n0 0 0.5 0 0 0.5\n1e-128 0 0 0 0 0\n" + nines(250) + " 0 0 0 0 0\n", [], []),
+     "scone-cone-problem 3\nn 2\nobjective 0 1 0\nC 2\n0 0 0.5 0 0 0.5\n1e-128 0 0 0 0 0\n" + nines(250) + " 0 0 0 0 0\n", [], []),
     # The second equality is three times the first plus 1e-250 y4: y4 = 0, and 1 - y4 - y5 >= 0 gives max y5 = 1, with a
     # pivot below the rounding of the rest of its line.
     ("pivot_below_the_rounding_of_its_line", 1.0, TINY_PIVOT + "E -1.5 2.1 0.9 3.3 1e-250 0\n", [], []),
@@ -752,15 +801,15 @@ READER_SOLVED = [
     ("constant_of_a_solved_equality", 0.5, TINY_PIVOT + "E -1.5" + "0" * 219 + "5 2.1 0.9 3.3 1e-220 0\n", [], []),
     # two equalities whose difference is 1e-240 y1 = 5e-241: y1 = 1/2 on the unit disc of (y1, y3), max y1 + y3 = 1/2 + sqrt(3)/2
     ("equalities_differ_by_1e-240", 0.5 + math.sqrt(3.0) / 2.0,
-     "scone-cone-problem 2\nn 3\nobjective 1 0 1 0\nD 1 0 0 1 0 0 0 0 1\nE -0.1 0 0.3 0.7\nE -0.1" + "0" * 239 + "5 1e-240 0.3 0.7\n", [], []),
+     "scone-cone-problem 3\nn 3\nobjective 0 1 0 1\nD 1 0 0 1 0 0 0 0 1\nE -0.1 0 0.3 0.7\nE -0.1" + "0" * 239 + "5 1e-240 0.3 0.7\n", [], []),
     # two equalities that differ in the 202nd digit are two equalities, y2 = y3 = 0: the optimum is 1 at 768 bits;
     # merged into one equality they would give sqrt 2 for 1
     ("equalities_differ_in_202nd_digit", 1.0, TWO_EQUALITIES_202, [], []),
     ("equalities_differ_in_240th_digit", 1.0, TWO_EQUALITIES_202.replace("0" * 201, "0" * 239), [], []),
     # An equality that defines a variable which is also in a loose inequality, 1e21 - y3 >= 0.  Were the first variable
     # of the line eliminated, the problem that is left would sit 1e20 from the origin.
-    ("equality_defines_a_loose_variable", S2, "scone-cone-problem 2\nn 3\nobjective 1 1 0 0\nD 1 0 0 1 0 0 1 0 0\nL 1e21 0 0 -1\nE -1e20 1 1 1\n", [], []),
-    ("equality_defines_a_loose_variable_listed_first", S2, "scone-cone-problem 2\nn 3\nobjective 0 1 1 0\nD 1 0 0 0 0 1 0 0 1\nL 1e21 -1 0 0\nE -1e20 1 1 1\n", [], []),
+    ("equality_defines_a_loose_variable", S2, "scone-cone-problem 3\nn 3\nobjective 0 1 1 0\nD 1 0 0 1 0 0 1 0 0\nL 1e21 0 0 -1\nE -1e20 1 1 1\n", [], []),
+    ("equality_defines_a_loose_variable_listed_first", S2, "scone-cone-problem 3\nn 3\nobjective 0 0 1 1\nD 1 0 0 0 0 1 0 0 1\nL 1e21 -1 0 0\nE -1e20 1 1 1\n", [], []),
     # Records that do not depend on y and hold by less than a rounding, or with equality: both the reader and the final
     # check must say that they hold.
     ("constant_matrix_definite_by_1e-240", S2, DISC_TEXT + "P 2\n1 0 0\n0.3 0 0\n0.09" + "0" * 237 + "1 0 0\n", [], ["1 record does not depend on y: it holds and is dropped (line 5)"]),
@@ -771,8 +820,8 @@ READER_SOLVED = [
     ("constant_hermitian_singular_decimal", S2, DISC_TEXT + "H 2\n1 0 0 0 0 0\n0.6 0.8 0 0 0 0\n1 0 0 0 0 0\n", [], []),
     ("constant_channel_unitary_decimal", S2, DISC_TEXT + "C 1\n0.6 0.8 0 0 0 0\n", [], []),
     # files written at the two ends of the range of the numbers
-    ("disc_at_1e100000000", S2, "scone-cone-problem 2\nn 2\nobjective 1 1 0\n" + "D 1X 0X 0X 1X 0X 0X 1X\n".replace("X", "e100000000"), [], []),
-    ("disc_at_1e-100000000", S2, "scone-cone-problem 2\nn 2\nobjective 1 1 0\n" + "D 1X 0X 0X 1X 0X 0X 1X\n".replace("X", "e-100000000"), [], []),
+    ("disc_at_1e100000000", S2, "scone-cone-problem 3\nn 2\nobjective 0 1 1\n" + "D 1X 0X 0X 1X 0X 0X 1X\n".replace("X", "e100000000"), [], []),
+    ("disc_at_1e-100000000", S2, "scone-cone-problem 3\nn 2\nobjective 0 1 1\n" + "D 1X 0X 0X 1X 0X 0X 1X\n".replace("X", "e-100000000"), [], []),
 ]
 # name, problem, exit status, text: infeasible by less than a rounding of 768 bits, or numbers outside the range
 READER_REFUSED = [
@@ -780,7 +829,7 @@ READER_REFUSED = [
     ("constant_matrix_indefinite_by_1e-240", DISC_TEXT + "P 2\n1 0 0\n0.3 0 0\n0.08" + "9" * 238 + " 0 0\n", 3,
      "line 5: this constraint does not depend on y, and it does not hold: the problem is infeasible"),
     ("matrix_indefinite_by_1e-240_through_an_equality",
-     "scone-cone-problem 2\nn 3\nobjective 1 1 0 0\nD 1 0 0 1 0 0 1 0 0\nE -1 0 0 1\nP 2\n1 0 0 0\n0.3 0 0 0\n0 0 0 0.08" + "9" * 238 + "\n", 3,
+     "scone-cone-problem 3\nn 3\nobjective 0 1 1 0\nD 1 0 0 1 0 0 1 0 0\nE -1 0 0 1\nP 2\n1 0 0 0\n0.3 0 0 0\n0 0 0 0.08" + "9" * 238 + "\n", 3,
      "line 6: this constraint does not depend on y once the equalities are imposed, and it does not hold: the problem is infeasible"),
     # |1 + 1e-300 i| <= 1 as a disc, and |1 + 1e-200 i| <= 1 as one channel
     ("constant_disc_outside_by_1e-300", DISC_TEXT + "D 1 1 1e-300 0 0 0 0\n", 3,
@@ -792,10 +841,10 @@ READER_REFUSED = [
      "line 6: this constraint does not depend on y once the equalities are imposed, and it does not hold: the problem is infeasible"),
     ("equalities_contradict_by_1e-250", CONTRADICT_250, 3, "line 6: this equality contradicts the others"),
     # numbers outside the range of the program
-    ("number_above_the_range", "scone-cone-problem 2\nn 2\nobjective 1 1 0\n" + "D 1X 0X 0X 1X 0X 0X 1X\n".replace("X", "e100000001"), 1,
+    ("number_above_the_range", "scone-cone-problem 3\nn 2\nobjective 0 1 1\n" + "D 1X 0X 0X 1X 0X 0X 1X\n".replace("X", "e100000001"), 1,
      "line 4: a number outside the range of this program: a number that is not zero must lie between 1e-100000000 and 1e+100000000 in size"),
     ("number_below_the_range", DISC_TEXT + "L 0.099e-99999999 1 0\n", 1, "line 5: a number outside the range of this program"),
-    ("objective_outside_the_range", DISC_TEXT.replace("objective 1 1 0", "objective 1 1e-300000000 0"), 1, "line 3: a number outside the range of this program"),
+    ("objective_outside_the_range", replaced(DISC_TEXT, "objective 0 1 1", "objective 0 1 1e-300000000"), 1, "line 3: a number outside the range of this program"),
 ]
 # name, exact optimum, problem, the refusal at 768 bits: what the rounded numbers of the solve and of the final check
 # cannot show is refused with the line and the --prec that would do, and with that --prec the problem is solved
@@ -829,7 +878,7 @@ READER_ROUNDED = [
     # an inequality that repeats an equality vanishes exactly, which rounded numbers cannot tell from vanishing nearly
     ("inequality_repeats_an_equality", EQ_AND_ROW + "L -0.8 -0.3 -0.7 0.8\n",
      "line 6: once the equalities are substituted, some numbers of this record are not told from zero at --prec 768", None),
-    ("disc_pinned_to_its_edge", "scone-cone-problem 2\nn 3\nobjective 0 0 1 0\nD 1 0 0 1 0 0 1 0 0\nL 1 0 0 -1\nL 1 0 0 1\nE -0.6 1 0 0\nE -0.8 0 1 0\n",
+    ("disc_pinned_to_its_edge", "scone-cone-problem 3\nn 3\nobjective 0 0 0 1\nD 1 0 0 1 0 0 1 0 0\nL 1 0 0 -1\nL 1 0 0 1\nE -0.6 1 0 0\nE -0.8 0 1 0\n",
      "line 4: 768 bits do not decide whether the matrix of this record vanishes on a direction for every y once the equalities are imposed", None),
 ]
 # problems of every kind of record, for the test of the reader on itself (SCONE_CHECK_FRACTIONS): the numbers of every
@@ -839,10 +888,22 @@ READER_FRACTIONS = ["unitarity_elastic", "disc_shifted", "linear_only", "second_
                       "matrix_entry_repeats_an_equality", "unitarity_fixed_to_zero", "closed_channel_rotated", "records_each_at_their_own_scale"]
 
 
+# A cone text whose line 1 is "scone-cone-problem", blanks, a version of 1 to 18 digits and blanks (the reader's rule)
+CONE_HEADER = re.compile(rb"scone-cone-problem [ \t]*([0-9]{1,18})[ \t]*")
+CONE_TEXTS_OF_ANOTHER_VERSION = []   # (name, line 1) of each text that write() was given with another line 1 (the last case)
+
+
 def write(name, data):
+    data = data if isinstance(data, bytes) else data.encode()
+    if data.startswith(b"scone-cone-problem") and name not in CONE_TEXTS_AS_WRITTEN:
+        line = data.split(b"\n", 1)[0]
+        line = line[:-1] if line.endswith(b"\r") else line
+        m = CONE_HEADER.fullmatch(line)
+        if not (m and int(m.group(1)) == 3):
+            CONE_TEXTS_OF_ANOTHER_VERSION.append((name, line[:60].decode("utf-8", "replace")))
     path = os.path.join(OUT, name)
     with open(path, "wb") as f:
-        f.write(data if isinstance(data, bytes) else data.encode())
+        f.write(data)
     return path
 
 
@@ -909,12 +970,12 @@ def last_report(out):
 
 
 # ---- which route computes the change of variables, and the scales of a file ----------------------------------
-SCALES_THREE_DISCS = ("scone-cone-problem 2\nn 3\nobjective 1 1 1 0\nD 1 0 0 1 0 0.3 0.4 0 0\nD 1 0 0 0.2 0.1 1 0 0 0\n"
+SCALES_THREE_DISCS = ("scone-cone-problem 3\nn 3\nobjective 0 1 1 1\nD 1 0 0 1 0 0.3 0.4 0 0\nD 1 0 0 0.2 0.1 1 0 0 0\n"
                          "D 1e%d 0 0 0 0 0 0 1e%d 0\n")
 # |y1 + (0.3 + 0.4 i) y2| <= 1 and |(0.2 + 0.1 i) y1 + y2| <= 1 both hold with equality at the optimum of y1 + y2
 # (their intersection, by Newton's method at 80 digits); the third disc, |y3| <= 1, adds one
 SCALES_THREE_DISCS_OPTIMUM = 2.5418747977805617953296
-SCALES_BOOTSTRAP_SHAPE = ("scone-cone-problem 1\nn 3\nobjective -0.308599 0.353697 0.521895 0\n"
+SCALES_BOOTSTRAP_SHAPE = ("scone-cone-problem 3\nn 3\nobjective 0 -0.308599 0.353697 0.521895\n"
                       "U -0.244931 -0.004565 -0.050509 0.151593 0.288723 -0.406140\nU -0.471653 0.335765 -0.067233 0.262280 -0.497894 -0.054613\n"
                       "U 0.221540 -0.271238 0.445271 0.401427 -0.469410 -0.474554\n"
                       "L 0 -0.981590e%d 0.762468e%d 0.372968e%d\nL 0 0.938081e%d 0.451705e%d 0.055259e%d\nL 0 0.527402e%d 0.878334e%d 0.105719e%d\n")
@@ -931,9 +992,8 @@ def scales_many_rows_plus_one_variable(e, base=None, n=40):
             out.append(line)
         elif i == 1:
             out.append("n %d" % (n + 1))
-        elif i == 2:
-            t = line.split()
-            out.append(" ".join(t[:-1] + ["1", t[-1]]))
+        elif i == 2:   # (the constant first: the coefficient of the new variable goes last)
+            out.append(line + " 1")
         else:
             out.append(line + (" 0 0" if line.startswith("D ") else " 0"))
     out.append("D 1e%d 0 0 " % e + " ".join(["0 0"] * n) + " 1e%d 0" % e)
@@ -948,7 +1008,7 @@ def scales_benchmark_like():
     y0 = [rng.uniform(-1, 1) for _ in range(n)]
     norm = math.sqrt(sum(v * v for v in y0))
     y0 = [0.05 * v / norm for v in y0]
-    lines = ["scone-cone-problem 1", "n %d" % n, "objective " + " ".join("%.4f" % rng.uniform(-1, 1) for _ in range(n)) + " 0"]
+    lines = ["scone-cone-problem 3", "n %d" % n, "objective 0 " + " ".join("%.4f" % rng.uniform(-1, 1) for _ in range(n))]
     for _ in range(30):   # Im g has a component of 0.3 to 1 along y0, so that Im g.y0 > |g.y0|^2 / 2
         a = rng.uniform(0.3, 1.0)
         re = [rng.uniform(-1, 1) for _ in range(n)]
@@ -973,7 +1033,7 @@ def route_and_scales():
     # Three files whose scales are beyond what the exact products modulo primes are safe for: --ortho auto solves them, says
     # why Gram-Schmidt ran, and writes the y.txt of --ortho gs byte for byte.
     for name, exact, text, said in (
-            ("rows_at_1e74_next_to_unitarity", 2.0 + 2.0 * S2, "scone-cone-problem 1\nn 2\nobjective 1 1 0\nU 0.5 0 0 0.5\nL 0 1e74 0\nL 0 -1e74 1e74\n",
+            ("rows_at_1e74_next_to_unitarity", 2.0 + 2.0 * S2, "scone-cone-problem 3\nn 2\nobjective 0 1 1\nU 0.5 0 0 0.5\nL 0 1e74 0\nL 0 -1e74 1e74\n",
              [because + "the file as a whole is written too far from scale one for the exact products modulo primes",
               "the constants of every constraint are at least 2^247 times the size of the rows next to them (line 4 comes nearest to one)",
               "a scale common to all constraints is removed: the solver's variables are divided by 2^247"]),
@@ -1012,7 +1072,7 @@ def route_and_scales():
 
     # 0 <= y1 <= 2 with the upper bound written at 1e170, and 0 <= y2 <= 1: the maximum of y1 + y2 is 3.  The file is
     # refused, with the record, although y1 >= 0 has a row of unit size: that row does not say where y1 ends.
-    path = write("scales_one_row_at_1e170.cone", "scone-cone-problem 2\nn 2\nobjective 1 1 0\nL 2e170 -1e170 0\nL 1 0 -1\nL 0 1 0\nL 0 0 1\n")
+    path = write("scales_one_row_at_1e170.cone", "scone-cone-problem 3\nn 2\nobjective 0 1 1\nL 2e170 -1e170 0\nL 1 0 -1\nL 0 1 0\nL 0 0 1\n")
     for route in ("auto", "gs"):
         code, out = solve(path, ["--ortho", route])
         want = "line 4: in the variables of the solver the rows of this constraint are 2^-566 times the size of its constants along one direction"
@@ -1021,13 +1081,13 @@ def route_and_scales():
         total += 1
     # Where that refusal begins: at rows 2^-511 of their constants, whose squares are no longer normal doubles.  The disc
     # y1^2 + y2^2 <= 2 y2 next to y2 <= 1.5 written at 1eK: solved at 1e150 (2^-499), refused with the record at 1e155 (2^-516).
-    path = write("scales_disc_next_to_a_row_at_1e150.cone", "scone-cone-problem 2\nn 2\nobjective 0 1 0\nU 1 0 0 1\nL 1.5e150 0 -1e150\n")
+    path = write("scales_disc_next_to_a_row_at_1e150.cone", "scone-cone-problem 3\nn 2\nobjective 0 0 1\nU 1 0 0 1\nL 1.5e150 0 -1e150\n")
     for route in ("auto", "gs"):
         code, out = solve(path, ["--ortho", route])
         ok = solved(code, out, 1.5) and "outside the range of the iteration" not in out
         failed += report(ok, "scales: disc_next_to_a_row_at_1e150, --ortho " + route, f"exit {code}   expected 0 and the optimum 1.5", out)
         total += 1
-    path = write("scales_disc_next_to_a_row_at_1e155.cone", "scone-cone-problem 2\nn 2\nobjective 0 1 0\nU 1 0 0 1\nL 1.5e155 0 -1e155\n")
+    path = write("scales_disc_next_to_a_row_at_1e155.cone", "scone-cone-problem 3\nn 2\nobjective 0 0 1\nU 1 0 0 1\nL 1.5e155 0 -1e155\n")
     code, out = solve(path, [])
     want = "line 5: in the variables of the solver the rows of this constraint are 2^-516 times the size of its constants along one direction"
     ok = code == 1 and want in out and "outside the range of the iteration" in out and "path iterations" not in out and "result:" not in out
@@ -1035,7 +1095,7 @@ def route_and_scales():
     total += 1
     # The same kind of direction within the range of the iteration: five unitarity records of order one on four variables
     # and two rows through the origin written at 1e40.  The exact products are not kept, and the run is that of --ortho gs.
-    path = write("scales_rows_at_1e40_on_two_of_four_variables.cone", "scone-cone-problem 1\nn 4\nobjective 0.960350 -0.763868 -0.163754 0.514282 0\n"
+    path = write("scales_rows_at_1e40_on_two_of_four_variables.cone", "scone-cone-problem 3\nn 4\nobjective 0 0.960350 -0.763868 -0.163754 0.514282\n"
                  "U -0.105177 -0.451714 0.321274 -0.405870 0.082788 0.409704 -0.285302 -0.414053\n"
                  "U -0.081828 -0.259337 0.051047 -0.440889 0.065454 0.447450 0.130626 0.082997\n"
                  "U -0.438138 0.085541 -0.450411 -0.278918 0.056665 -0.366825 -0.080861 0.040686\n"
@@ -1078,8 +1138,8 @@ def route_and_scales():
     # unitarity row next to a disc written at 1e300, and unitarity records next to rows through the origin at 1e100 or 1e74.
     for name, exact, text, shift in (
             ("generic_unitarity_row_next_to_a_disc_at_1e300", 1.0,
-             "scone-cone-problem 2\nn 2\nobjective 1 0 0\nU 0.3 0.4 -0.2 0.5\nD 1e300 0e300 0e300 1e300 0e300 0e300 1e300\n", "2^996"),
-            ("rows_at_1e100_next_to_unitarity", 2.0 + 2.0 * S2, "scone-cone-problem 1\nn 2\nobjective 1 1 0\nU 0.5 0 0 0.5\nL 0 1e100 0\nL 0 -1e100 1e100\n", "2^333"),
+             "scone-cone-problem 3\nn 2\nobjective 0 1 0\nU 0.3 0.4 -0.2 0.5\nD 1e300 0e300 0e300 1e300 0e300 0e300 1e300\n", "2^996"),
+            ("rows_at_1e100_next_to_unitarity", 2.0 + 2.0 * S2, "scone-cone-problem 3\nn 2\nobjective 0 1 1\nU 0.5 0 0 0.5\nL 0 1e100 0\nL 0 -1e100 1e100\n", "2^333"),
             ("linear_rows_at_1e74_bootstrap_shape", 2.49165869485863545, SCALES_BOOTSTRAP_SHAPE % ((74,) * 9), "2^241")):
         path = write("scales_" + name + ".cone", text)
         res = [solve(path, ["--ortho", route]) for route in ("auto", "gs", "fast")]
@@ -1090,7 +1150,7 @@ def route_and_scales():
 
     # What one factor cannot repair is still said: a row at 1e300 next to a unitarity record of order one leaves a
     # variable that the rank test cannot tell from the others at 768 bits, and the message names that possibility
-    path = write("scales_column_lost_to_a_scale.cone", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nU 0.3 0.4 -0.2 0.5\nL 2e300 -1e300 -1e300\n")
+    path = write("scales_column_lost_to_a_scale.cone", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nU 0.3 0.4 -0.2 0.5\nL 2e300 -1e300 -1e300\n")
     code, out = solve(path, ["--ortho", "auto"])
     wants = ["variable 2 of the file (counting from 1) is linearly dependent on the previous ones: the problem is rank deficient at 768 bits (raise --prec)",
              "written at a scale that far below the rest: then write the constraints in comparable units"]
@@ -1100,7 +1160,7 @@ def route_and_scales():
     # A disc written at 1e-300000000 or at 1e300000000, beyond the range of the solver: refused with the line and the
     # range, not called "linearly dependent" nor a file in which "no inequality constraint depends on" y.
     for name, e in (("disc_at_1e-300000000", -300000000), ("disc_at_1e300000000", 300000000)):
-        path = write("scales_" + name + ".cone", "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD " + " ".join(t + "e%d" % e for t in "1 0 0 1 0 0 1".split()) + "\n")
+        path = write("scales_" + name + ".cone", "scone-cone-problem 3\nn 2\nobjective 0 1 1\nD " + " ".join(t + "e%d" % e for t in "1 0 0 1 0 0 1".split()) + "\n")
         for route in ("auto", "gs"):
             code, out = solve(path, ["--ortho", route])
             ok = (code == 1 and "line 4: " in out and any(t in out for t in ("beyond 2^+-500000000 (about 1e+-150000000)", "is not a number", "a number outside the range of this program"))
@@ -1109,7 +1169,7 @@ def route_and_scales():
             total += 1
     # ... and at the two ends of the range that the format documents the unit disc is solved as at scale one
     for name, e in (("disc_at_1e-100000000", -100000000), ("disc_at_1e100000000", 100000000)):
-        path = write("scales_" + name + ".cone", "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD " + " ".join(t + "e%d" % e for t in "1 0 0 1 0 0 1".split()) + "\n")
+        path = write("scales_" + name + ".cone", "scone-cone-problem 3\nn 2\nobjective 0 1 1\nD " + " ".join(t + "e%d" % e for t in "1 0 0 1 0 0 1".split()) + "\n")
         code, out = solve(path, ["--ortho", "auto"])
         failed += report(solved(code, out, S2) and "a scale common to all constraints is removed" in out, "scales: " + name, f"exit {code}   expected 0 and sqrt 2", out)
         total += 1
@@ -1181,17 +1241,19 @@ OPTIONS_BAD_VALUES = [
     ("--rho", "-1", "the proximal weight of the path is a number from 0 to 1e6"), ("--rho", "x", "a number from 0 to 1e6"),
 ]
 # the unit disc and the disc of radius 2 around (0, 2): max y1 + y2 = sqrt 2; max y1 - y2 = (sqrt 15 - 1) / 4, where the two circles meet
-OPTIONS_OBJECTIVES_DISC = "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1 0 0 1 0 0 1\nU 0.5 0 0 0.5\n"
-# name, the objectives file, exit status, texts
+OPTIONS_OBJECTIVES_DISC = "scone-cone-problem 3\nn 2\nobjective 0 1 1\nD 1 0 0 1 0 0 1\nU 0.5 0 0 0.5\n"
+# name, the objectives file, exit status, texts (line 1 of each file is its first line, CONE_LIST: the lines that the
+# messages name are those of the file)
 OPTIONS_OBJECTIVES = [
-    ("the_same_label_twice", b"a: 1 1 0\na: 1 -1 0\n", 2, ["line 2: the label 'a' is that of line 1 already", "every label must be different"]),
-    ("labels_that_differ_in_case", b"a: 1 1 0\nb: 1 0 0\nA: 1 -1 0\n", 2, ["line 3: the label 'A' differs from 'a' of line 1 only in the case of its letters"]),
-    ("a_label_and_the_name_of_a_line_without", b"obj1: 1 1 0\n1 -1 0\n", 2, ["line 2: the label 'obj1' is that of line 1 already"]),
-    ("form_feed_between_numbers", b"a: 1 1 0\nb: 1 \x0c-1 0\n", 1, ["line 2: a control character (code 12) in this line"]),
-    ("carriage_return_between_numbers", b"a: 1 1 0\nb: 1\r-1 0\n", 1, ["line 2: a control character (code 13) in this line"]),
-    ("a_label_that_is_a_path", b"a: 1 1 0\n../b: 1 -1 0\n", 1, ["line 2: the label '../b' cannot name a directory"]),
-    ("a_word_among_the_numbers", b"a: 1 1 0\nb: 1 x 0\n", 1, ["line 2: 'x' is not a number"]),
-    ("too_few_numbers", b"a: 1 1 0\nb: 1 -1\n", 1, ["line 2: objective 'b' has 2 numbers; it needs 3"]),
+    ("the_same_label_twice", b"scone-objectives 3\na: 0 1 1\na: 0 1 -1\n", 2, ["line 3: the label 'a' is that of line 2 already", "every label must be different"]),
+    ("labels_that_differ_in_case", b"scone-objectives 3\na: 0 1 1\nb: 0 1 0\nA: 0 1 -1\n", 2,
+     ["line 4: the label 'A' differs from 'a' of line 2 only in the case of its letters"]),
+    ("a_label_and_the_name_of_a_line_without", b"scone-objectives 3\nobj1: 0 1 1\n0 1 -1\n", 2, ["line 3: the label 'obj1' is that of line 2 already"]),
+    ("form_feed_between_numbers", b"scone-objectives 3\na: 0 1 1\nb: 0 1 \x0c-1\n", 1, ["line 3: a control character (code 12) in this line"]),
+    ("carriage_return_between_numbers", b"scone-objectives 3\na: 0 1 1\nb: 0 1\r-1\n", 1, ["line 3: a control character (code 13) in this line"]),
+    ("a_label_that_is_a_path", b"scone-objectives 3\na: 0 1 1\n../b: 0 1 -1\n", 1, ["line 3: the label '../b' cannot name a directory"]),
+    ("a_word_among_the_numbers", b"scone-objectives 3\na: 0 1 1\nb: 0 1 x\n", 1, ["line 3: 'x' is not a number"]),
+    ("too_few_numbers", b"scone-objectives 3\na: 0 1 1\nb: 1 -1\n", 1, ["line 3: objective 'b' has 2 numbers; it needs 3: the constant, then one coefficient"]),
 ]
 
 
@@ -1226,7 +1288,7 @@ def signs_commandline_advice():
         total += 1
     # a graded block in a native file, at a point that violates it by 1e-500 of its scale: the check of the file sees it,
     # and so does the line on the solver's own representation
-    path = write("signs_options_graded_native.cone", "scone-cone-problem 2\nn 1\nobjective -1 0\nP 2\n1 0\n1e-250 0\n0 1\n")
+    path = write("signs_options_graded_native.cone", "scone-cone-problem 3\nn 1\nobjective 0 -1\nP 2\n1 0\n1e-250 0\n0 1\n")
     code, out = solve(path, ["--eval-y", write_y("signs_options_graded_native.y.txt", ["1e-600"])])
     ok = code == 1 and "1 of 1 constraints violated" in out and "in the solver's own representation: 1 of 1 blocks not positive semidefinite" in out and "-1.000e-500" in out
     failed += report(ok, "signs and options: graded block of a native file, the solver's view", f"exit {code}   expected 1, and 1 of 1 violated, twice, at -1.000e-500 of the scale", out)
@@ -1234,7 +1296,7 @@ def signs_commandline_advice():
 
     # A stage in multiprecision must not take "c + A y - s is zero as a double" for "s is c + A y": below 4.9e-324 it would
     # declare its target reached at a y that the file finds outside the cone.
-    path = write("signs_options_slack_below_a_double.cone", "scone-cone-problem 2\nn 2\nobjective 1 -1 0\nH 2\n1 0 0 0 0 0\n1 0 0 1e-170 -1e-340 0\n1 0 0 0 0 0\n" + BOX3)
+    path = write("signs_options_slack_below_a_double.cone", "scone-cone-problem 3\nn 2\nobjective 0 1 -1\nH 2\n1 0 0 0 0 0\n1 0 0 1e-170 -1e-340 0\n1 0 0 0 0 0\n" + BOX3)
     code, out = solve(path, ["--prec", "2048", "--work", "mp1536"])
     ok = code == 1 and "target reached" not in out and "result: NOT converged to the requested tolerance" in out and "1 of 2 constraints violated" in out
     failed += report(ok, "signs and options: no stage reaches its target at a y outside the cone", f"exit {code}   expected 1, NOT converged, and no 'target reached'", out)
@@ -1281,7 +1343,8 @@ def signs_commandline_advice():
         failed += report(ok, "signs and options: objectives, " + name, f"exit {code}   expected {want_code} and {wants}, before anything is solved or written", out)
         total += 1
     outdir = os.path.join(OUT, "signs_options_objectives_crlf")
-    code, out = solve(path, ["--objectives", write("signs_options_objectives_crlf.txt", b"plus: 1 1 0\r\n# the second\r\n\r\nminus:\t1\t-1 0\r\n")], out=outdir)
+    code, out = solve(path, ["--objectives", write("signs_options_objectives_crlf.txt", b"scone-objectives 3\r\nplus: 0 1 1\r\n# the second\r\n\r\nminus:\t0 1\t-1\r\n")],
+                      out=outdir)
     bounds = [float(x) for x in re.findall(r"bound: b\.y\s+=\s+(\S+)", out)]
     exact = [S2, (math.sqrt(15.0) - 1.0) / 4.0]
     ok = (code == 0 and len(bounds) == 2 and all(abs(b - e) <= 1e-10 for b, e in zip(bounds, exact))
@@ -1327,8 +1390,8 @@ def signs_commandline_advice():
     named = re.compile(r"A higher precision at the end of the ladder can: --work ((?:dd|mp[0-9]+(?:/dd)?)(?:,(?:dd|mp[0-9]+(?:/dd)?))*)(?: with --prec ([0-9]+))?\n")
     bits = lambda entry: 106 if entry.startswith("dd") else int(entry[2:].split("/")[0])
     for family, exact, text, solved_at, advised_at in (
-            ("a_linear_program_with_one_row", 3.0, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nL 2e%d -1e%d 0\nL 1 0 -1\nL 0 1 0\nL 0 0 1\n", 44, (50, 60, 100, 150)),
-            ("unitarity_next_to_one_inactive_row", 1.0 + S2, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nU 1 0 0 1\nL 2e%d -1e%d 0\n", 35, (40, 45, 100, 140))):
+            ("a_linear_program_with_one_row", 3.0, "scone-cone-problem 3\nn 2\nobjective 0 1 1\nL 2e%d -1e%d 0\nL 1 0 -1\nL 0 1 0\nL 0 0 1\n", 44, (50, 60, 100, 150)),
+            ("unitarity_next_to_one_inactive_row", 1.0 + S2, "scone-cone-problem 3\nn 2\nobjective 0 1 1\nU 1 0 0 1\nL 2e%d -1e%d 0\n", 35, (40, 45, 100, 140))):
         path = write("signs_options_%s_at_1e%d.cone" % (family, solved_at), text % (solved_at, solved_at))
         code, out = solve(path, [])
         failed += report(solved(code, out, exact) and "A higher precision" not in out, "signs and options: %s at 1e%d" % (family, solved_at),
@@ -1352,7 +1415,7 @@ def signs_commandline_advice():
             total += 1
     # Where the multipliers are nowhere near their equation the report says so and names no ladder: a matrix block
     # written at 1e100 next to a unitarity record (the residual stays at 1.00e+00).
-    path = write("signs_options_block_at_1e100.cone", "scone-cone-problem 2\nn 2\nobjective 0 1 0\nU 1 0 0 1\nP 2\n1e100 0 0\n-0.5e100 0 1e100\n1e100 0 0\n")
+    path = write("signs_options_block_at_1e100.cone", "scone-cone-problem 3\nn 2\nobjective 0 0 1\nU 1 0 0 1\nP 2\n1e100 0 0\n-0.5e100 0 1e100\n1e100 0 0\n")
     code, out = solve(path, [])
     ok = (code == 1 and "why no certificate: eta = " in out and "|e| = 1.00e+00" in out and "its multipliers are not near a solution of their equation" in out
           and "A higher precision" not in out and "the gap is missed by its residual term" not in out and " 0 of 2 constraints violated" in out)
@@ -1368,7 +1431,7 @@ NOT_CERTIFIED = "the exact products modulo primes could not certify their result
 # ---- two opposite inequalities are an equality ---------------------------------------------------------
 # SDPB writes an equality as two inequalities, c + a.y >= 0 and -(c + a.y) >= 0: the feasible set has no interior.  Both
 # readers read such a pair as the equality it states, deciding exactly, on the decimal numbers of the file.
-PAIRS_Y1 = DISC_TEXT.replace("objective 1 1 0", "objective 1 0 0")   # max y1 on the unit disc: 1 without anything else
+PAIRS_Y1 = replaced(DISC_TEXT, "objective 0 1 1", "objective 0 1 0")   # max y1 on the unit disc: 1 without anything else
 PAIRS_HALF = 1.0 / S2                                                 # with y1 = y2
 PAIRS_SHIFTED = (-0.6 + math.sqrt(7.64)) / 4.0                        # with y1 - y2 = -0.3
 PAIRS_STRIP = (1.0 + math.sqrt(7.0)) / 4.0                            # with 0 <= y1 - y2 <= 0.5
@@ -1496,7 +1559,7 @@ def opposite_records(py):
     # A pair among other equalities gives the problem of the same file with an E record in its place: the same bound and
     # the same y.txt, byte for byte.  Four unknowns on two discs; y1 = y3 + 0.1, the pair y2 = 2 y4 (the second record
     # is the first times -3), and 0.05 + 0.5 y2 + 0.3 y3 - y4 = 0: max y2 + y4 = sqrt(224) / 10.
-    head = ("scone-cone-problem 2\nn 4\nobjective 0 1 0 1 0\nD 1 0 0 1 0 0 1 0 0 0 0\nD 1 0 0 0 0 0 0 1 0 0 1\nE -0.1 1 0 -1 0\n")
+    head = ("scone-cone-problem 3\nn 4\nobjective 0 0 1 0 1\nD 1 0 0 1 0 0 1 0 0 0 0\nD 1 0 0 0 0 0 0 1 0 0 1\nE -0.1 1 0 -1 0\n")
     last = "E 0.05 0 0.5 0.3 -1\n"
     results = []
     for form, middle in (("pair", "L 0 0 1 0 -2\nL 0 0 -3 0 6\n"), ("record", "E 0 0 1 0 -2\n")):
@@ -1549,7 +1612,7 @@ def opposite_records(py):
     total += 1
     cannot_tell = ["rounded numbers cannot tell", "write the equalities that the two opposite records state as E records"]
     three = lambda text: text.replace("\n", " 0\n").replace("P 2 0\n", "P 2\n")   # the same records with a third variable
-    head3 = "scone-cone-problem 2\nn 3\nobjective 1 0 0 0\nD 1 0 0 1 0 0 1 0 0\nD 1 0 0 0 0 0 0 1 0\nE 0 0 0 1e-30000\n"
+    head3 = "scone-cone-problem 3\nn 3\nobjective 0 1 0 0\nD 1 0 0 1 0 0 1 0 0\nD 1 0 0 0 0 0 0 1 0\nE 0 0 0 1e-30000\n"
     entry8 = "line 5: once the other equalities are used, nothing of the equality of line 8 (an entry of the matrix of this record, which must be zero because the record of line 9 is the opposite matrix) stands above the rounding of"
     entry10 = "line 7: once the other equalities are used, nothing of the equality of line 10 (an entry of the matrix of this record, which must be zero because the record of line 11 is the opposite matrix) stands above the rounding of"
     for name, text, env, wants in (
@@ -1587,7 +1650,7 @@ def opposite_records(py):
 
     # One variable: every inequality has the same signs, so all four reach the exact comparison.  y >= -1, y <= 1,
     # and the pair y >= 0.25, 0.75 - 3 y >= 0, which fixes y = 0.25.
-    code, out = solve(write("pairs_one_variable.cone", "scone-cone-problem 2\nn 1\nobjective 1 0\nL 1 1\nL 1 -1\nL -0.25 1\nL 0.75 -3\n"), [])
+    code, out = solve(write("pairs_one_variable.cone", "scone-cone-problem 3\nn 1\nobjective 0 1\nL 1 1\nL 1 -1\nL -0.25 1\nL 0.75 -3\n"), [])
     ok = solved(code, out, 0.25) and "lines 6 and 7" in out and "the equalities fix every variable" in out
     failed += report(ok, "pairs: one variable, and a pair that fixes it", f"exit {code}   expected 0, the pair of lines 6 and 7, and the bound 0.25", out)
     total += 1
@@ -1685,7 +1748,8 @@ def opposite_records(py):
     # ---- a large problem that has such a pair, in three forms: the equality as an E record (problem_eq.cone), as two L
     # records (problem.cone), and the matrix file (pmp.json) ----
     # The files have 14 to 19 MB each and are not part of the tests: the two cases run when the environment variable
-    # SCONE_TEST_PAIR_PROBLEM names the folder that holds them.
+    # SCONE_TEST_PAIR_PROBLEM names the folder that holds them.  (problem.cone and problem_eq.cone in version 3 of the
+    # format: a file of version 1 or 2 is refused at its line 1, and the cases fail.)
     folder = os.environ.get("SCONE_TEST_PAIR_PROBLEM", "")
     if folder and all(os.path.exists(os.path.join(folder, f)) for f in ("problem.cone", "problem_eq.cone", "pmp.json")):
         exact = -13.115658192654   # (the optimum to the gap asked, 1e-12)
@@ -1764,8 +1828,8 @@ def routes():
         total += 1
 
     # two objectives over the same constraints, on each route
-    disc = write("route_objectives.cone", "scone-cone-problem 2\nn 3\nobjective 1 0 0 0\nD 1 0 0 1 0 0 1 1 0\nD 1 0 0 0 0 1 0 0 1e-30\n")
-    objs = write("route_objectives.txt", "first: 1 0 1." + "0" * 29 + "1 0\nsecond: 0 1 0 0.25\n")   # u1 + u3 -> 2;  u2 + 1/4 -> 5/4
+    disc = write("route_objectives.cone", "scone-cone-problem 3\nn 3\nobjective 0 1 0 0\nD 1 0 0 1 0 0 1 1 0\nD 1 0 0 0 0 1 0 0 1e-30\n")
+    objs = write("route_objectives.txt", CONE_LIST + "first: 0 1 0 1." + "0" * 29 + "1\nsecond: 0.25 0 1 0\n")   # u1 + u3 -> 2;  1/4 + u2 -> 5/4
     for route, line in (("gs", GS_LINE), ("fast", FAST_LINE)):
         code, out = solve(disc, ["--ortho", route, "--objectives", objs], out=os.path.join(OUT, "route_objectives_" + route))
         bounds = [float(x) for x in re.findall(r"bound: b\.y\s+=\s+(\S+)", out)]
@@ -1827,7 +1891,7 @@ def routes():
 
     # A feasible set 1e30 long in the solver's variables at a gap of 1e-60: the forced fast route, which holds the rows to
     # 2^-261, ends with exit status 1 at the right bound, with the note and the remedy (--ortho gs, which solves it).
-    path = write("route_margin.cone", "scone-cone-problem 2\nn 2\nobjective 1 1 0\nL 2e30 -1e30 0\nL 1 0 -1\nL 0 1 0\nL 0 0 1\n")
+    path = write("route_margin.cone", "scone-cone-problem 3\nn 2\nobjective 0 1 1\nL 2e30 -1e30 0\nL 1 0 -1\nL 0 1 0\nL 0 0 1\n")
     fast = solve(path, ["--ortho", "fast", "--work", "dd,mp192/dd,mp512", "--gap", "1e-60"])
     gs = solve(path, ["--ortho", "gs", "--work", "dd,mp192/dd,mp512", "--gap", "1e-60"])
     note = "NOTE: with the exact products of the change of variables the solver holds its rows to 2^-261"
@@ -1838,7 +1902,7 @@ def routes():
     total += 1
 
     # An inner product over a part of the rows (--metric unitarity next to a linear row) stays on Gram-Schmidt, and says so
-    path = write("route_metric.cone", "scone-cone-problem 2\nn 2\nobjective 0 1 0\nU 1 0 0 1\nL 1.5 0 -1\n")
+    path = write("route_metric.cone", "scone-cone-problem 3\nn 2\nobjective 0 0 1\nU 1 0 0 1\nL 1.5 0 -1\n")
     for name, opts, want_code, wants, exact in (
             ("a metric over a part of the rows", ["--ortho", "auto", "--metric", "unitarity"], 0,
              [GS_LINE, "Gram-Schmidt because the inner product is over 2 of the 3 constraint rows"], 1.5),
@@ -1940,7 +2004,7 @@ def reader_and_final_check(py):
             ("number_before_structure", DISC + b"U 0.5 0 0 #.5\nL 1 0 0\nnan 0 1 0\n", y2, "line 5: '#.5' is not a number"),
             ("radius", DISC + b"D 0 0 0 1 0 0 1\n", y2, "line 5: the radius of a disc must be positive"),
             ("hermitian_diagonal", DISC + b"H 2\n1 0 0 0 0 0\n0 0 1 0 0 1\n1 0.75 0 0 0 0\n", y2, "line 8: a diagonal entry of a Hermitian matrix must be real"),
-            ("objective", DISC.replace(b"objective 1 1 0", b"objective 1 x 0"), y2, "line 3: the objective needs n + 1 numbers"),
+            ("objective", replaced(DISC, b"objective 0 1 1", b"objective 0 1 x"), y2, "line 3: the objective needs n + 1 numbers"),
             ("out_of_range", DISC + b"L 1e-300000000 1 0\n", y2, "line 5: a number outside the range of this program"),
             ("file_before_y", DISC + b"L 1 0 x\n", y3, "line 5: 'x' is not a number")):
         path = write("reader_evaly_" + name + ".cone", data)
@@ -1954,7 +2018,7 @@ def reader_and_final_check(py):
     total += 1
 
     # an equality missed by 1e-601 of its terms at --prec 4096 (tolerance 2^-2048 = 3e-617): the residual is printed, 1.0e-601, not 0.0e+00
-    path = write("reader_residual.cone", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nD 10 0 0 1 0 0 1\nE -1 3 0\n")
+    path = write("reader_residual.cone", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nD 10 0 0 1 0 0 1\nE -1 3 0\n")
     ypath = write_y("reader_residual.y.txt", ["0." + "3" * 600 + "4", "0"])
     code, out = run([SCONE, "--cone", path, "--eval-y", ypath, "--quiet", "--threads", "2"] + TEST_ARGS + ["--prec", "4096"])
     want = "1 equalities: 1 not satisfied; largest residual relative to its terms 1.0e-601"
@@ -1993,10 +2057,10 @@ NAMED_LADDER = re.compile(r"--work (" + LADDER_ENTRY + r"(?:," + LADDER_ENTRY + 
 BEST_ITERATE_OPTIMUM = "-0.58637357086766226668984189697195829346"   # the optimum of BEST_ITERATE, with all its digits
 
 VAR_A = DISC_TEXT + "E 0 1 -1\nL 0 1 -1\n"                             # y1 = y2, and y1 - y2 >= 0
-DISC_Y1 = DISC_TEXT.replace("objective 1 1 0", "objective 1 0 0")       # max y1 on the unit disc
+DISC_Y1 = replaced(DISC_TEXT, "objective 0 1 1", "objective 0 1 0")       # max y1 on the unit disc
 ZERO_DIAGONAL = DISC_Y1 + "P 2\n1 0 0\n0 1 1\n0 0 0\n"                 # [[1, y1 + y2], [y1 + y2, 0]] holds only where y1 + y2 = 0
 ZERO_DIAGONAL_H = DISC_Y1 + "H 2\n1 0 0 0 0 0\n0 0 1 1 1 1\n0 0 0 0 0 0\n"   # the same with the entry (1 + i) (y1 + y2)
-THIRD = "scone-cone-problem 2\nn 2\nobjective 1 0 0\nD 10 0 0 1 0 0 1\nE -1 3 0\n"   # 3 y1 = 1
+THIRD = "scone-cone-problem 3\nn 2\nobjective 0 1 0\nD 10 0 0 1 0 0 1\nE -1 3 0\n"   # 3 y1 = 1
 THRESHOLD_30000 = HEAD2 + "D 1e-30000 1e-30000 0 0 1e-30170 -1e-30340 0\n" + BOX3    # the disc of threshold_disc, written at 1e-30000
 ROOT_HALF = "0.7071067811865"   # 1 / sqrt 2 cut short: (ROOT_HALF, -ROOT_HALF) lies inside the unit disc, and its two components add up to zero
 # The checker and the final check of the solver on a problem and a y: name, problem, y, (violated, undecided) from both
@@ -2022,14 +2086,20 @@ CHECKER_SAME_VERDICT = [
 # Files that neither reads: name, file, entries of the y that is given, the line and the words that both must report
 CHECKER_REFUSED = [
     # a file that begins with a comment: the message says what line 1 must be and where a comment can stand
-    ("comment_before_line_1", b"# first\n" + DISC, 2, 'line 1: not a scone cone problem: line 1 must be "scone-cone-problem 2"; comments, lines that begin with #, can stand after the three header lines'),
+    ("comment_before_line_1", b"# first\n" + DISC, 2, MESSAGE_N),
+    ("no_header", replaced(DISC, b"scone-cone-problem 3\n", b""), 2, MESSAGE_N),
+    # a file of version 2 or 1, the objective line with its constant last: refused at line 1 with both edits that update it
+    ("old_header_2", OLD_DISC, 2, MESSAGE_O % 2),
+    ("old_header_2_crlf", OLD_DISC.replace(b"\n", b"\r\n"), 2, MESSAGE_O % 2),
+    ("old_header_02", replaced(OLD_DISC, b"problem 2\n", b"problem 02\n"), 2, MESSAGE_O % 2),
+    ("old_header_1", OLD_VERSION_1, 1, MESSAGE_O % 1),
     ("exponent_of_5000_digits", DISC + b"L 1e" + b"9" * 5000 + b" 1 0\n", 2, "line 5: a number outside the range of this program"),
     # the first fault of a line is the one that is reported, as the solver meets it number by number
     ("out_of_range_before_malformed", DISC + b"L 1e999999999 x 0\n", 2, "line 5: a number outside the range of this program"),
     ("malformed_before_out_of_range", DISC + b"L x 1e999999999 0\n", 2, "line 5: 'x' is not a number"),
     ("out_of_range_and_one_number_too_many", DISC + b"L 1e999999999 1 0 0\n", 2, "line 5: a number outside the range of this program"),
-    ("objective_malformed", DISC.replace(b"objective 1 1 0", b"objective 1 x 0"), 2, "line 3: the objective needs n + 1 numbers"),
-    ("version_unknown", DISC.replace(b"problem 2\n", b"problem 3\n"), 2, "line 1: unknown version of the cone format (this program reads versions 1 and 2)"),
+    ("objective_malformed", replaced(DISC, b"objective 0 1 1", b"objective 0 1 x"), 2, "line 3: the objective needs n + 1 numbers"),
+    ("version_4", replaced(DISC, b"problem 3\n", b"problem 4\n"), 2, "line 1: unknown version of the cone format (this program reads version 3)"),
     # the shape of a matrix record comes before its numbers
     ("blank_line_after_a_malformed_entry", DISC + b"P 2\n3 1 x\n\n0 0 1\n3 -1 0\n", 2, "line 7: blank or comment line inside a matrix record"),
     # a fault of the file comes before a y of another length
@@ -2268,7 +2338,7 @@ def centring_and_fallback_start():
     # status 0 with another bound; where the file is not solved, y is feasible and the report says why no gap follows.
     exact = math.sqrt(0.75)
     for K in (27, 30, 45, 100, 150):
-        path = write("centring_far_row_beside_%d.cone" % K, "scone-cone-problem 2\nn 2\nobjective 1 0 0\nU 1 0 0 1\nL 0.5e%d 0 -1e%d\n" % (K, K))
+        path = write("centring_far_row_beside_%d.cone" % K, "scone-cone-problem 3\nn 2\nobjective 0 1 0\nU 1 0 0 1\nL 0.5e%d 0 -1e%d\n" % (K, K))
         code, out = solve(path, [])
         bound = bound_of(out)
         ok = (solved(code, out, exact) and certified in out) or (code == 1 and no_certificate in out and " 0 of 2 constraints violated" in out and bound <= exact * (1 + 1e-9))
@@ -2278,14 +2348,14 @@ def centring_and_fallback_start():
     # The same disc with y2 <= 1.5 at 1eK and the objective y2: the optimum, 1.5, lies 1.5eK units from where the
     # fallback start begins, and is found and certified.
     for K in (60, 100, 150):
-        path = write("centring_far_row_active_%d.cone" % K, "scone-cone-problem 2\nn 2\nobjective 0 1 0\nU 1 0 0 1\nL 1.5e%d 0 -1e%d\n" % (K, K))
+        path = write("centring_far_row_active_%d.cone" % K, "scone-cone-problem 3\nn 2\nobjective 0 0 1\nU 1 0 0 1\nL 1.5e%d 0 -1e%d\n" % (K, K))
         code, out = solve(path, [])
         failed += report(solved(code, out, 1.5) and certified in out, "centring: an optimum 1.5e%d units from the fallback start" % K,
                          f"exit {code}, bound {bound_of(out):.14g}   expected 0, 1.5, and the certificate", out)
         total += 1
     # The feasible set does not end along y3, which the objective ignores: no multipliers inside the cone satisfy their
     # equation, and the run ends with exit status 1 at a feasible point whose bound is the optimum, with the reason.
-    path = write("centring_a_direction_without_end_that_the_objective_ignores.cone", "scone-cone-problem 2\nn 3\nobjective 0 1 0 0\nD 1 0 0 1 0 0 1 0 0\nL 100 0 0 -1\n")
+    path = write("centring_a_direction_without_end_that_the_objective_ignores.cone", "scone-cone-problem 3\nn 3\nobjective 0 0 1 0\nD 1 0 0 1 0 0 1 0 0\nL 100 0 0 -1\n")
     code, out = solve(path, [])
     ok = (code == 1 and abs(bound_of(out) - 1.0) <= 1e-9 and bound_of(out) <= 1.0 + 1e-30 and " 0 of 2 constraints violated" in out and no_certificate in out
           and "a direction of the feasible set along which the objective does not" in out and "result: optimal" not in out)
@@ -2295,11 +2365,11 @@ def centring_and_fallback_start():
     for name, text, opts, want, texts in (
             # an optimum that is not unique (y2 is free between two rows that are not active): solved, by multipliers that
             # the certificate has corrected
-            ("an optimum that is not unique", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nU 0.3 0.4 -0.2 0.5\nL 1e10 -1e10 0e10\nL 1e10 0e10 -1e10\n"
+            ("an optimum that is not unique", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nU 0.3 0.4 -0.2 0.5\nL 1e10 -1e10 0e10\nL 1e10 0e10 -1e10\n"
              "L 1e10 1e10 0e10\nL 1e10 0e10 1e10\n", [], 1.0, [certified, "corrected for what these miss of their equation"]),
-            ("no objective", "scone-cone-problem 2\nn 1\nobjective .0 .701\nL -0.508 0.180\n", [], 0.701,
+            ("no objective", "scone-cone-problem 3\nn 1\nobjective .701 .0\nL -0.508 0.180\n", [], 0.701,
              [certified + ": the objective does not depend on y, and y satisfies every constraint", "no multipliers are needed"]),
-            ("the generic start asked for", "scone-cone-problem 1\nn 1\nobjective 1 0\nL 0 1\nL 1.5e13 -1e13\n", ["--no-center"], 1.5, [certified]),
+            ("the generic start asked for", "scone-cone-problem 3\nn 1\nobjective 0 1\nL 0 1\nL 1.5e13 -1e13\n", ["--no-center"], 1.5, [certified]),
             # a path from a centred point: the certificate under the default rule, and the estimate under --gap-rule distance
             ("a centred path under the default rule", DISC.decode(), [], S2, [certified, "certificate at 768 bits: eta = "]),
             ("a centred path keeps its estimate", DISC.decode(), ["--gap-rule", "distance"], S2, ["(twice its distance from the centred point)", "ESTIMATE of --gap-rule distance"])):
@@ -2318,7 +2388,7 @@ def centring_and_fallback_start():
                      "   expected 0, 0 and the same bound, both with the certificate", out + out2)
     total += 1
     # A supremum that is not attained (-y1 over y1 y2 >= 1): the iterates run off along y2, and no gap is claimed.
-    path = write("centring_supremum_not_attained.cone", "scone-cone-problem 2\nn 2\nobjective -1 0 0\nP 2\n0 1 0\n1 0 0\n0 0 1\n")
+    path = write("centring_supremum_not_attained.cone", "scone-cone-problem 3\nn 2\nobjective 0 -1 0\nP 2\n0 1 0\n1 0 0\n0 0 1\n")
     code, out = solve(path, [])
     bound = bound_of(out)
     ok = code == 1 and -1e-9 <= bound <= 0 and no_certificate in out and "result: optimal" not in out
@@ -2326,7 +2396,7 @@ def centring_and_fallback_start():
     total += 1
 
     # ---- a feasible set without interior ----
-    disc = "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1 0 0 1 0 0 1\n"
+    disc = "scone-cone-problem 3\nn 2\nobjective 0 1 1\nD 1 0 0 1 0 0 1\n"
     like = scales_benchmark_like()   # 12 unknowns, 70 records: rows added to it stand from line 74 on
     row = "0.31 -0.72 0.25 0.11 -0.43 0.58 -0.09 0.66 -0.37 0.21 0.05 -0.5"
     row2 = "-0.12 0.4 0.33 -0.61 0.07 0.19 -0.28 0.5 0.14 -0.45 0.36 0.02"
@@ -2339,10 +2409,10 @@ def centring_and_fallback_start():
             # (y1 + 2 y2 = 0 on the unit disc: the maximum of y1 + y2 is 1 / sqrt 5)
             ("two rows opposite in the numbers as printed", disc + "L 0 0.333333333333 0.666666666666\nL 0 -1 -2\n", "lines 5 and 6", 1 / math.sqrt(5)),
             # (y1 = y2 = y3 = 0 and |y4| <= 1: the maximum of y1 + y4 is 1)
-            ("two opposite matrix blocks", "scone-cone-problem 2\nn 4\nobjective 1 0 0 1 0\nD 1 0 0 0 0 0 0 0 0 1 0\n"
+            ("two opposite matrix blocks", "scone-cone-problem 3\nn 4\nobjective 0 1 0 0 1\nD 1 0 0 0 0 0 0 0 0 1 0\n"
              "P 2\n0 1 0 0 0\n0 0 1 0 0\n0 0 0 1 0\nP 2\n0 -1 0 0 0\n0 0 -1 0 0\n0 0 0 -1 0\n", "lines 5 and 9", 1.0),
             # (all five variables equal, t: |t + i t| <= 1, and the maximum of 5 t is 5 / sqrt 2)
-            ("four pairs of opposite rows", "scone-cone-problem 2\nn 5\nobjective 1 1 1 1 1 0\nD 1 0 0 1 0 0 1 0 0 0 0 0 0\nD 1 0 0 0 0 0 0 1 0 0 1 0 0\n"
+            ("four pairs of opposite rows", "scone-cone-problem 3\nn 5\nobjective 0 1 1 1 1 1\nD 1 0 0 1 0 0 1 0 0 0 0 0 0\nD 1 0 0 0 0 0 0 1 0 0 1 0 0\n"
              "D 1 0 0 0 0 0 0 0 0 0 0 1 0\n" + "".join("L 0 %s\nL 0 %s\n" % (" ".join("1" if k == i else "-1" if k == i + 1 else "0" for k in range(5)),
                                                                         " ".join("-1" if k == i else "1" if k == i + 1 else "0" for k in range(5))) for i in range(4)),
              "lines 7 and 8, 9 and 10, 11 and 12, 13 and 14", 5 / math.sqrt(2)),
@@ -2358,17 +2428,17 @@ def centring_and_fallback_start():
     # What the reader does not take for equalities, and the centring stops: six files, among them a matrix
     # record, several combinations, many records.
     for name, text, lines, texts in (
-            ("three rows whose sum vanishes", "scone-cone-problem 2\nn 3\nobjective 1 1 1 0\nD 1 0 0 1 0 0 1 0 0\nD 2 0 0 0 0 0 0 1 0\n"
+            ("three rows whose sum vanishes", "scone-cone-problem 3\nn 3\nobjective 0 1 1 1\nD 1 0 0 1 0 0 1 0 0\nD 2 0 0 0 0 0 0 1 0\n"
              "L 0.3 1 -1 0\nL 0.2 0 1 -1\nL -0.5 -1 0 1\n", "Lines 6-8", []),
-            ("a disc that touches a half plane", "scone-cone-problem 2\nn 2\nobjective 0 1 0\nD 1 0 0 1 0 0 1\nL -1 1 0\n", "Lines 4 and 5", []),
-            ("two rows opposite on an equality", "scone-cone-problem 2\nn 3\nobjective 1 1 0 0\nD 1 0 0 1 0 0 1 0 0\nE 0 1 0 -1\nL 0 1 -1 0\nL 0 0 1 -1\n",
+            ("a disc that touches a half plane", "scone-cone-problem 3\nn 2\nobjective 0 0 1\nD 1 0 0 1 0 0 1\nL -1 1 0\n", "Lines 4 and 5", []),
+            ("two rows opposite on an equality", "scone-cone-problem 3\nn 3\nobjective 0 1 1 0\nD 1 0 0 1 0 0 1 0 0\nE 0 1 0 -1\nL 0 1 -1 0\nL 0 0 1 -1\n",
              "Lines 6 and 7", ["that satisfies the equalities of the file (line 5)"]),
             # M >= 0 and -(J M J) >= 0, J exchanging the two indices of the matrix: M = 0, and not a pair for the reader,
             # which compares two matrix records entry by entry
-            ("two opposite matrix blocks, the indices of one exchanged", "scone-cone-problem 2\nn 4\nobjective 1 0 0 1 0\nD 1 0 0 0 0 0 0 0 0 1 0\n"
+            ("two opposite matrix blocks, the indices of one exchanged", "scone-cone-problem 3\nn 4\nobjective 0 1 0 0 1\nD 1 0 0 0 0 0 0 0 0 1 0\n"
              "P 2\n0 1 0 0 0\n0 0 1 0 0\n0 0 0 1 0\nP 2\n0 0 0 -1 0\n0 0 -1 0 0\n0 -1 0 0 0\n", "Lines 5 and 9", ["there are 2 separate combinations of this kind"]),
             # twice three rows whose sum vanishes: y1 = y2 = y3 and y4 = y5 = y3
-            ("two triples of rows whose sums vanish", "scone-cone-problem 2\nn 5\nobjective 1 1 1 1 1 0\nD 1 0 0 1 0 0 1 0 0 0 0 0 0\nD 1 0 0 0 0 0 0 1 0 0 1 0 0\n"
+            ("two triples of rows whose sums vanish", "scone-cone-problem 3\nn 5\nobjective 0 1 1 1 1 1\nD 1 0 0 1 0 0 1 0 0 0 0 0 0\nD 1 0 0 0 0 0 0 1 0 0 1 0 0\n"
              "D 1 0 0 0 0 0 0 0 0 0 0 1 0\nL 0 1 -1 0 0 0\nL 0 0 1 -1 0 0\nL 0 -1 0 1 0 0\nL 0 0 0 0 1 -1\nL 0 0 0 -2 0 2\nL 0 0 0 2 -1 -1\n",
              "Lines 7-12", ["there are 2 separate combinations of this kind"]),
             # three rows whose sum vanishes, after seventy records
@@ -2398,11 +2468,11 @@ def centring_and_fallback_start():
              ["line 5: this inequality and the one of line 6 cannot both hold", "the problem is infeasible"]),
             # three rows whose sum is -0.1: no y satisfies them, the reader has no rule for three, and the centring must not
             # take them for constraints that hold with equality
-            ("three rows that contradict each other", "scone-cone-problem 2\nn 3\nobjective 1 1 1 0\nD 1 0 0 1 0 0 1 0 0\nD 2 0 0 0 0 0 0 1 0\n"
+            ("three rows that contradict each other", "scone-cone-problem 3\nn 3\nobjective 0 1 1 1\nD 1 0 0 1 0 0 1 0 0\nD 2 0 0 0 0 0 0 1 0\n"
              "L 0.3 1 -1 0\nL 0.2 0 1 -1\nL -0.6 -1 0 1\n", 1, []),
             # [[y2, 0], [0, 0]] vanishes on its second index for every y, and the reader keeps y2 >= 0 of it: one side of a
             # slab 1e-30 wide.  The record as the file has it "holds only with equality", on the index that was removed.
-            ("a padded block that is one side of a slab", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nD 1 0 0 1 0 0 1\nP 2\n0 0 1\n0 0 0\n0 0 0\nL 1e-30 0 -1\n",
+            ("a padded block that is one side of a slab", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nD 1 0 0 1 0 0 1\nP 2\n0 0 1\n0 0 0\n0 0 0\nL 1e-30 0 -1\n",
              1.0, ["[dd] centred on the path"])):
         path = write("centring_%s.cone" % name.replace(" ", "_"), text)
         code, out = solve(path, [])
@@ -2414,7 +2484,7 @@ def centring_and_fallback_start():
         total += 1
     # The iteration limit, reached with every digit the centring needed: not tried again at the next entry (where the
     # digits are missing it is: centring_at_the_next_precision).
-    path = write("centring_limit.cone", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nU 1 0 0 1\nL 0.5e30 0 -1e30\n")
+    path = write("centring_limit.cone", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nU 1 0 0 1\nL 0.5e30 0 -1e30\n")
     code, out = solve(path, [])
     ok = "[dd] the centring did not arrive within its 200 iterations" in out and "not for lack of digits" in out and "[mp192/dd] the centring" not in out
     failed += report(ok, "centring: the iteration limit of the centring is not repeated", f"exit {code}   expected one centring, stopped at its limit", out)
@@ -2425,30 +2495,30 @@ def centring_and_fallback_start():
 # ---- the gap without a distance (--gap-rule metric, the default rule) ----
 # The disc y1^2 + y2^2 <= 2 y2 cut by y2 <= 0.5, the second row written at 1eK: the maximum of y1 is sqrt(0.75), and in
 # the solver's variables the feasible set is 0.5eK long.
-STOPPING_SIDE = "scone-cone-problem 2\nn 2\nobjective 1 0 0\nU 1 0 0 1\nL 0.5e%d 0 -1e%d\n"
+STOPPING_SIDE = "scone-cone-problem 3\nn 2\nobjective 0 1 0\nU 1 0 0 1\nL 0.5e%d 0 -1e%d\n"
 # The same disc in (y1, y2) and y3 >= 1, objective y1 - y3 + 3: the feasible set is unbounded along y3, where the
 # objective gets worse; the maximum is 1 - 1 + 3 = 3.
-STOPPING_UNBOUNDED = "scone-cone-problem 2\nn 3\nobjective 1 0 -1 3\nU 1 0 0 1 0 0\nL -1 0 0 1\n"
+STOPPING_UNBOUNDED = "scone-cone-problem 3\nn 3\nobjective 3 1 0 -1\nU 1 0 0 1 0 0\nL -1 0 0 1\n"
 # y1 <= 1 and y2 >= 0, objective y1: the maximum, 1, is attained on a half line along y2, and no multipliers strictly
 # inside the cone satisfy their equation.
-STOPPING_FLAT = "scone-cone-problem 2\nn 2\nobjective 1 0 0\nL 1 -1 0\nL 0 0 1\n"
+STOPPING_FLAT = "scone-cone-problem 3\nn 2\nobjective 0 1 0\nL 1 -1 0\nL 0 0 1\n"
 # name, exact optimum as a decimal number of 50 digits (or a formula of Decimal), problem
 STOPPING_SQRT2 = Decimal(2).sqrt(__import__("decimal").Context(prec=50))
 STOPPING_KNOWN = [
     # max y1 + y2 on the unit disc
-    ("disc", STOPPING_SQRT2, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1 0 0 1 0 0 1\n"),
+    ("disc", STOPPING_SQRT2, "scone-cone-problem 3\nn 2\nobjective 0 1 1\nD 1 0 0 1 0 0 1\n"),
     # |1 + i (y1 + i y2)| <= 1, max y1 + y2 = 1 + sqrt 2
-    ("unitarity", 1 + STOPPING_SQRT2, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nU 1 0 0 1\n"),
+    ("unitarity", 1 + STOPPING_SQRT2, "scone-cone-problem 3\nn 2\nobjective 0 1 1\nU 1 0 0 1\n"),
     # 0 <= y1 <= 2, 0 <= y2 <= 1, max y1 + y2
-    ("linear_rows", Decimal(3), "scone-cone-problem 2\nn 2\nobjective 1 1 0\nL 2 -1 0\nL 1 0 -1\nL 0 1 0\nL 0 0 1\n"),
+    ("linear_rows", Decimal(3), "scone-cone-problem 3\nn 2\nobjective 0 1 1\nL 2 -1 0\nL 1 0 -1\nL 0 1 0\nL 0 0 1\n"),
     # [[1, w], [conj w, 1]] >= 0 with w = y1 + i y2, max y1 + y2
-    ("hermitian_2x2", STOPPING_SQRT2, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nH 2\n1 0 0 0 0 0\n0 0 1 0 0 1\n1 0 0 0 0 0\n"),
+    ("hermitian_2x2", STOPPING_SQRT2, "scone-cone-problem 3\nn 2\nobjective 0 1 1\nH 2\n1 0 0 0 0 0\n0 0 1 0 0 1\n1 0 0 0 0 0\n"),
     # [[1, i y, 0], [-i y, 1, i y], [0, -i y, 1]] >= 0: eigenvalues 1, 1 +- sqrt(2) y; max y
-    ("hermitian_3x3", 1 / STOPPING_SQRT2, "scone-cone-problem 2\nn 1\nobjective 1 0\nH 3\n1 0 0 0\n0 0 0 1\n1 0 0 0\n0 0 0 0\n0 0 0 1\n1 0 0 0\n"),
+    ("hermitian_3x3", 1 / STOPPING_SQRT2, "scone-cone-problem 3\nn 1\nobjective 0 1\nH 3\n1 0 0 0\n0 0 0 1\n1 0 0 0\n0 0 0 0\n0 0 0 1\n1 0 0 0\n"),
     # the same matrix, real symmetric
-    ("symmetric_3x3", 1 / STOPPING_SQRT2, "scone-cone-problem 2\nn 1\nobjective 1 0\nP 3\n1 0\n0 1\n1 0\n0 0\n0 1\n1 0\n"),
+    ("symmetric_3x3", 1 / STOPPING_SQRT2, "scone-cone-problem 3\nn 1\nobjective 0 1\nP 3\n1 0\n0 1\n1 0\n0 0\n0 1\n1 0\n"),
     # |y1 + i y2| <= 2 with the equality y1 = 1.2: max y2 = 1.6
-    ("disc_with_an_equality", Decimal("1.6"), "scone-cone-problem 2\nn 2\nobjective 0 1 0\nD 2 0 0 1 0 0 1\nE -1.2 1 0\n"),
+    ("disc_with_an_equality", Decimal("1.6"), "scone-cone-problem 3\nn 2\nobjective 0 0 1\nD 2 0 0 1 0 0 1\nE -1.2 1 0\n"),
     # the feasible set unbounded where the objective gets worse (above)
     ("unbounded_where_the_objective_worsens", Decimal(3), STOPPING_UNBOUNDED),
     # the far row of the first family at 1e30
@@ -2508,7 +2578,7 @@ def gap_rule_metric():
     # ---- an objective that does not depend on y, on a feasible set that is unbounded (y1 >= 2.82...) ----
     # every feasible point is optimal, with multipliers that are zero: the rule must not wait for a rho below 1, which
     # no multipliers inside the cone have here
-    code, out = solve(write("stopping_constant_objective.cone", "scone-cone-problem 2\nn 1\nobjective 0 0.701\nL -0.508 0.180\n"), metric)
+    code, out = solve(write("stopping_constant_objective.cone", "scone-cone-problem 3\nn 1\nobjective 0.701 0\nL -0.508 0.180\n"), metric)
     ok = (solved(code, out, 0.701) and "result: optimal to the requested tolerance, certified at high precision: the objective does not depend on y" in out
           and "every point that satisfies the constraints is optimal" in out)
     failed += report(ok, "stopping rule: an objective that does not depend on y", f"exit {code}   expected 0, the constant 0.701, certified", out)
@@ -2516,7 +2586,7 @@ def gap_rule_metric():
 
     # ---- an objective that grows without bound: y1 <= 0, maximise -0.67 y1 ----
     # The iterates run out along the feasible set, and the gap is relative to the size of the objective.
-    code, out = solve(write("stopping_unbounded_objective.cone", "scone-cone-problem 2\nn 1\nobjective -0.670 -0.765\nP 1\n0. -0.452\n"), metric)
+    code, out = solve(write("stopping_unbounded_objective.cone", "scone-cone-problem 3\nn 1\nobjective -0.765 -0.670\nP 1\n0. -0.452\n"), metric)
     failed += report(code == 1 and "result: optimal" not in out, "stopping rule: an objective that grows without bound",
                      f"exit {code}   expected 1, and no result that says optimal", out)
     total += 1
@@ -2591,14 +2661,14 @@ def certificate_long_rectangle(a, b, K, L):
     """maximise (w + eps u).y over |w.y| <= 1, |u.y| <= 10^L, with w = (a, b), u = (-b, a), eps = 10^-K: a rectangle
     10^L long that is not along the axes, optimum 1 + 10^(L - K) exactly (at w.y = 1, u.y = 10^L)"""
     eps, d = Fraction(1, 10 ** K), certificate_decimal
-    return ("scone-cone-problem 2\nn 2\nobjective %s %s 0\nL 1 %s %s\nL 1 %s %s\nL 1e%d %s %s\nL 1e%d %s %s\n"
+    return ("scone-cone-problem 3\nn 2\nobjective 0 %s %s\nL 1 %s %s\nL 1 %s %s\nL 1e%d %s %s\nL 1e%d %s %s\n"
             % (d(a - eps * b), d(b + eps * a), d(-a), d(-b), d(a), d(b), L, d(-b), d(a), L, d(b), d(-a)))
 
 
 def certificate_slope(a, b, K, c3="0", disc=False):
     """maximise (w + eps u).y over |w.y| <= 1 and c3 + u.y >= 0: the objective grows by eps |u|^2 for every unit along u"""
     eps, d = Fraction(1, 10 ** K), certificate_decimal
-    return ("scone-cone-problem 2\nn 2\nobjective %s %s 0\nL 1 %s %s\nL 1 %s %s\nL %s %s %s\n" % (d(a - eps * b), d(b + eps * a), d(-a), d(-b), d(a), d(b), c3, d(-b), d(a))
+    return ("scone-cone-problem 3\nn 2\nobjective 0 %s %s\nL 1 %s %s\nL 1 %s %s\nL %s %s %s\n" % (d(a - eps * b), d(b + eps * a), d(-a), d(-b), d(a), d(b), c3, d(-b), d(a))
             + ("U %s 0 %s 0\n" % (d(Fraction(a, 10)), d(Fraction(b, 10))) if disc else ""))
 
 
@@ -2606,7 +2676,7 @@ def certificate_offset(m, e):
     """maximise y2 over the disc |y - (K, 0)| <= 1 cut by y1 >= K + 0.6, with K = m 10^e: optimum 0.8 exactly (a
     feasible set far from the origin)"""
     K = m * 10 ** e
-    return ("scone-cone-problem 2\nn 2\nobjective 0 1 0\nP 3\n1 0 0\n-%d 1 0\n1 0 0\n0 0 0\n0 0 1\n1 0 0\nP 2\n-%s 1 0\n1 0 0\n1 0 0\n"
+    return ("scone-cone-problem 3\nn 2\nobjective 0 0 1\nP 3\n1 0 0\n-%d 1 0\n1 0 0\n0 0 0\n0 0 1\n1 0 0\nP 2\n-%s 1 0\n1 0 0\n1 0 0\n"
             % (K, certificate_decimal(Fraction(K) - Fraction(4, 10))))
 
 
@@ -2668,7 +2738,7 @@ def certificate_verdicts():
         case("the slope 1e-100 under --work %s, centred" % work, certificate_slope(7, 3, 100, "1"), ["--work", work], None, ("none",))
     # three variables: |(p - q) + i v| <= 1, p + q >= 0, objective (p - q) + 1e-80 (p + q); then with the entries' limit
     # on rho moved by SCONE_GAP_RHO: the limit of the certificate is a constant, and no setting turns its refusal into a verdict
-    slow_disc = "scone-cone-problem 2\nn 3\nobjective %s %s 0 0\nD 1 0 0 1 0 -1 0 0 1\nL 0 1 1 0\n" % (
+    slow_disc = "scone-cone-problem 3\nn 3\nobjective 0 %s %s 0\nD 1 0 0 1 0 -1 0 0 1\nL 0 1 1 0\n" % (
         certificate_decimal(1 + Fraction(1, 10 ** 80)), certificate_decimal(-1 + Fraction(1, 10 ** 80)))
     case("a slowly growing objective next to a disc", slow_disc, [], None, ("none",))
     for limit in ("1", "1.001", "5", "1e300"):
@@ -2677,14 +2747,14 @@ def certificate_verdicts():
 
     # ---- the turned disc, the needle, a random needle at --prec 256 to 320: never a wrong verdict ----
     # the disc y1^2 + y2^2 <= 2 y2 cut by y2 <= 0.5, in the variables p = y1 + 1e148 y2, q = 1e148 y2 - y1: maximum of y1 = sqrt(0.75)
-    turned = "scone-cone-problem 2\nn 2\nobjective 0.5 -0.5 0\nU 0.5 0.5e-148 -0.5 0.5e-148\nL 0.5e148 -0.5 -0.5\n"
+    turned = "scone-cone-problem 3\nn 2\nobjective 0 0.5 -0.5\nU 0.5 0.5e-148 -0.5 0.5e-148\nL 0.5e148 -0.5 -0.5\n"
     for prec in ("256", "288", "320", "768"):
         case("the turned disc at --prec " + prec, turned, ["--prec", prec], Decimal(3).sqrt() / 2, ("none", "right"))
     # maximise u over w 2e-124 >= u^2, w <= 0.5e124, with u = (y1 - y2) / 2, w = (y1 + y2) / 2: optimum 1
-    needle = "scone-cone-problem 2\nn 2\nobjective 0.5 -0.5 0\nP 2\n0 0.5 0.5\n0 0.5 -0.5\n2e-124 0 0\nL 0.5e124 -0.5 -0.5\n"
+    needle = "scone-cone-problem 3\nn 2\nobjective 0 0.5 -0.5\nP 2\n0 0.5 0.5\n0 0.5 -0.5\n2e-124 0 0\nL 0.5e124 -0.5 -0.5\n"
     for opts in (["--prec", "256"], ["--prec", "280"], ["--prec", "256", "--ortho", "gs"], []):
         case("the needle with " + (" ".join(opts) or "default options"), needle, opts, Decimal(1), ("none", "right"))
-    random_needle = "scone-cone-problem 2\nn 2\nobjective 0.5 -0.5 0\nP 2\n0 0.5 0.5\n0 0.5 -0.5\n1.7e-95 0 0\nL 2e99 -0.5 -0.5\n"
+    random_needle = "scone-cone-problem 3\nn 2\nobjective 0 0.5 -0.5\nP 2\n0 0.5 0.5\n0 0.5 -0.5\n1.7e-95 0 0\nL 2e99 -0.5 -0.5\n"
     case("a random needle at --prec 256", random_needle, ["--prec", "256"], (Decimal("1.7e-95") * Decimal("2e99")).sqrt(), ("none", "right"))
 
     # ---- what the certificate cannot reach, by its nature: exit status 1, the right bound, the reason ----
@@ -2699,18 +2769,18 @@ def certificate_verdicts():
         total += 1
     structural = "a direction of the feasible set along which the objective does not\n    change, an optimum that is not attained, or an optimum on a face that is very long"
     # maximise y1 over y1 <= 1, y2 >= 0: the maximum is attained along a half line
-    refused("a direction of the feasible set along which the objective is constant", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nL 1 -1 0\nL 0 0 1\n", Decimal(1), structural)
+    refused("a direction of the feasible set along which the objective is constant", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nL 1 -1 0\nL 0 0 1\n", Decimal(1), structural)
     # maximise -y1 over y1 y2 >= 1 (and 0 <= y3 <= 1): the supremum 0 is not attained
-    refused("an optimum that is not attained", "scone-cone-problem 2\nn 3\nobjective -1 0 0 0\nP 2\n0 1 0 0\n1 0 0 0\n0 0 1 0\nL 0 0 0 1\nL 1 0 0 -1\n", Decimal(0), structural)
+    refused("an optimum that is not attained", "scone-cone-problem 3\nn 3\nobjective 0 -1 0 0\nP 2\n0 1 0 0\n1 0 0 0\n0 0 1 0\nL 0 0 0 1\nL 1 0 0 -1\n", Decimal(0), structural)
     # p, q >= 0 and p + 1e-50 q <= 1 in the variables p = y1 - y2, q = y1 + y2, maximise p: multipliers inside the cone
     # exist, of very different sizes, and the run certifies the optimum 1.
     case("an optimum on a face that is very long, with multipliers of very different sizes",
-         "scone-cone-problem 2\nn 2\nobjective 1 -1 0\nL 0 1 -1\nL 0 1 1\nL 1 -%s %s\n" % (
+         "scone-cone-problem 3\nn 2\nobjective 0 1 -1\nL 0 1 -1\nL 0 1 1\nL 1 -%s %s\n" % (
              certificate_decimal(1 + Fraction(1, 10 ** 50)), certificate_decimal(1 - Fraction(1, 10 ** 50))), [], Decimal(1), ("right",))
     # A face 1eK long whose ends balance (0 <= p + q <= 1eK, 0 <= p - q <= 1, maximise p - q: the maximum 1): certified
     # where --prec resolves its multipliers (1e50, 1e150); beyond that (1e250) no wrong verdict.
     for K, want in ((50, ("right",)), (150, ("right",)), (250, ("none", "right"))):
-        case("a face 1e%d long whose ends balance" % K, "scone-cone-problem 2\nn 2\nobjective 1 -1 0\nL 1e%d -1 -1\nL 0 1 1\nL 1 -1 1\nL 0 1 -1\n" % K, [], Decimal(1), want)
+        case("a face 1e%d long whose ends balance" % K, "scone-cone-problem 3\nn 2\nobjective 0 1 -1\nL 1e%d -1 -1\nL 0 1 1\nL 1 -1 1\nL 0 1 -1\n" % K, [], Decimal(1), want)
 
     # ---- a feasible set far from the origin: the disc |y - (K, 0)| <= 1 cut by y1 >= K + 0.6, maximise y2 (0.8) ----
     # The way to the verdict depends on the last digits of the 192-bit entry; the case asserts what holds on each: the
@@ -2804,31 +2874,32 @@ def numbers_of_the_file():
     # ---- an objective reduced through the equalities ----
     # E y1 + y2 = 0, 0 <= y2 <= 1, |y3| <= 1: on the feasible set 1e300 y1 + (1e300 + 1e60) y2 + y3 is 1e60 y2 + y3,
     # optimum 1e60 + 1.  Reduced in numbers rounded to 768 bits (1e300 2^-768 is 6e68) the coefficient 1e60 would be lost.
-    box = write("file_numbers_box_eq.cone", "scone-cone-problem 2\nn 3\nobjective 0 0 1 0\nE 0 1 1 0\nL 0 0 1 0\nL 1 0 -1 0\nL 1 0 0 -1\nL 1 0 0 1\n")
-    line = lambda k, add: "%s %s 1 0" % (one(k), str(10 ** k + Fraction(add)) if Fraction(add).denominator == 1 else certificate_decimal(10 ** k + Fraction(add)))
-    objs = write("file_numbers_obj_K300.txt", "cancel: " + line(300, 10 ** 60) + "\nplain: 0 0 1 0\n")
+    box = write("file_numbers_box_eq.cone", "scone-cone-problem 3\nn 3\nobjective 0 0 0 1\nE 0 1 1 0\nL 0 0 1 0\nL 1 0 -1 0\nL 1 0 0 -1\nL 1 0 0 1\n")
+    # (the numbers of an objective of three variables, the constant first: 0, then 10^k, 10^k + add, 1)
+    line = lambda k, add: "0 %s %s 1" % (one(k), str(10 ** k + Fraction(add)) if Fraction(add).denominator == 1 else certificate_decimal(10 ** k + Fraction(add)))
+    objs = write("file_numbers_obj_K300.txt", CONE_LIST + "cancel: " + line(300, 10 ** 60) + "\nplain: 0 0 0 1\n")
     case("a line of --objectives whose numbers cancel on the equalities (1e300, 1e60 left)", ["--cone", box, "--objectives", objs],
          [Decimal(10) ** 60 + 1, Decimal(1)], [R, R])
     case("the same at --prec 1100", ["--cone", box, "--objectives", objs, "--prec", "1100"], [Decimal(10) ** 60 + 1, Decimal(1)], [R, R])
     # a coefficient of 41 digits at --prec 128, and one of which less than one bit was known (2.06 left of 1e230)
-    case("the same with 100000 left of 1e45, at --prec 128", ["--cone", box, "--objectives", write("file_numbers_obj_K45.txt", "cancel: " + line(45, 10 ** 5) + "\n"),
+    case("the same with 100000 left of 1e45, at --prec 128", ["--cone", box, "--objectives", write("file_numbers_obj_K45.txt", CONE_LIST + "cancel: " + line(45, 10 ** 5) + "\n"),
          "--prec", "128", "--work", "dd"], [Decimal(100001)], [R])
-    case("the same with 2.06 left of 1e230", ["--cone", box, "--objectives", write("file_numbers_obj_K230.txt", "noisy: " + line(230, Fraction(206, 100)) + "\n")],
+    case("the same with 2.06 left of 1e230", ["--cone", box, "--objectives", write("file_numbers_obj_K230.txt", CONE_LIST + "noisy: " + line(230, Fraction(206, 100)) + "\n")],
          [Decimal("3.06")], [R])
     # The same objective in the problem file: right in fractions; with the equalities eliminated in rounded numbers (the
     # developer setting, or a number beyond 1e20000 in another equality) no certificate, and the report says what is missing.
-    main_obj = write("file_numbers_box_eq_mainobj.cone", "scone-cone-problem 2\nn 3\nobjective " + line(300, 10 ** 60) + "\nE 0 1 1 0\nL 0 0 1 0\nL 1 0 -1 0\nL 1 0 0 -1\nL 1 0 0 1\n")
+    main_obj = write("file_numbers_box_eq_mainobj.cone", "scone-cone-problem 3\nn 3\nobjective " + line(300, 10 ** 60) + "\nE 0 1 1 0\nL 0 0 1 0\nL 1 0 -1 0\nL 1 0 0 -1\nL 1 0 0 1\n")
     case("the same objective in the problem file, in fractions", ["--cone", main_obj], [Decimal(10) ** 60 + 1], [R])
     case("the same with the equalities eliminated in rounded numbers", ["--cone", main_obj], [Decimal(10) ** 60 + 1], [N], env={"SCONE_EXACT_WORK": "0"},
          texts=("developer settings are in force (environment: SCONE_EXACT_WORK=0)", "what the objective vector can differ by from the objective of the file",
                 "A higher --prec holds more of them: --prec"))
-    far = write("file_numbers_box_eq_mainobj_rounded.cone", "scone-cone-problem 2\nn 5\nobjective " + line(300, 10 ** 60) + " 0 0\nE 0 1 1 0 0 0\n"
+    far = write("file_numbers_box_eq_mainobj_rounded.cone", "scone-cone-problem 3\nn 5\nobjective " + line(300, 10 ** 60) + " 0 0\nE 0 1 1 0 0 0\n"
                 "E 0 0 0 0 1e25000 -1e25000\nL 0 0 1 0 0 0\nL 1 0 -1 0 0 0\nL 1 0 0 -1 0 0\nL 1 0 0 1 0 0\nL 1 0 0 0 -1 0\nL 1 0 0 0 1 0\n")
     case("the same next to an equality with a number at 1e25000", ["--cone", far], [Decimal(10) ** 60 + 1], [N],
          texts=("the equalities are eliminated in rounded numbers", "what the objective vector can differ by from the objective of the file"))
     # every variable fixed by the equalities: y = (5, 1), and the value of 1e300 y1 - (5e300 - 1e60) y2 is 1e60
-    fixed = write("file_numbers_fixed.cone", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nE -5 1 0\nE -1 0 1\nL 0 1 0\n")
-    fixed_obj = write("file_numbers_obj_fixed.txt", "cancel: %s -%s 0\n" % (one(300), 5 * 10 ** 300 - 10 ** 60))
+    fixed = write("file_numbers_fixed.cone", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nE -5 1 0\nE -1 0 1\nL 0 1 0\n")
+    fixed_obj = write("file_numbers_obj_fixed.txt", CONE_LIST + "cancel: 0 %s -%s\n" % (one(300), 5 * 10 ** 300 - 10 ** 60))
     case("the equalities fix every variable, and the objective cancels there", ["--cone", fixed, "--objectives", fixed_obj], [Decimal(10) ** 60], [R])
     case("the same in rounded numbers", ["--cone", fixed, "--objectives", fixed_obj], [Decimal(10) ** 60], [N], env={"SCONE_EXACT_WORK": "0"},
          texts=("NOT known", "known to within"))
@@ -2838,7 +2909,7 @@ def numbers_of_the_file():
     # 0 <= y2 <= 1e25 and y3 >= -1: on the equality the row says y3 <= 1 + (1 + 5e-23) y2, and the optimum is 101.
     def rowflip(k):
         row = "L 1 %s %s -1\n" % (one(209), certificate_decimal(10 ** 209 + 1 + Fraction(5, 10 ** 23)))
-        return "scone-cone-problem 2\nn 3\nobjective 0 -%s 1 0\nE 0 1 1 0\n" % certificate_decimal(1 + Fraction(4, 10 ** 23)) + row * k + "L 0 0 1 0\nL 1e25 0 -1 0\nL 1 0 0 1\n"
+        return "scone-cone-problem 3\nn 3\nobjective 0 0 -%s 1\nE 0 1 1 0\n" % certificate_decimal(1 + Fraction(4, 10 ** 23)) + row * k + "L 0 0 1 0\nL 1e25 0 -1 0\nL 1 0 0 1\n"
     for k in (1, 8, 60):
         case("a row with 68 known bits after the equality, %d cop%s" % (k, "y" if k == 1 else "ies"), ["--cone", write("file_numbers_rowflip_k%d.cone" % k, rowflip(k))],
              [Decimal(101)], [N + R])
@@ -2869,7 +2940,7 @@ def numbers_of_the_file():
              '{"prefactor": {"base": "1", "constant": "1", "poles": []}, "polynomials": [[[["4e-38"], ["3e51"], ["1e1"]], [["0"], ["1e51"], ["2"]], [["2e-38"], ["-2e51"], ["-2"]]], '
              '[[["0"], ["1e51"], ["2"]], [["3e-38"], ["0"], ["5"]], [["-1e-38"], ["2e51"], ["3"]]], [[["2e-38"], ["-2e51"], ["-2"]], [["-1e-38"], ["2e51"], ["3"]], [["3e-38"], ["1e51"], ["5"]]]]}]}\n')
     case("a random matrix file with variables at 1e-38 and 1e51", ["--pmp", write("file_numbers_x0226.json", x0226)], [Decimal(42)], [N + R])
-    case("the native file of the same problem", ["--cone", write("file_numbers_x0226.cone", "scone-cone-problem 2\nn 2\nobjective -3e-37 -6e51 0\nH 2\n0 0 5e-38 0 -3e51 0\n"
+    case("the native file of the same problem", ["--cone", write("file_numbers_x0226.cone", "scone-cone-problem 3\nn 2\nobjective 0 -3e-37 -6e51\nH 2\n0 0 5e-38 0 -3e51 0\n"
          "6 -1e1 0 -4e-38 2e51 -1e51\n25 0 5e-38 0 -1e51 0\nP 3\n1e1 4e-38 3e51\n2 0 1e51\n5 3e-38 0\n-2 2e-38 -2e51\n3 -1e-38 2e51\n5 3e-38 1e51\n")], [Decimal(42)], [N + R])
     # a normalisation that is not a unit vector: variables (z0, z1, z2), K z0 + K z1 = 1, the objective K z0 + (K + 0.01) z1
     # + z2, which is 1 + 0.01 z1 + z2 there, 0 <= z1 <= 1, |z2| <= 1: optimum 2.01.  With K = 1e230 the 0.01 is below the
@@ -2884,7 +2955,7 @@ def numbers_of_the_file():
 
     # ---- a path from the generic start has an anchor ----
     # two matrix blocks of size 3, the optimum 295 at a point where both are singular
-    plain = ("scone-cone-problem 2\nn 2\nobjective -315 2e1 0\nP 3\n197 2 -1\n0 1 -1\n3 4 -1\n111 -1 0\n-1 -1 0\n69 2 3\nH 3\n1 0 2 0 -3 0\n6 0 0 -1 2 1\n"
+    plain = ("scone-cone-problem 3\nn 2\nobjective 0 -315 2e1\nP 3\n197 2 -1\n0 1 -1\n3 4 -1\n111 -1 0\n-1 -1 0\n69 2 3\nH 3\n1 0 2 0 -3 0\n6 0 0 -1 2 1\n"
              "13 0 5 0 0 0\n0 -3 -1 0 1 -1\n-1 -5 1 0 -2 -1\n7 0 6 0 -1 0\n")
     case("two matrix blocks from the generic start (--no-center)", ["--cone", write("file_numbers_x0097.cone", plain), "--no-center"], [Decimal(295)], [R],
          texts=("towards the deepest feasible point of the path",))
@@ -2893,7 +2964,7 @@ def numbers_of_the_file():
     # ---- one more entry on the default ladder; a ladder that was given is the user's ----
     # |y| <= 1 and |y - (2 - 1e-57)| <= 1 as two blocks of size 2: y between 1 - 1e-57 and 1, maximum 1.  A ladder
     # given by --work gets no entry added.
-    thin = write("file_numbers_thin57.cone", "scone-cone-problem 2\nn 1\nobjective 1 0\nP 2\n1 0\n0 1\n1 0\nP 2\n1 0\n-1." + "9" * 57 + " 1\n1 0\n")
+    thin = write("file_numbers_thin57.cone", "scone-cone-problem 3\nn 1\nobjective 0 1\nP 2\n1 0\n0 1\n1 0\nP 2\n1 0\n-1." + "9" * 57 + " 1\n1 0\n")
     case("a feasible set 1e-57 wide, default ladder", ["--cone", thin], [Decimal(1)], [N + R])
     code, out = solve(thin, ["--work", "dd,mp192/dd"])
     ok = "One more entry is added to the ladder" not in out and (code == 0 or "--work dd,mp192/dd,mp" in out or "why no certificate" in out)
@@ -2902,12 +2973,12 @@ def numbers_of_the_file():
 
     # ---- a constraint that is far from active ----
     # the unit disc and one row that holds by 1e100000000: with every block at its own weight the certificate holds
-    case("a disc next to a row that holds by 1e100000000", ["--cone", write("file_numbers_edge_in.cone", "scone-cone-problem 2\nn 2\nobjective 1 1 0\nD 1 0 0 1 0 0 1\nL 1e100000000 1 0\n")],
+    case("a disc next to a row that holds by 1e100000000", ["--cone", write("file_numbers_edge_in.cone", "scone-cone-problem 3\nn 2\nobjective 0 1 1\nD 1 0 0 1 0 0 1\nL 1e100000000 1 0\n")],
          [Decimal(2).sqrt()], [R], texts=("eta is |e| / mu here",))
     # A small multiplier that the certificate needs: maximise y1 - 1e-K y2 with |y1| <= 1 and y2 >= -1 (optimum 1 + 1e-K,
     # multipliers (1, 0, 1e-K)).  The exact products hand the rows on to 2^-261 = 3e-79 of their size: K = 40 is
     # certified, K = 100 is not, and the report names --ortho gs, which certifies it.
-    small = lambda k: write("file_numbers_small_multiplier_K%d.cone" % k, "scone-cone-problem 2\nn 2\nobjective 1 -1e-%d 0\nL 1 -1 0\nL 1 1 0\nL 1 0 1\n" % k)
+    small = lambda k: write("file_numbers_small_multiplier_K%d.cone" % k, "scone-cone-problem 3\nn 2\nobjective 0 1 -1e-%d\nL 1 -1 0\nL 1 1 0\nL 1 0 1\n" % k)
     tiny = lambda k: 1 + Decimal(10) ** -k
     case("a multiplier of 1e-40 that the certificate needs", ["--cone", small(40)], [tiny(40)], [R])
     # (SCONE_TEST_ARGS="--ortho gs" holds the rows at --prec in every case: certified there.  The pair is looked for, not
@@ -2927,7 +2998,7 @@ def numbers_of_the_file():
     total += 1
     # a false optimum (the disc cut by a row written at 1e100, generic start after a centring that fails): the report does
     # not say that the problem has no multipliers inside the cone, it names both possibilities
-    code, out = solve(write("file_numbers_side_K100.cone", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nU 1 0 0 1\nL 0.5e100 0 -1e100\n"), [])
+    code, out = solve(write("file_numbers_side_K100.cone", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nU 1 0 0 1\nL 0.5e100 0 -1e100\n"), [])
     wrong = code == 0 and not solved(code, out, 0.75 ** 0.5)
     ok = not wrong and (code == 0 or ("That is what the problem itself produces" not in out or "rho = 1 to six digits" in out))
     failed += report(ok, "file numbers: a false optimum is not called a problem without certificate", f"exit {code}", out)
@@ -3045,7 +3116,7 @@ def command_line(py):
     # ---- a run that ends NOT converged at a y that violates constraints names the two readings ----
     # Two unit discs that do not meet: the paragraph "why no certificate" says that the problem may have no solution, and
     # that multipliers which pass the certificate show nothing without a y that satisfies the constraints.
-    code, out = solve(write("command_line_two_discs.cone", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nD 1 0 0 1 0 0 1\nD 1 -3 0 1 0 0 1\n"), [])
+    code, out = solve(write("command_line_two_discs.cone", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nD 1 0 0 1 0 0 1\nD 1 -3 0 1 0 0 1\n"), [])
     readings = ("statement about a y that does.  Either the problem has no solution, or the iteration stopped before it reached one: the lines\n"
                 "    above say where it stopped.\n")
     passing = "    (The multipliers of this point do pass the certificate; nothing follows from that without a y that satisfies the constraints.)\n"
@@ -3091,9 +3162,9 @@ def command_line(py):
     verdict(code == 0 and not os.path.exists(folder), "--out with --eval-y makes no folder", f"exit {code}   expected 0 and no folder", out)
 
     # ---- --eval-y: exit status 0 where the y satisfies every constraint, 1 where one is violated or undecided ----
-    unit = "scone-cone-problem 2\nn 2\nobjective 1 0 0\nU 1 0 0 1\n"
-    pinned = "scone-cone-problem 2\nn 3\nobjective 1 0 0 0\nD 1 0 0 1 0 0 1 0 0\nE -0.8 -0.3 -0.7 0.8\nL -0.8 -0.3 -0.7 0.8\n"
-    fixed = "scone-cone-problem 2\nn 2\nobjective 0 1 0\nE -1 1 0\nE -2 0 1\n"
+    unit = "scone-cone-problem 3\nn 2\nobjective 0 1 0\nU 1 0 0 1\n"
+    pinned = "scone-cone-problem 3\nn 3\nobjective 0 1 0 0\nD 1 0 0 1 0 0 1 0 0\nE -0.8 -0.3 -0.7 0.8\nL -0.8 -0.3 -0.7 0.8\n"
+    fixed = "scone-cone-problem 3\nn 2\nobjective 0 0 1\nE -1 1 0\nE -2 0 1\n"
     for name, text, y, want_code, want in (
             ("a y inside", DISC.decode(), ["0.5", "0.5"], 0, "--eval-y: this y satisfies every constraint of the file (exit status 0)"),
             ("a y outside", DISC.decode(), ["3", "4"], 1, "--eval-y: this y is NOT shown to satisfy every constraint of the file"),
@@ -3136,9 +3207,9 @@ def command_line(py):
     # The verdict at --prec bits is that of the certificate: a row at 1e40 next to a unitarity record (optimum 3/2), a
     # linear program with one row at 1e30 (optimum 3), and an objective constant along a half-line (y1 <= 1, y2 >= 0:
     # optimum 1, no certificate exists), which must not end as solved.
-    row40 = write("command_line_row_at_1e40.cone", "scone-cone-problem 2\nn 2\nobjective 0 1 0\nU 1 0 0 1\nL 1.5e40 0 -1e40\n")
-    row30 = write("command_line_row_at_1e30.cone", "scone-cone-problem 2\nn 2\nobjective 1 1 0\nL 2e30 -1e30 0\nL 1 0 -1\nL 0 1 0\nL 0 0 1\n")
-    half = write("command_line_half_line.cone", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nL 1 -1 0\nL 0 0 1\n")
+    row40 = write("command_line_row_at_1e40.cone", "scone-cone-problem 3\nn 2\nobjective 0 0 1\nU 1 0 0 1\nL 1.5e40 0 -1e40\n")
+    row30 = write("command_line_row_at_1e30.cone", "scone-cone-problem 3\nn 2\nobjective 0 1 1\nL 2e30 -1e30 0\nL 1 0 -1\nL 0 1 0\nL 0 0 1\n")
+    half = write("command_line_half_line.cone", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nL 1 -1 0\nL 0 0 1\n")
     for name, path, optimum in (("a row at 1e40 next to a unitarity record", row40, Decimal("1.5")), ("a linear program with a row at 1e30", row30, Decimal(3))):
         for prec in ("128", "160"):
             code, out = solve(path, ["--prec", prec])
@@ -3156,11 +3227,11 @@ def command_line(py):
     # The unit disc and y1 >= 2: (1 + y1) / 2 + 3 (1 - y1) / 2 + (y1 - 2) is zero for every y, with positive weights on a
     # disc whose matrix has the trace 2 for every y, so no y satisfies both lines.
     for name, text, lines in (
-            ("the unit disc and y1 >= 2", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nD 1 0 0 1 0 0 1\nL -2 1 0\n", "Lines 4 and 5 of the file cannot hold together"),
-            ("the unit disc and y1 >= 1 + 1e-30", "scone-cone-problem 2\nn 2\nobjective 0 1 0\nD 1 0 0 1 0 0 1\nL -1.000000000000000000000000000001 1 0\n",
+            ("the unit disc and y1 >= 2", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nD 1 0 0 1 0 0 1\nL -2 1 0\n", "Lines 4 and 5 of the file cannot hold together"),
+            ("the unit disc and y1 >= 1 + 1e-30", "scone-cone-problem 3\nn 2\nobjective 0 0 1\nD 1 0 0 1 0 0 1\nL -1.000000000000000000000000000001 1 0\n",
              "Lines 4 and 5 of the file cannot hold together"),
-            ("a unitarity record and Im g.y >= 3", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nU 1 0 0 1\nL -3 0 1\n", "Lines 4 and 5 of the file cannot hold together"),
-            ("a disc, an equality and a row", "scone-cone-problem 2\nn 3\nobjective 1 0 0 0\nD 1 0 0 1 0 0 1 0 0\nE 0 1 0 -1\nL -2 0 0 1\n",
+            ("a unitarity record and Im g.y >= 3", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nU 1 0 0 1\nL -3 0 1\n", "Lines 4 and 5 of the file cannot hold together"),
+            ("a disc, an equality and a row", "scone-cone-problem 3\nn 3\nobjective 0 1 0 0\nD 1 0 0 1 0 0 1 0 0\nE 0 1 0 -1\nL -2 0 0 1\n",
              "Lines 4 and 6 of the file cannot hold together with the equalities of the file (line 5)")):
         path = write("command_line_infeasible_%s.cone" % name.replace(" ", "_").replace(",", "").replace(">=", "ge").replace("+", "plus"), text)
         code, out = solve(path, [])
@@ -3169,8 +3240,8 @@ def command_line(py):
         verdict(ok, "infeasible, " + name, f"exit {code}   expected 3 and '{lines}'", out)
     # The disc and y1 >= 1 touch in one point: the two hold only with equality, the weight of the disc is singular, and
     # nothing says that the problem is infeasible (it is not).  The advice stays, with the sentence that covers both cases.
-    for name, text in (("the unit disc and y1 >= 1", "scone-cone-problem 2\nn 2\nobjective 0 1 0\nD 1 0 0 1 0 0 1\nL -1 1 0\n"),
-                       ("a unitarity record and Im g.y >= 2", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nU 1 0 0 1\nL -2 0 1\n")):
+    for name, text in (("the unit disc and y1 >= 1", "scone-cone-problem 3\nn 2\nobjective 0 0 1\nD 1 0 0 1 0 0 1\nL -1 1 0\n"),
+                       ("a unitarity record and Im g.y >= 2", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nU 1 0 0 1\nL -2 0 1\n")):
         code, out = solve(write("command_line_touching_%s.cone" % name.replace(" ", "_").replace(">=", "ge"), text), [])
         ok = (code == 1 and "Lines 4 and 5 of the file can hold only with equality" in out and "Write these constraints as equalities" in out
               and "If these constraints cannot all be zero together, the problem has no solution." in out and "infeasible" not in out)
@@ -3195,8 +3266,8 @@ def command_line(py):
             ("a word of 100 letters", DISC + b"L " + b"z" * 100 + b" 0 1\n", "line 5: '" + "z" * 40 + "...' is not a number"),
             ("an entry line of a matrix record", DISC + b"P 2\n1 0 0\n0 0\n1 0 0\n", "line 7: expected 3 numbers, found 2"),
             ("an equality", DISC + b"E 0 1\n", "line 5: expected 3 numbers, found 2"),
-            ("the objective, a number missing", DISC.replace(b"objective 1 1 0", b"objective 1 1"), "line 3: the objective needs n + 1 numbers: expected 3 numbers, found 2"),
-            ("the objective, a word", DISC.replace(b"objective 1 1 0", b"objective 1 x 0"), "line 3: the objective needs n + 1 numbers: 'x' is not a number")):
+            ("the objective, a number missing", replaced(DISC, b"objective 0 1 1", b"objective 0 1"), "line 3: the objective needs n + 1 numbers: expected 3 numbers, found 2"),
+            ("the objective, a word", replaced(DISC, b"objective 0 1 1", b"objective 0 1 x"), "line 3: the objective needs n + 1 numbers: 'x' is not a number")):
         path = write("command_line_numbers_%s.cone" % name.replace(" ", "_").replace(",", ""), data)
         code, out = solve(path, [])
         ccode, cout = check(py, [], path, y2) if py else (2, want)
@@ -3300,9 +3371,9 @@ def fast_qr_route():
             # 81 unknowns and 2682 rows, one variable bounded by a record written at 1e35: the routine is asked (from 64 unknowns on)
             ("many_rows_plus_one_variable_at_1e35", 40.0 * S2 + 1.0, scales_many_rows_plus_one_variable(35, many_rows_problem(80, 2600), 80), True),
             # two unknowns, the factorisation in double-double under iterates in double-double: 4 rows, left to the loop
-            ("one_row_at_1e30", 3.0, "scone-cone-problem 2\nn 2\nobjective 1 1 0\nL 2e30 -1e30 0\nL 1 0 -1\nL 0 1 0\nL 0 0 1\n", False),
+            ("one_row_at_1e30", 3.0, "scone-cone-problem 3\nn 2\nobjective 0 1 1\nL 2e30 -1e30 0\nL 1 0 -1\nL 0 1 0\nL 0 0 1\n", False),
             # two unknowns, the factorisation in double-double under iterates of 192 bits: 3 rows, left to the loop
-            ("row_at_1e40_next_to_unitarity", 1.5, "scone-cone-problem 2\nn 2\nobjective 0 1 0\nU 1 0 0 1\nL 1.5e40 0 -1e40\n", False)):
+            ("row_at_1e40_next_to_unitarity", 1.5, "scone-cone-problem 3\nn 2\nobjective 0 0 1\nU 1 0 0 1\nL 1.5e40 0 -1e40\n", False)):
         path = write("qr_route_" + name + ".cone", text)
         outdir = lambda tag: os.path.join(OUT, "qr_route_" + name + "_" + tag)
         y = lambda tag: read_file(os.path.join(outdir(tag), "y.txt"))
@@ -3391,7 +3462,7 @@ def fast_qr_route():
 
     # At the edge of what the precision ladder solves (one row written 1e46 above the others, two unknowns) the last bits
     # decide the verdict; on 4 rows the routine is not asked, so the default and --qr gs end the same, whatever the end.
-    path = write("qr_route_one_row_at_1e46.cone", "scone-cone-problem 2\nn 2\nobjective 1 1 0\nL 2e46 -1e46 0\nL 1 0 -1\nL 0 1 0\nL 0 0 1\n")
+    path = write("qr_route_one_row_at_1e46.cone", "scone-cone-problem 3\nn 2\nobjective 0 1 1\nL 2e46 -1e46 0\nL 1 0 -1\nL 0 1 0\nL 0 0 1\n")
     runs = {}
     for tag in ("fast", "gs"):
         out_dir = os.path.join(OUT, "qr_route_one_row_at_1e46_" + tag)
@@ -3409,7 +3480,7 @@ def fast_qr_route():
     # A unitarity record next to one row at 0.5e30, whose centring fails: the factorisations of a failed centring are
     # counted with it and none is passed over (as many as lines of the check under SCONE_DEBUG), and a generic start has
     # no more than its iterations and two.
-    path = write("qr_route_row_at_0.5e30_next_to_unitarity.cone", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nU 1 0 0 1\nL 0.5e30 0 -1e30\n")
+    path = write("qr_route_row_at_0.5e30_next_to_unitarity.cone", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nU 1 0 0 1\nL 0.5e30 0 -1e30\n")
     code, out = solve(path, ["--qr", "fast"], env={"SCONE_DEBUG": "1"})
     n_lines, n_report = len(debug_line.findall(out)), through_qr(out)
     text_lines = out.split("\n")
@@ -3689,7 +3760,7 @@ def bounds_at_the_border():
             obj = [F(Decimal(t)) for t in f.read().split("\n")[2].split()[1:]]
         with open(ypath) as f:
             y = [F(Decimal(t)) for t in f.read().split()[2:]]
-        exact = obj[-1] + sum(c * v for c, v in zip(obj, y))
+        exact = obj[0] + sum(c * v for c, v in zip(obj[1:], y))   # (line 3: the constant, then the coefficients)
         code, out = run_file("lowbound_K747.cone", ["--eval-y", ypath])
         m = re.search(r"objective of the file at this y: (\S+)(?:\s+\(known to within (\S+) only)?", out)
         shown, within = (frac(m.group(1)) if m else None), (frac(m.group(2)) if m and m.group(2) else F(0))
@@ -4072,7 +4143,7 @@ def second_attempt():
     # Both without an upper bound in the first attempt, both certified in the second: the objective of the toy, and half of it.
     numbers = json.loads(read_file(seed1).decode())["objective"]
     halves = [format(Decimal(v) * Decimal("0.5"), "f") for v in numbers]
-    objs = write("second_two_objectives.txt", "whole: " + " ".join(numbers) + "\nhalf: " + " ".join(halves) + "\n")
+    objs = write("second_two_objectives.txt", PMP_LIST + "whole: " + " ".join(numbers) + "\nhalf: " + " ".join(halves) + "\n")
     for d in (out_dir, folder):
         shutil.rmtree(d, ignore_errors=True)
     code, out, err = pmp(seed1, ["--objectives", objs, "--out", out_dir, "--outDir", folder])
@@ -4083,7 +4154,7 @@ def second_attempt():
     case(ok, "two objectives, both without an upper bound: both are solved in the second attempt", f"exit {code}; second report: {said(second)}   expected 0, -17/16 and -17/32", out + err)
     # One with an upper bound and one without: y1 + y2 + y3 - y4 (optimum sqrt 2 + 4) is certified, y1 + y2 + y3 is not;
     # the certificate stands, no second attempt is made, and the report gets one NOTE.
-    objs = write("second_bounded_and_flat.txt", "bounded: 1 1 1 -1 0\nflat: 1 1 1 0 0\n")
+    objs = write("second_bounded_and_flat.txt", PMP_LIST + "bounded: 1 1 1 -1 0\nflat: 1 1 1 0 0\n")
     for d in (out_dir, folder):
         shutil.rmtree(d, ignore_errors=True)
     code, out, err = pmp(flat_file, ["--objectives", objs, "--out", out_dir, "--outDir", folder])
@@ -4096,7 +4167,7 @@ def second_attempt():
           and all(read_file(os.path.join(d, "flat", "out.txt")).startswith(b'terminateReason = "not converged: no certificate') for d in (out_dir, folder)))
     case(ok, "two objectives, one certified and one not: no second attempt, and one NOTE", f"exit {code}; {said(out)}   expected 1, one report, and the certificate of the first objective as it is", out + err)
     # the objective without an upper bound in a run of its own: the second attempt is made, as that NOTE says
-    objs = write("second_flat_alone.txt", "flat: 1 1 1 0 0\n")
+    objs = write("second_flat_alone.txt", PMP_LIST + "flat: 1 1 1 0 0\n")
     code, out, err = pmp(flat_file, ["--objectives", objs])
     first, second = cut(out, note1)
     case(code == 1 and first is not None and out.count(no_certificate) == 2, "the objective without an upper bound, in a run of its own: two attempts",
@@ -4108,7 +4179,7 @@ def second_attempt():
     # ended: its report, twenty objectives without an upper bound, is longer than the pipe that the test does not yet read.
     import select
     MANY = 20
-    many = write("second_twenty_objectives.txt", "".join("o%d: %s\n" % (k, " ".join(format(Decimal(v) * k, "f") for v in numbers)) for k in range(1, MANY + 1)))
+    many = write("second_twenty_objectives.txt", PMP_LIST + "".join("o%d: %s\n" % (k, " ".join(format(Decimal(v) * k, "f") for v in numbers)) for k in range(1, MANY + 1)))
     many_optima = [optimum * k for k in range(1, MANY + 1)]
     longer_than_a_pipe = 2 * 65536
 
@@ -4231,7 +4302,7 @@ def second_attempt():
         NOT_RUN.append("(2 cases of the group \"second attempt\" on input that comes through a named pipe were not run: this system has no named pipes)")
     else:
         # the objectives through a named pipe: a second attempt would wait at the pipe for a writer that does not come
-        code, out, err = through_a_pipe("--objectives", "only: " + " ".join(numbers) + "\n", [])
+        code, out, err = through_a_pipe("--objectives", PMP_LIST + "only: " + " ".join(numbers) + "\n", [])
         case(code is not None and as_it_always_was(code, out, err, 1) and out.count(no_certificate) == 1,
              "the objectives come through a named pipe: no second attempt, and the run ends",
              f"exit {code} (None: the run did not end)   expected 1, one report, nothing on the standard error", out[-3000:] + err)
@@ -4243,7 +4314,7 @@ def second_attempt():
              "the y of --eval-y comes through a named pipe, and the first attempt stops in the change of variables: no second attempt",
              f"exit {code} (None: the run did not end)   expected 1, one report, and on the standard error the one line of the change of variables", out[-3000:] + err)
     # The objectives on the standard input.  From a pipe: /dev/stdin is no regular file, and no second attempt is made.
-    one_objective = "only: " + " ".join(numbers) + "\n"
+    one_objective = PMP_LIST + "only: " + " ".join(numbers) + "\n"
     stdin_args = [SCONE, "--pmp", seed1, "--objectives", "/dev/stdin", "--quiet", "--threads", "2"] + TEST_ARGS + UNITARITY
     res = subprocess.run(stdin_args, input=one_objective.encode(), capture_output=True)
     code, out, err = res.returncode, res.stdout.decode("utf-8", "replace"), res.stderr.decode("utf-8", "replace")
@@ -4383,7 +4454,7 @@ def second_attempt():
     case(code == 0 and count_reports(out) == 1 and out.split("\n")[2] == SECOND_DEVELOPER % "1" and not_bounding in out and certified(out, [optimum], slack),
          "the same file with no block taken for bounding (the variable set by hand)", f"exit {code}; {said(out)}   expected 0 and -17/16 between the two bounds", out + err)
     # a native file says which of its records bound the variables: one attempt, whatever they see, with or without the variable
-    path = write("second_native.cone", "scone-cone-problem 2\nn 3\nobjective 1 1 1 0\nD 1 0 0 1 0 0 1 0 0\nL 2 0 0 -1\nL 2 0 0 1\n")
+    path = write("second_native.cone", "scone-cone-problem 3\nn 3\nobjective 0 1 1 1\nD 1 0 0 1 0 0 1 0 0\nL 2 0 0 -1\nL 2 0 0 1\n")
     cmd = [SCONE, "--cone", path, "--quiet", "--threads", "2"] + TEST_ARGS + ["--metric", "unitarity"]
     code, out, err = start(cmd)
     code2, out2, err2 = start(cmd, env={SECOND_VARIABLE: "1"})
@@ -4403,7 +4474,9 @@ LARGER_STARTS = os.path.join(ROOT, "tests", "data", "larger_starts")
 LARGER_STARTS_OPTIMUM = (Decimal("-1.062654827779668"), Decimal("-1.062654827779412"))
 # The file is 4.5 MB, and a copy of the tests need not carry it.  It is looked for in tests/data/larger_starts and
 # where the environment variable SCONE_TEST_FAR_SOLUTION says, and recognised by its size and its SHA-256.
-LARGER_STARTS_FILE = (4496431, "669e92f8a11de29874b7d01eb80d3b0423252af3cef30eb66477eaf0728463e0")
+LARGER_STARTS_FILE = (4496431, "558f1d1e27d8304ecbbd93c1c478473ede1613f2373825ed412d3ee21283c8c3")
+# the same file in version 2 of the format (scone 0.1), which this program refuses at line 1: named, not run
+LARGER_STARTS_FILE_VERSION_2 = (4496431, "669e92f8a11de29874b7d01eb80d3b0423252af3cef30eb66477eaf0728463e0")
 LARGER_STARTS_ONE_ATTEMPT = {"SCONE_ONE_ATTEMPT": "1"}
 # the line that a report under that setting has as its third line, and no other report has
 LARGER_STARTS_ONE_ATTEMPT_LINE = "  NOTE: the developer setting SCONE_ONE_ATTEMPT is in force (environment: SCONE_ONE_ATTEMPT=1): "
@@ -4486,9 +4559,13 @@ def larger_starts():
     it, and the start that is made last: the cases on the file far_solution.cone"""
     failed = total = 0
     far = os.environ.get("SCONE_TEST_FAR_SOLUTION") or os.path.join(LARGER_STARTS, "far_solution.cone")
-    if not (os.path.isfile(far) and os.path.getsize(far) == LARGER_STARTS_FILE[0] and hashlib.sha256(read_file(far)).hexdigest() == LARGER_STARTS_FILE[1]):
-        NOT_RUN.append("(15 cases of the larger starts on a problem whose solution lies far from the generic start were not run: its file, "
-                       "tests/data/larger_starts/far_solution.cone, is not part of this copy of the tests; set SCONE_TEST_FAR_SOLUTION to the file)")
+    size = os.path.getsize(far) if os.path.isfile(far) else None
+    pinned = (size, hashlib.sha256(read_file(far)).hexdigest()) if size == LARGER_STARTS_FILE[0] else None
+    if pinned != LARGER_STARTS_FILE:
+        NOT_RUN.append("(15 cases of the larger starts on a problem whose solution lies far from the generic start were not run: "
+                       + ("%s is that file in version 2 of the cone format, which this program refuses at its line 1; give its version 3, of SHA-256 %s)"
+                          % (far, LARGER_STARTS_FILE[1]) if pinned == LARGER_STARTS_FILE_VERSION_2 else
+                          "its file, tests/data/larger_starts/far_solution.cone, is not part of this copy of the tests; set SCONE_TEST_FAR_SOLUTION to the file)"))
         return failed, total
     one_attempt = LARGER_STARTS_ONE_ATTEMPT
     same_folders = larger_starts_folders
@@ -4641,7 +4718,7 @@ def larger_starts():
          f"exits {code}, {code1}; {len(first_path or [])} lines of the first path, {len(again or [])} after the NOTE that announces the last start, "
          f"{len(alone or [])} in the run under SCONE_ONE_ATTEMPT=1   expected 1, 1, and the same lines three times, times apart", "\n".join(mine[-40:]))
     # The same constraints with an objective that grows without bound (tests/data/larger_starts/README.txt): no start
-    # can arrive.
+    # can arrive.  (objective_without_optimum.txt is line 3 of such a file: the constant first.)
     text = read_file(far).decode().split("\n")
     text[2] = read_file(os.path.join(LARGER_STARTS, "objective_without_optimum.txt")).decode().strip()
     without = write("larger_starts_without_optimum.cone", "\n".join(text))
@@ -4649,7 +4726,8 @@ def larger_starts():
     case(ok, "a problem without optimum keeps its verdict", what, out)
 
     # ---- the same as a matrix file: the output folder ----
-    # (the records of far_solution.cone have no constants, and its one equality is the normalization: a matrix file of degree zero)
+    # (the records of far_solution.cone have no constants, and its one equality is the normalization: a matrix file of degree zero;
+    # the objective of the matrix file is the n coefficients of line 3, after its constant, which is 0)
     lines = [l.split() for l in read_file(far).decode().split("\n") if l.strip() and not l.startswith("#")]
     n = int(lines[1][1])
     cell = lambda entry: "[" + ", ".join('["%s"]' % c for c in entry) + "]"
@@ -4665,7 +4743,7 @@ def larger_starts():
             i += 3
         i += 1
     matrix = write("larger_starts_far_solution.json", '{"objective": [%s], "normalization": [%s], "PositiveMatrixWithPrefactorArray": [%s]}\n' % (
-        ", ".join('"%s"' % c for c in lines[2][1:n + 1]), ", ".join('"%s"' % c for c in norm),
+        ", ".join('"%s"' % c for c in lines[2][2:n + 2]), ", ".join('"%s"' % c for c in norm),
         ", ".join('{"prefactor": {"base": "1", "constant": "1", "poles": []}, "polynomials": %s}' % b for b in blocks)))
     ok, what, out, out1 = the_same_run("matrix_file_default", "--pmp", matrix, [], "--outDir", 0)
     case(ok and certified in out, "the matrix file: a path that arrives late, and the folder of the run without them", what, out + out1)
@@ -4689,8 +4767,8 @@ def larger_starts():
 
     # ---- two objectives ----
     double = decimal.Context(prec=400)
-    objective = lines[2][1:]
-    objectives = write("larger_starts_two_objectives.txt", "one: %s\ntwo: %s\n" % (
+    objective = lines[2][1:]   # (the constant, then the n coefficients: a line of a list for --cone, as it stands)
+    objectives = write("larger_starts_two_objectives.txt", CONE_LIST + "one: %s\ntwo: %s\n" % (
         " ".join(objective), " ".join(format(double.multiply(Decimal(c), 2), "e") if Decimal(c) else "0" for c in objective)))
     # Both arrive late, on the default ladder: for both the path shows the sign, and the run without the larger starts
     # solves both.  The run is that run, for the second objective as for the first.
@@ -4718,13 +4796,13 @@ def larger_starts_same_run():
     # status, the same report but for the line of the developer setting, and the same files.
     for name, want, problems in (
             ("solved from the generic start", 0, (("disc", DISC.decode(), ["--no-center"]), ("benchmark_like", scales_benchmark_like(), ["--no-center"]),
-                                                   ("many_rows", MANY_ROWS, ["--no-center"]), ("far_row", "scone-cone-problem 1\nn 1\nobjective 1 0\nL 0 1\nL 1.5e13 -1e13\n", ["--no-center"]),
+                                                   ("many_rows", MANY_ROWS, ["--no-center"]), ("far_row", "scone-cone-problem 3\nn 1\nobjective 0 1\nL 0 1\nL 1.5e13 -1e13\n", ["--no-center"]),
                                                    # (two on which the centring fails and the generic start arrives)
-                                                   ("centring_fails", "scone-cone-problem 2\nn 2\nobjective 0 1 0\nU 1 0 0 1\nL 1.5e100 0 -1e100\n", []),
-                                                   ("centring_fails_long_path", "scone-cone-problem 2\nn 2\nobjective 1 0 0\nU 1 0 0 1\nL 0.5e100 0 -1e100\n", []))),
-            ("without optimum, nothing made again", 1, (("supremum_not_attained", "scone-cone-problem 2\nn 2\nobjective -1 0 0\nP 2\n0 1 0\n1 0 0\n0 0 1\n", []),
-                                                         ("objective_without_bound", "scone-cone-problem 2\nn 1\nobjective -0.670 -0.765\nP 1\n0. -0.452\n", []),
-                                                         ("a_direction_that_the_objective_ignores", "scone-cone-problem 2\nn 3\nobjective 0 1 0 0\nD 1 0 0 1 0 0 1 0 0\nL 100 0 0 -1\n", ["--no-center"])))):
+                                                   ("centring_fails", "scone-cone-problem 3\nn 2\nobjective 0 0 1\nU 1 0 0 1\nL 1.5e100 0 -1e100\n", []),
+                                                   ("centring_fails_long_path", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nU 1 0 0 1\nL 0.5e100 0 -1e100\n", []))),
+            ("without optimum, nothing made again", 1, (("supremum_not_attained", "scone-cone-problem 3\nn 2\nobjective 0 -1 0\nP 2\n0 1 0\n1 0 0\n0 0 1\n", []),
+                                                         ("objective_without_bound", "scone-cone-problem 3\nn 1\nobjective -0.765 -0.670\nP 1\n0. -0.452\n", []),
+                                                         ("a_direction_that_the_objective_ignores", "scone-cone-problem 3\nn 3\nobjective 0 0 1 0\nD 1 0 0 1 0 0 1 0 0\nL 100 0 0 -1\n", ["--no-center"])))):
         wrong = []
         for label, text, opts in problems:
             path = write("larger_starts_same_run_%s.cone" % label, text)
@@ -4750,13 +4828,13 @@ def larger_starts_same_run():
 # must be zero, and a record at 3 x 2^70: all four come out as zeros with 72 bits and with 120 in KEEP_PAIR, and with
 # 72 bits and not with 120 in KEEP_LONG.  The exact products compute with integers: which entries come out as zeros is
 # the same on every machine.
-KEEP_HI = ("scone-cone-problem 2\nn 7\nobjective -1 -2 8 -6 -13 -1 -5 0\n# hi k=%d sign=+1 pairs=3 weight=1\nL 0 0 0 0 0 0 0 5\nL %d 0 0 0 0 0 0 %d\n"
+KEEP_HI = ("scone-cone-problem 3\nn 7\nobjective 0 -1 -2 8 -6 -13 -1 -5\n# hi k=%d sign=+1 pairs=3 weight=1\nL 0 0 0 0 0 0 0 5\nL %d 0 0 0 0 0 0 %d\n"
            "U 5 0 -5 3 -10 -6 10 6 10 6 10 -3 -10 6\nU 0 0 0 0 7 0 14 7 -14 -7 -14 14 -7 -7\nU 0 0 0 0 0 0 0 0 7 0 14 5 0 -10\n")
 KEEP_OPTIMUM = Fraction(Decimal("3.01980390271855696600564482180455639791275418921991928151699"))
-KEEP_PAIR = ("scone-cone-problem 2\nn 4\nobjective 3 4 -9 -4 0\nD 1 0 0 8 -3 -5 -8 0 0 0 0\nD 1 0 0 0 0 0 0 1 -1 -6 1\nL 0 0 0 0 5\n"
+KEEP_PAIR = ("scone-cone-problem 3\nn 4\nobjective 0 3 4 -9 -4\nD 1 0 0 8 -3 -5 -8 0 0 0 0\nD 1 0 0 0 0 0 0 1 -1 -6 1\nL 0 0 0 0 5\n"
              "L 7083549724304467820544 0 0 0 -3541774862152233910272\n")
-KEEP_LONG = ("scone-cone-problem 2\nn 4\nobjective 309619040130652471513547205076913028983980988 -129734124618636603039876501787862268472252425 "
-             "-404691199952987426819579981106830394064309096 -578773629581265768188724035179346146600940921 0\n"
+KEEP_LONG = ("scone-cone-problem 3\nn 4\nobjective 0 309619040130652471513547205076913028983980988 -129734124618636603039876501787862268472252425 "
+             "-404691199952987426819579981106830394064309096 -578773629581265768188724035179346146600940921\n"
              "D 1 0 0 -587117769422953193367674135620009783776862673 -593974011945570665666071913344558997016558675 "
              "791424538803008367966409842242460482117407995 -795059859203360270990998308892815082148821627 0 0 0 0\n"
              "D 1 0 0 0 0 0 0 316379633484191756720716759033020171865345845 -126934977711864083638270064214644659283144084 "
@@ -4772,8 +4850,8 @@ KEEP_LP = ('{"objective": ["0", "5", "-9", "1", "0"], "normalization": ["1", "0"
            '{"polynomials": [[[["0"], ["0"], ["0"], ["0"], ["5"]]]]}, {"polynomials": [[[["6755399441055744"], ["0"], ["0"], ["0"], ["-3377699720527872"]]]]}]}\n')
 # A file of the family of KEEP_HI, its objective multiplied by 2^80, on which exact products that are kept can lose the
 # certificate that Gram-Schmidt gives with no developer setting; whether they do follows the last bits of the build.
-KEEP_F080 = ("scone-cone-problem 2\nn 8\nobjective 0 2417851639229258349412352 4835703278458516698824704 7253554917687775048237056 2417851639229258349412352 "
-             "6044629098073145873530880 4835703278458516698824704 -1208925819614629174706176 -2357405348248526890677042.2\n"
+KEEP_F080 = ("scone-cone-problem 3\nn 8\nobjective -2357405348248526890677042.2 0 2417851639229258349412352 4835703278458516698824704 7253554917687775048237056 "
+             "2417851639229258349412352 6044629098073145873530880 4835703278458516698824704 -1208925819614629174706176\n"
              "# ddisc k=60 w=0 pairs=3 c=3/2 shift=0 factor=2^80\nD 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 5 0 0 7\nL 5188146770730811392 0 0 0 0 0 0 0 -24211351596743786496\n"
              "U 5 0 -5 5 -10 10 10 10 10 -5 10 10 -10 10 -10 -10\nU 0 0 0 0 3 0 -6 40 -3 80 -3 0 6 -80 -3 80\nU 0 0 0 0 0 0 0 0 7 0 14 40 0 -40 7 -40\n")
 KEEP_LARGER = ("The generic start is made again", "ended by the watch", "No larger starting slack is tried", "NOTE: the path from the generic start has ended after")
@@ -5004,7 +5082,7 @@ def kept_beyond():
          + f"; y.txt {'that' if same else 'NOT that'} of --ortho gs   expected 0, 0, Gram-Schmidt, 2^103 against 2^68 and 2^90, the same y.txt", a[1] + a[2])
     # A scale that the whole file shows, within the limit that was measured: nothing is kept, no second computation is
     # made, and the parenthesis says that this is why.
-    whole = write("keep_whole_file_at_1e14.cone", "scone-cone-problem 1\nn 2\nobjective 1 1 0\nU 0.5 0 0 0.5\nL 0 1e14 0\nL 0 -1e14 1e14\n")
+    whole = write("keep_whole_file_at_1e14.cone", "scone-cone-problem 3\nn 2\nobjective 0 1 1\nU 0.5 0 0 0.5\nL 0 1e14 0\nL 0 -1e14 1e14\n")
     a, g, same = as_gs("whole_file", whole)
     m = KEEP_MEASURED.search(a[1])
     ok = (solved(a[0], a[1] + a[2], 2.0 + 2.0 * S2) and g[0] == 0 and reports(a[1]) == 1 and same and GS_LINE in a[1] and m is not None and m.group(8) is not None and m.group(7) is None
@@ -5015,7 +5093,7 @@ def kept_beyond():
          + f"; y.txt {'that' if same else 'NOT that'} of --ortho gs   expected 0, 0, a spread within the limit, the sentence that says why no second computation is made, the same y.txt", a[1] + a[2])
     # A scale of the whole file on the other side, every constant 2^-99 of its row (a box of 1e-30, optimum 4): the
     # parenthesis calls the weakest column a size against the unit of the solver's variables, as the debug line gives it.
-    rows_above = write("keep_rows_above_constants.cone", "scone-cone-problem 1\nn 2\nobjective 1e30 1e30 0\nL 1e-30 1 0\nL 1e-30 0 1\nL 2e-30 -1 0\nL 2e-30 0 -1\n")
+    rows_above = write("keep_rows_above_constants.cone", "scone-cone-problem 3\nn 2\nobjective 0 1e30 1e30\nL 1e-30 1 0\nL 1e-30 0 1\nL 2e-30 -1 0\nL 2e-30 0 -1\n")
     a, g, same = as_gs("rows_above", rows_above, env={"SCONE_DEBUG": "1"})
     m = KEEP_MEASURED.search(a[1])
     weak = re.search(r"(?m)^  \[debug\] exact products, discarded: .*; weakest column 2\^(-\d+) \((line \d+)\)", a[2])
@@ -5114,10 +5192,15 @@ def kept_beyond():
               and "exact products kept" not in second and KEEP_FAULT not in second and certified(second, [KEEP_OPTIMUM]) and err == "")
         case(ok, "the second attempt after exact products kept with " + name, f"exit {code}; {reports(out)} reports"
              "   expected 0, two reports, the NOTE between them, the head line of the second, Gram-Schmidt and a certificate in the second", out + err)
-        # the first report is the report of the run without the setting, but for the two lines of the setting and the times; the
-        # second is the report of a run under the variable set by hand, but for its third line and the times; and so are the files
+        # the first report is the report of the run without the setting, but for the two lines of the setting, the times and the
+        # last line of the run without the setting, its verdict, which the attempt under the setting does not print (it ends with
+        # exit status 1); the second is the report of a run under the variable set by hand, but for its third line and the times;
+        # and so are the files
         lines = [ln for ln in (first or "").split("\n") if not ln.startswith("  NOTE: the developer setting SCONE_KEEP_FAULT") and ln != KEEP_FAULT_EXIT]
-        ok2 = ok and plain[0] == 0 and mask("\n".join(lines), d) == mask(plain[1].rstrip("\n"), dp)
+        plain_text = plain[1].rstrip("\n")
+        if plain_text.endswith("\n" + PAPER_VERDICT):
+            plain_text = plain_text[:-len("\n" + PAPER_VERDICT)]
+        ok2 = ok and plain[0] == 0 and plain[1].rstrip("\n").endswith("\n" + PAPER_VERDICT) and mask("\n".join(lines), d) == mask(plain_text, dp)
         ok3 = ok and mask(without_line(second, 2), d) == mask(without_line(hand[1], 2), dh)
         files = all(os.path.exists(os.path.join(x, "y.txt")) for x in (d, dh)) and read_file(os.path.join(d, "y.txt")) == read_file(os.path.join(dh, "y.txt"))
         case(ok2 and ok3 and files, "the two reports of that run (" + name + ")", f"first report {'as' if ok2 else 'NOT as'} without the setting; second report {'as' if ok3 else 'NOT as'} under the variable; "
@@ -5132,7 +5215,7 @@ def kept_beyond():
     code1, lines1, out1 = one_attempt(hi[50], auto, folder("hi050_fault_one_one"))
     ok = code == 0 and code1 == 0 and reports(out) == 1 and KEEP_FAULT not in out and lines1 is not None and mask(without_line(out, 2), folder("hi050_fault_one")) == lines1
     case(ok, "SCONE_KEEP_FAULT=1 under SCONE_ONE_ATTEMPT=1 is not read either", f"exits {code}, {code1}   expected 0 twice, and the report of the run under SCONE_ONE_ATTEMPT=1 alone", out + err + out1)
-    objectives = write("keep_two_objectives.txt", "-1 -2 8 -6 -13 -1 -5 0\n-2 -4 16 -12 -26 -2 -10 0\n")
+    objectives = write("keep_two_objectives.txt", CONE_LIST + "0 -1 -2 8 -6 -13 -1 -5\n0 -2 -4 16 -12 -26 -2 -10\n")
     code, out, err = start(hi[50], auto + ["--objectives", objectives], env=fault)
     first, second = cut(out, KEEP_NOTE % (72, 54, 68))
     ok = code == 0 and first is not None and first.count("\n" + words) == 2 and certified(second, [KEEP_OPTIMUM, 2 * KEEP_OPTIMUM])
@@ -5226,7 +5309,7 @@ def kept_beyond():
     # ---- an exit status that starts nothing: 3, after exact products were kept beyond the first limit ----
     # The unit disc and y1 >= 2, which no y satisfies, and 0 <= y3 <= 2 with the upper bound written at 3 x 2^50: the
     # exact products are kept, and the run ends with exit status 3, as under the variable set by hand, with nothing after it.
-    infeasible = write("keep_kept_then_infeasible.cone", "scone-cone-problem 2\nn 3\nobjective 1 0 0 0\nD 1 0 0 1 0 0 1 0 0\nL -2 1 0 0\nL 0 0 0 5\nL %d 0 0 %d\n" % (6 * 2 ** 50, -3 * 2 ** 50))
+    infeasible = write("keep_kept_then_infeasible.cone", "scone-cone-problem 3\nn 3\nobjective 0 1 0 0\nD 1 0 0 1 0 0 1 0 0\nL -2 1 0 0\nL 0 0 0 5\nL %d 0 0 %d\n" % (6 * 2 ** 50, -3 * 2 ** 50))
     said = "line 4: Lines 4 and 5 of the file cannot hold together"
     code, out, err = start(infeasible, auto)
     code1, out1, err1 = start(infeasible, auto, env={KEEP_VARIABLE: "1"})
@@ -5267,7 +5350,7 @@ def kept_beyond():
     # The objective zero, which every point solves, and that of the file, which --work double cannot bring to 1e-20: the
     # first attempt certifies one and loses the other, and the second attempt follows, solves both again, and ends as
     # the first did.
-    one_lost = write("keep_one_lost.txt", "0 0 0 0 0 0 0 0\n-1 -2 8 -6 -13 -1 -5 0\n")
+    one_lost = write("keep_one_lost.txt", CONE_LIST + "0 0 0 0 0 0 0 0\n0 -1 -2 8 -6 -13 -1 -5\n")
     code, out, err = start(hi[50], auto + ["--objectives", one_lost, "--work", "double", "--gap", "1e-20"])
     first, second = cut(out, KEEP_NOTE % (72, 54, 68))
     ends = lambda rep: (rep.count("\n" + words), rep.count("\nresult: "))
@@ -5386,7 +5469,7 @@ def kept_beyond():
     # A run is eligible only if its input and its file of --objectives can be read a second time as the first attempt
     # read them (the test of the group "second attempt"): objectives through a pipe are read once, so nothing is kept.
     # (Not run where a script stands in for the solver: it may read the standard input before the solver does.)
-    two = "-1 -2 8 -6 -13 -1 -5 0\n-2 -4 16 -12 -26 -2 -10 0\n"
+    two = CONE_LIST + "0 -1 -2 8 -6 -13 -1 -5\n0 -2 -4 16 -12 -26 -2 -10\n"
     cmd = [SCONE, "--cone", hi[50], "--quiet", "--threads", "2"] + TEST_ARGS + auto
 
     def not_eligible(code, out, optima=(KEEP_OPTIMUM, 2 * KEEP_OPTIMUM)):
@@ -5441,7 +5524,7 @@ def kept_beyond():
     # of the first report are still to come, more than two pipes hold.
     kept_line = b"exact products kept beyond their first limit"
     MANY = 40
-    many_text = "".join(" ".join(str(k * v) for v in (-1, -2, 8, -6, -13, -1, -5, 0)) + "\n" for k in range(1, MANY + 1))
+    many_text = CONE_LIST + "".join(" ".join(str(k * v) for v in (0, -1, -2, 8, -6, -13, -1, -5)) + "\n" for k in range(1, MANY + 1))
     many_optima = [k * KEEP_OPTIMUM for k in range(1, MANY + 1)]
 
     def held_after_it_kept(cmd, change):
@@ -5539,6 +5622,278 @@ def kept_beyond():
     case(not waits and not_eligible(code, out), "the objectives through a named pipe: nothing is kept beyond the first limit, and the run does not wait at the pipe a second time",
          f"exit {code}; {reports(out)} report(s){'; the program WAITED at the pipe' if waits else ''}   expected 0, one report, Gram-Schmidt, two certificates, no line of the kept products", out + err)
     os.remove(fifo)
+    return failed, total
+
+
+# ---- the cone format of scone 0.2.0: version 3 alone ---------------------------------------------------------------
+# Files of version 3 written by hand, not by any converter, each with its exact optimum.  A reader that took the
+# constant of the objective line last at one of its places would give the other value of each line instead: the reader
+# of the file (src/cone.hpp, read_once), its elimination of the equalities in fractions and in rounded numbers, the final
+# check and --eval-y (cone::verify), the point that the equalities fix, the reader of a list of objectives (its rounded
+# numbers, and after an elimination in fractions its decimal texts) and tools/check_cone.py.
+# name, the file, its optimum, the optimum read with the constant last, a point of --eval-y (exact in binary), the
+# objective there, and that objective read with the constant last
+FORMAT_FILES = [
+    ("F_A_the_toy", "scone-cone-problem 3\nn 4\nobjective 0 0 0 0 1\n# the toy of examples/01_toy, written by hand: maximise y4\n"
+     "U 1 0 0 1 0 0 0 0\nD 1 0 0 0 1 0 0 1 0 0 0\nL 0.4 0 -1 0 0\nL 0 0 0 1 0\nE 0 2 1 1 -1\n",
+     Fraction(13, 5), Fraction(1), ["0.5", "0.25", "0.5", "1.75"], Fraction(7, 4), Fraction(1)),
+    ("F_B_a_disc", "scone-cone-problem 3\nn 2\nobjective 0 3 4\nD 1 0 0 1 0 0 1\n", Fraction(5), Fraction(7), ["0.5", "0.5"], Fraction(7, 2), Fraction(11, 2)),
+    # y1 = 2 and -1 <= y2 <= 1: 5 + y1 + y2 is at most 8, at (2, 1); read with the constant last, 1 + 5 y1 + y2, 12 at the same point
+    ("F_C_an_equality", "scone-cone-problem 3\nn 2\nobjective 5 1 1\nE -2 1 0\nL 1 0 -1\nL 1 0 1\n", Fraction(8), Fraction(12), ["2", "1"], Fraction(8), Fraction(12)),
+    # the equalities fix y = (5, 1): 3 + 5 + 2 = 10; read with the constant last, 15 + 1 + 2 = 18
+    ("F_E_every_variable_fixed", "scone-cone-problem 3\nn 2\nobjective 3 1 2\nE -5 1 0\nE -1 0 1\nL 10 -1 -1\n", Fraction(10), Fraction(18),
+     ["5", "1"], Fraction(10), Fraction(18)),
+    # the example of the paper's Appendix A.1: maximise y2 with y1^2 + (1 - y2)^2 <= 1 and y2 <= 3/2
+    ("F_P_the_paper", "scone-cone-problem 3\nn 2\nobjective 0 0 1\nU 1 0 0 1\nL 1.5 0 -1\n", Fraction(3, 2), Fraction(1), ["0.5", "1.25"], Fraction(5, 4), Fraction(1)),
+]
+# name, the file of FORMAT_FILES, the list, its optima, those read with each constant last, environment.  F_G reads the
+# decimal texts of its lines again after the elimination in fractions (src/main.cpp, read_objectives): a reader that
+# rotated the rounded numbers of a line and not its texts would give (12, 0).
+FORMAT_LISTS = [
+    ("F_D_a_list_on_the_disc", "F_B_a_disc", CONE_LIST + "a: 0 3 4\nb: 3 0 -4\n", [5, 7], [7, -1], None),
+    ("F_D_with_CR_LF_a_comment_and_blanks", "F_B_a_disc", "scone-objectives 3 \r\n# two objectives\r\n\r\na: 0 3 4\r\nb:\t3 0 -4\r\n", [5, 7], [7, -1], None),
+    ("F_G_a_list_on_the_equality", "F_C_an_equality", CONE_LIST + "a: 5 1 1\nb: 0 0 -1\n", [8, 1], [12, -1], None),
+    ("F_G_with_the_equality_in_rounded_numbers", "F_C_an_equality", CONE_LIST + "a: 5 1 1\nb: 0 0 -1\n", [8, 1], [12, -1], {"SCONE_EXACT_WORK": "0"}),
+    ("a_list_on_the_fixed_point", "F_E_every_variable_fixed", CONE_LIST + "a: 3 1 2\nb: 0 1 0\n", [10, 5], [18, 1], None),
+]
+# Lists refused at line 1 (exit status 1), before the problem file is read: name, --cone or --pmp, the list, the words
+# the message must hold, words it must not hold.  The words of a list of scone 0.1 tell how to rotate its numbers, so
+# they must not be given to a list written for this version whose first line is misplaced or misspelled: rotated, its
+# numbers would state other objectives without a word.  No list of scone 0.1 has such a first line (0.1.1 refuses it:
+# "'scone-objectives' is not a number"), and a list of 0.1 must get the recipe, also where it names the word in a
+# comment or in a label.
+FORMAT_LIST_RECIPE = "move the constant of each line to its front and add the line, both together"
+FORMAT_LIST_MISPLACED = 'the line "scone-objectives 3" must be line 1 of the list, alone, with nothing before it (not even a comment or a blank line)'
+FORMAT_REFUSED_LISTS = [
+    ("a_list_of_scone_0.1", "--cone", "a: 3 4 0\n", ['line 1: a list of objectives for a cone problem begins with the line "scone-objectives 3"', FORMAT_LIST_RECIPE], []),
+    ("a_list_of_scone_0.1_whose_label_begins_with_the_word", "--cone", "scone-objectives 3: 3 4 0\n", [FORMAT_LIST_RECIPE], []),
+    ("a_list_of_scone_0.1_with_the_word_in_a_comment", "--cone", "# a list for scone-objectives\na: 3 4 0\n", [FORMAT_LIST_RECIPE], []),
+    ("the_first_line_after_a_comment", "--cone", "# my list\nscone-objectives 3\na: 0 3 4\n",
+     [FORMAT_LIST_MISPLACED, "here it stands at line 2. Put it there and change nothing else: the objectives after it are read constant first."], [FORMAT_LIST_RECIPE]),
+    ("the_first_line_after_a_blank_line", "--cone", "\nscone-objectives 3\na: 0 3 4\n", [FORMAT_LIST_MISPLACED, "here it stands at line 2."], [FORMAT_LIST_RECIPE]),
+    ("the_first_line_after_a_byte_order_mark", "--cone", "\ufeffscone-objectives 3\na: 0 3 4\n", [FORMAT_LIST_MISPLACED + " and one blank between the word and the 3. Put it there"],
+     [FORMAT_LIST_RECIPE, "here it stands"]),
+    ("the_first_line_with_a_tab", "--cone", "scone-objectives\t3\na: 0 3 4\n", [FORMAT_LIST_MISPLACED], [FORMAT_LIST_RECIPE, "here it stands"]),
+    ("an_unknown_version", "--cone", "scone-objectives 4\na: 0 3 4\n",
+     ['line 1: unknown version of the list of objectives (with --cone this program reads a list that begins with the line "scone-objectives 3")'], [FORMAT_LIST_RECIPE]),
+    ("a_list_for_a_matrix_file", "--cone", PMP_LIST + "a: 3 4 0\n", ['line 1: "scone-matrix-objectives 1" begins a list for a matrix file (--pmp)'], [FORMAT_LIST_RECIPE]),
+    ("a_list_for_a_matrix_file_after_a_comment", "--cone", "# c\n" + PMP_LIST + "a: 3 4 0\n",
+     ['line 1: this list names "scone-matrix-objectives" at line 2, the first line of a list for a matrix file (--pmp)'], [FORMAT_LIST_RECIPE]),
+    ("a_list_for_a_cone_problem_with_pmp", "--pmp", CONE_LIST + "a: 0 3 4\n", ['line 1: "scone-objectives 3" begins a list for a cone problem (--cone)'], []),
+    ("a_list_of_scone_0.1_with_pmp", "--pmp", "a: 3 4 0\n",
+     ['line 1: a list of objectives for a matrix file (--pmp) begins with the line "scone-matrix-objectives 1"', "If it was written for this matrix file, add the line"], []),
+    ("the_first_line_after_a_comment_with_pmp", "--pmp", "# my list\n" + PMP_LIST + "a: 3 4 0\n",
+     ['the line "scone-matrix-objectives 1" must be line 1 of the list', "here it stands at line 2. Put it there and change nothing else"], ["add the line"]),
+    ("an_unknown_version_with_pmp", "--pmp", "scone-matrix-objectives 2\na: 3 4 0\n",
+     ['line 1: unknown version of the list of objectives (with --pmp this program reads a list that begins with the line "scone-matrix-objectives 1")'], []),
+]
+# list_labels: what the start of a run empties.  DIR/a, DIR/obj0, DIR/obj1 and DIR/obj2 hold an out.txt; the list names
+# a, then an objective without a label (obj1, by its place); the problem file, or the list, is refused at its line 1
+# after the emptying.  DIR/a and DIR/obj1 must be empty, DIR/obj0 and DIR/obj2 as they were: a pass that took the first
+# line for an objective would name obj0, a, obj2.  A list of scone 0.1 has its labels as 0.1 read them, a and obj1.
+FORMAT_LABEL_LISTS = [
+    ("the_first_line", "--cone", CONE_LIST + "a: 0 3 4\n0 1 0\n"),
+    ("a_blank_after_the_3", "--cone", "scone-objectives 3 \na: 0 3 4\n0 1 0\n"),
+    ("CR_LF", "--cone", "scone-objectives 3\r\na: 0 3 4\r\n0 1 0\r\n"),
+    ("with_pmp", "--pmp", PMP_LIST + "a: 3 4 0\n1 0 0\n"),
+    ("a_list_for_a_matrix_file_with_cone", "--cone", PMP_LIST + "a: 3 4 0\n1 0 0\n"),
+    ("an_unknown_version", "--cone", "scone-objectives 4\na: 0 3 4\n0 1 0\n"),
+    ("a_list_of_scone_0.1", "--cone", "a: 3 4 0\n1 0 0\n"),
+    ("the_first_line_after_a_comment", "--cone", "# my list\n" + CONE_LIST + "a: 0 3 4\n0 1 0\n"),
+    ("the_first_line_after_a_byte_order_mark", "--cone", "\ufeff" + CONE_LIST + "a: 0 3 4\n0 1 0\n"),
+]
+
+
+def version_3_alone(py):
+    """the cone format of scone 0.2.0: the files of version 3 written by hand with their exact optima (solve, --eval-y,
+    tools/check_cone.py), lists of objectives on them, the lists refused at line 1, and what the start of a run empties
+    for a list (FORMAT_... above)"""
+    failed = total = 0
+
+    def case(ok, name, what, out):
+        nonlocal failed, total
+        failed += report(ok, "format: " + name, what, out)
+        total += 1
+
+    exact = lambda text: Fraction(Decimal(text))
+    paths = {}
+    for name, text, optimum, misread, y, value, misread_value in FORMAT_FILES:
+        path = paths[name] = write("format_" + name + ".cone", text)
+        ypath = write_y("format_" + name + ".y.txt", y)
+        for env in ([None, {"SCONE_EXACT_WORK": "0"}] if name == "F_C_an_equality" else [None]):
+            code, out = solve(path, [], env=env)
+            case(solved(code, out, float(optimum)), name + (" (the equality eliminated in rounded numbers)" if env else ""),
+                 f"exit {code}   expected 0 and the optimum {optimum} (read with the constant last: {misread})", out)
+            code, out = solve(path, ["--eval-y", ypath], env=env)
+            m = re.search(r"objective of the file at this y: (\S+)", out)
+            got = exact(m.group(1)) if m else None
+            case(code == 0 and got == value and "--eval-y: this y satisfies every constraint of the file" in out,
+                 name + ", --eval-y" + (" (the equality eliminated in rounded numbers)" if env else ""),
+                 f"exit {code}, objective {got} at {y}   expected 0 and exactly {value} (read with the constant last: {misread_value})", out)
+        if py:
+            code, out = check(py, [], path, ypath)
+            m = re.search(r"objective\s+= (\S+)", out)
+            got = exact(m.group(1)) if m else None
+            case(code == 0 and got == value, "checker: " + name, f"exit {code}, objective {got}   expected 0 and exactly {value} (read with the constant last: {misread_value})", out)
+
+    for name, problem, text, optima, misread, env in FORMAT_LISTS:
+        code, out = solve(paths[problem], ["--objectives", write("format_" + name + ".txt", text)], env=env)
+        bounds = [Decimal(v) for v in re.findall(r"bound: b\.y\s+=\s+(\S+)", out)]
+        violated = re.findall(r"(\d+) of \d+ constraints violated", out)
+        ok = (code == 0 and len(bounds) == len(optima) and all(abs(b - v) <= Decimal("1e-10") * max(1, abs(v)) for b, v in zip(bounds, optima))
+              and violated and all(v == "0" for v in violated))
+        case(ok, name, f"exit {code}, bounds {[float(b) for b in bounds]}   expected 0 and {optima} (read with each constant last: {misread})", out)
+
+    # (the same list through a pipe is read once, after the problem file, with the same words)
+    disc = paths["F_B_a_disc"]
+    matrix = write("format_a_disc.json", matrix_file(["3", "4", "0"], [DISC_BLOCK]))   # maximise 3 y1 + 4 y2 on the unit disc: 5
+    for name, kind, text, wants, nots in FORMAT_REFUSED_LISTS:
+        listed = write("format_refused_" + name + ".txt", text)
+        code, out = run([SCONE, kind, disc if kind == "--cone" else matrix, "--objectives", listed, "--quiet", "--threads", "2"] + TEST_ARGS)
+        ok = (code == 1 and all(w in out for w in wants) and not any(w in out for w in nots) and "result:" not in out
+              and "read + reduce" not in out)
+        case(ok, "refused at line 1, " + name, f"exit {code}   expected 1 before the problem file is read, the words {wants} and not {nots}", out)
+    res = subprocess.run([SCONE, "--cone", disc, "--objectives", "/dev/stdin", "--quiet", "--threads", "2"] + TEST_ARGS,
+                         input=b"# my list\nscone-objectives 3\na: 0 3 4\n", capture_output=True)
+    code, out = res.returncode, (res.stdout + res.stderr).decode("utf-8", "replace")
+    case(code == 1 and "/dev/stdin, line 1: " + FORMAT_LIST_MISPLACED in out and "here it stands at line 2" in out and FORMAT_LIST_RECIPE not in out
+         and "read + reduce" in out, "refused at line 1, the first line after a comment, through a pipe (read once: after the problem file)",
+         f"exit {code}   expected 1 and the words of the file case", out)
+    code, out = run([SCONE, "--pmp", matrix, "--objectives", write("format_a_list_for_a_matrix_file.txt", PMP_LIST + "a: 3 4 0\n"), "--quiet", "--threads", "2"] + TEST_ARGS)
+    bound = re.search(r"bound: b\.y\s+=\s+(\S+)", last_report(out))
+    case(code == 0 and bound is not None and abs(float(bound.group(1)) - 5.0) <= 1e-10, "a list for a matrix file, with --pmp",
+         f"exit {code}, bound {bound.group(1) if bound else None}   expected 0 and 5", out)
+
+    # list_labels
+    words = b"the words of an earlier run\n"
+    refused = {"--cone": write("format_labels_problem.cone", OLD_DISC), "--pmp": write("format_labels_problem.json", "{\n")}
+    for name, kind, text in FORMAT_LABEL_LISTS:
+        folder = os.path.join(OUT, "format_labels_" + name)
+        shutil.rmtree(folder, ignore_errors=True)
+        for label in ("a", "obj0", "obj1", "obj2"):
+            os.makedirs(os.path.join(folder, label))
+            write(os.path.join(folder, label, "out.txt"), words)
+        code, out = run([SCONE, kind, refused[kind], "--objectives", write("format_labels_" + name + ".txt", text), "--out", folder, "--quiet",
+                         "--threads", "2"] + TEST_ARGS)
+        left = {label: read_file(os.path.join(folder, label, "out.txt")) for label in ("a", "obj0", "obj1", "obj2")}
+        ok = code == 1 and "result:" not in out and left == {"a": b"", "obj0": words, "obj1": b"", "obj2": words}
+        case(ok, "list_labels, " + name, f"exit {code}; out.txt left with text in {[k for k, v in left.items() if v]}   expected 1, and text in obj0 and obj2 only", out)
+    return failed, total
+
+
+# ---- the paper: the files and the commands of its Appendix A, as printed ----------------------------------------------
+# Appendix A of the paper ("Input format and output folder") prints a complete cone file and the command that solves it,
+# a matrix record, the command that takes the place of SDPB's two, the main options with their defaults, and the exit
+# statuses.  The two commands run here as printed, with their relative paths, in a folder of their own under build/tests
+# that is emptied first: without SCONE_TEST_ARGS, and with the threads set by OMP_NUM_THREADS, so that the command line
+# stays as printed.  Two statements of the appendix are tested by other groups and not here again: equalities that
+# contradict each other end the run with exit status 3 (REFUSED, "equalities_contradict"), and without arguments the
+# program prints the usage text on the standard error, with exit status 2, and every option in it (the group
+# "command line"; this group adds the defaults of the appendix's table).
+PAPER_EXAMPLE = "scone-cone-problem 3\nn 2\nobjective 0 0 1\nU 1 0 0 1\nL 1.5 0 -1\n"   # maximise y2: (1 - y2)^2 + y1^2 <= 1 and 1.5 - y2 >= 0 give 3/2
+PAPER_MATRIX = "scone-cone-problem 3\nn 2\nobjective 0 0 1\nP 2\n1 1 0\n0 0 1\n1 -1 0\n"   # [[1 + y1, y2], [y2, 1 - y1]] >= 0, y1^2 + y2^2 <= 1: max y2 = 1
+PAPER_VERDICT = "verdict: optimal, certified"   # the last line of a run whose every objective is certified
+# the options of the appendix's table, each with its default as the usage text writes it (None: no default)
+PAPER_OPTIONS = [("--cone", None), ("--pmp", None), ("--gap", "[1e-12]"), ("--prec", "[768]"), ("--work", "[dd,mp192/dd"), ("--threads", "[all]"),
+                 ("--out", None), ("--outDir", None)]
+
+
+def paper_appendix():
+    """the files and the commands of the paper's Appendix A, as printed (PAPER_... above)"""
+    failed = total = 0
+
+    def case(ok, name, what, out):
+        nonlocal failed, total
+        failed += report(ok, "paper: " + name, what, out)
+        total += 1
+
+    scone = os.path.abspath(SCONE)   # (the commands run in another folder)
+
+    def printed(folder, args):
+        """a command line of the paper, run in FOLDER: exit status, standard output, standard error"""
+        res = subprocess.run([scone] + args, capture_output=True, cwd=folder, env=dict(os.environ, OMP_NUM_THREADS="2"))
+        return res.returncode, res.stdout.decode("utf-8", "replace"), res.stderr.decode("utf-8", "replace")
+
+    def fresh(name):
+        folder = os.path.join(OUT, name)
+        shutil.rmtree(folder, ignore_errors=True)
+        os.makedirs(folder)
+        return folder
+
+    def bracket(path):
+        """the text of an out.txt, and its dualObjective and primalObjective as fractions (None where one is missing)"""
+        text = read_file(path).decode("utf-8", "replace") if os.path.isfile(path) else ""
+        value = lambda key: (lambda m: Fraction(Decimal(m.group(1))) if m else None)(re.search(r"(?m)^%s\s*=\s*([-+0-9.eE]+);$" % key, text))
+        return text, value("dualObjective"), value("primalObjective")
+
+    def encloses(lower, upper, optimum, gap):
+        """bound <= optimum <= upper bound, with a relative gap of at most GAP: (upper bound - bound) / max(1, |upper bound| + |bound|)"""
+        return lower is not None and upper is not None and lower <= optimum <= upper and upper - lower <= gap * max(1, abs(upper) + abs(lower))
+
+    shown = lambda q: "none" if q is None else "%.16g" % float(q)
+    optimal = 'terminateReason = "found primal-dual optimal solution";\n'
+
+    # A.1: the example, "scone --cone example.cone --out result", ends with the verdict and writes the bracket and y
+    folder = fresh("paper_example")
+    write(os.path.join("paper_example", "example.cone"), PAPER_EXAMPLE)
+    code, out, err = printed(folder, ["--cone", "example.cone", "--out", "result"])
+    result = os.path.join(folder, "result")
+    files = sorted(os.listdir(result)) if os.path.isdir(result) else []
+    text, lower, upper = bracket(os.path.join(result, "out.txt"))
+    y = read_file(os.path.join(result, "y.txt")).decode("utf-8", "replace").split("\n") if "y.txt" in files else []
+    ok = (code == 0 and out.endswith("\n" + PAPER_VERDICT + "\n") and out.count(PAPER_VERDICT) == 1 and files == ["out.txt", "y.txt"]
+          and text.startswith(optimal) and encloses(lower, upper, Fraction(3, 2), Fraction(1, 10 ** 12)) and y[:1] == ["2 1"] and len(y) == 4 and y[3] == "")
+    case(ok, "the example of A.1, scone --cone example.cone --out result",
+         f"exit {code}; last line '{out.rstrip(chr(10)).split(chr(10))[-1]}'; result/ {files}; [{shown(lower)}, {shown(upper)}]   expected 0, the verdict as "
+         "the last line, out.txt and y.txt, and 3/2 between the two bounds with a relative gap of at most 1e-12", out + err)
+
+    # A.1: the matrix record P of the appendix, the unit disc as a 2 x 2 matrix
+    code, out = solve(write("paper_matrix_record.cone", PAPER_MATRIX), [])
+    case(solved(code, out, 1.0) and PAPER_VERDICT in out, "the record P of A.1, y1^2 + y2^2 <= 1: max y2 = 1", f"exit {code}   expected 0 and 1", out)
+
+    # A.2: a record without unknowns that fails ends the run as infeasible, exit status 3
+    code, out = run([SCONE, "--cone", write("paper_record_without_unknowns.cone", PAPER_EXAMPLE + "L -1 0 0\n"), "--quiet", "--threads", "2"] + TEST_ARGS)
+    want = "line 6: this constraint does not depend on y, and it does not hold: the problem is infeasible"
+    case(code == 3 and want in out and "result:" not in out, "a record without unknowns that fails, L -1 0 0: exit status 3",
+         f"exit {code}   expected 3 and '{want}'", out)
+
+    # A.2: an output file that cannot be written, exit status 5: the folder of --out below a regular file (the group
+    # "command line" has --out naming the regular file itself)
+    code, out, err = printed(folder, ["--cone", "example.cone", "--out", "example.cone/result"])
+    want = "cannot write example.cone/result/out.txt: Not a directory\n"
+    case(code == 5 and err == want and out == "", "--out below a regular file: exit status 5, before any work", f"exit {code}   expected 5 and '{want.strip()}'", out + err)
+
+    # A.2: without arguments the program prints the options of the appendix's table, with the defaults that the table gives
+    code, out, err = printed(OUT, [])
+    lines = err.split("\n")
+
+    def entry(option):
+        """the entry of OPTION in the usage text: its line and the lines indented below it, joined (None if not one line begins with it)"""
+        at = [i for i, ln in enumerate(lines) if ln.startswith("  " + option + " ")]
+        if len(at) != 1:
+            return None
+        k = at[0] + 1
+        while k < len(lines) and lines[k].startswith(" " * 21) and lines[k].strip():
+            k += 1
+        return " ".join(lines[at[0]:k])
+
+    missing = [o for o, default in PAPER_OPTIONS
+               if not (default is None and (" scone " + o + " " in err or "\n  " + o + " " in err) or default is not None and default in (entry(o) or ""))]
+    case(code == 2 and out == "" and not missing, "without arguments: the options of the table of A.2 with their defaults, on the standard error",
+         f"exit {code}; missing or without the default of the table: {missing}   expected 2 and all of {[o for o, _ in PAPER_OPTIONS]}", out + err)
+
+    # A.3: "scone --pmp pmp.json --gap 1e-15 --outDir out --writeSolution y,z", on the matrix file of tiny.json (optimum 33/5)
+    folder = fresh("paper_sdpb")
+    shutil.copyfile(os.path.join(SDPB_REF, "tiny.json"), os.path.join(folder, "pmp.json"))
+    code, out, err = printed(folder, ["--pmp", "pmp.json", "--gap", "1e-15", "--outDir", "out", "--writeSolution", "y,z"])
+    written = ["out.txt", "iterations.json", "c_minus_By/c_minus_By.json", "y.txt", "z.txt"]
+    missing = [f for f in written if not (os.path.isfile(os.path.join(folder, "out", f)) and os.path.getsize(os.path.join(folder, "out", f)) > 0)]
+    text, lower, upper = bracket(os.path.join(folder, "out", "out.txt"))
+    ok = (code == 0 and out.endswith("\n" + PAPER_VERDICT + "\n") and not missing and text.startswith(optimal)
+          and encloses(lower, upper, Fraction(33, 5), Fraction(1, 10 ** 15)))
+    case(ok, "the command of A.3, scone --pmp pmp.json --gap 1e-15 --outDir out --writeSolution y,z",
+         f"exit {code}; missing in out/: {missing}; [{shown(lower)}, {shown(upper)}]   expected 0, the verdict as the last line, {written}, and 33/5 "
+         "between the two bounds with a relative gap of at most 1e-15", out + err)
     return failed, total
 
 
@@ -5906,7 +6261,7 @@ def metric_all():
          f"exit {code}, {count_reports(out)} reports" + ("; " + "; ".join(wrong) if wrong else "") + "   expected 1, three reports, the refusal, and two empty out.txt", out + err)
     # Two objectives, one certified and one not: the net comes all the same, its NOTE says for how many objectives the run
     # above ended without a certificate, and below it stands the run under --metric unitarity, with its files.
-    objs = write("metric_all_second_bounded_and_flat.txt", "bounded: 1 1 1 -1 0\nflat: 1 1 1 0 0\n")
+    objs = write("metric_all_second_bounded_and_flat.txt", PMP_LIST + "bounded: 1 1 1 -1 0\nflat: 1 1 1 0 0\n")
     runs, (before, note, after), wrong = against_unitarity("objectives", flat, ["--objectives", objs], places)
     code, out, err, dirs = runs["default"]
     allowed = [net_note(1, 2, 5, 4, 3, NET_FOR % (1, 2))] + ([] if bare else [net_note(1, 2, 5, 4, 3, NET_EACH % 2)])
@@ -6090,7 +6445,7 @@ def metric_all():
                 waited += 0.01
         if pipe is not None:
             os.set_blocking(pipe, True)
-            os.write(pipe, b"flat: 1 1 1 0 0\n")
+            os.write(pipe, PMP_LIST.encode() + b"flat: 1 1 1 0 0\n")
             os.close(pipe)
         try:
             out, err = (t.decode("utf-8", "replace") for t in proc.communicate(timeout=120.0 if pipe is not None else 1.0))
@@ -6120,7 +6475,7 @@ def metric_all():
             out, err = (t.decode("utf-8", "replace") for t in proc.communicate())
             return proc.returncode, out, err, at_work and len(out.encode()) > 2 * 65536
 
-        many = write("metric_all_flat_objectives.txt", "".join("o%d: %d %d %d 0 0\n" % (k, k, k, k) for k in range(1, MANY + 1)))
+        many = write("metric_all_flat_objectives.txt", PMP_LIST + "".join("o%d: %d %d %d 0 0\n" % (k, k, k, k) for k in range(1, MANY + 1)))
         copy = os.path.join(OUT, "metric-all-copy-of-the-solver")
         if os.path.lexists(copy):
             os.remove(copy)
@@ -6216,7 +6571,8 @@ def main():
         failed += report(all(c == 1 and want_text in o for c, o in outs), name, f"8 runs, expected '{want_text}' each time", outs[0][1])
         total += 1
     disc = write("options_disc.cone", DISC)
-    empty = write("options_no_objective.txt", "# no objective here\n\n")
+    empty = write("options_no_objective.txt", CONE_LIST + "# no objective here\n\n")
+    no_first_line = write("options_no_first_line.txt", "# no objective here\n\n")
     for name, cmd, want_code, want_text in (
             ("metric_unknown_word", ["--metric", "All"], 2, "bad value 'All' of --metric"),
             ("schur_unknown_word", ["--schur", "Tiles"], 2, "bad value 'Tiles' of --schur (tiles | dot)"),
@@ -6224,7 +6580,9 @@ def main():
             # a residual that double-double cannot reach: not a success, and the report says by how much (under
             # --gap-rule distance, the rule that has this tolerance)
             ("feas_out_of_reach", ["--gap-rule", "distance", "--feas", "1e-60", "--work", "dd"], 1, "ABOVE --feas 1.0e-60"),
-            ("objectives_file_empty", ["--objectives", empty], 1, "no objective in this file")):
+            ("objectives_file_empty", ["--objectives", empty], 1, "no objective in this file"),
+            # (a list without its first line is refused at line 1, whatever follows: it was written for scone 0.1)
+            ("objectives_file_without_first_line", ["--objectives", no_first_line], 1, '%s, line 1: a list of objectives for a cone problem begins with the line "scone-objectives 3"' % no_first_line)):
         code, out = run([SCONE, "--cone", disc, "--quiet", "--threads", "2"] + TEST_ARGS + cmd)
         failed += report(code == want_code and want_text in out, name, f"exit {code}   expected {want_code} and '{want_text}'", out)
         total += 1
@@ -6256,6 +6614,8 @@ def main():
         failed += report(code == 2 and "python3 check_cone.py problem.cone" in out, "checker: no file at all", f"exit {code}   expected 2 and the usage text", out)
         total += 1
 
+    failed, total = map(sum, zip((failed, total), version_3_alone(py)))
+    failed, total = map(sum, zip((failed, total), paper_appendix()))
     failed, total = [a + b for a, b in zip((failed, total), route_and_scales())]
     failed, total = [a + b for a, b in zip((failed, total), signs_commandline_advice())]
     failed, total = map(sum, zip((failed, total), opposite_records(py)))
@@ -6278,6 +6638,14 @@ def main():
     failed, total = map(sum, zip((failed, total), several_threads()))
     failed, total = map(sum, zip((failed, total), kept_beyond()))
     failed, total = map(sum, zip((failed, total), metric_all()))
+
+    # The last case: every cone text that the suite wrote has the line 1 of version 3, but for the cases of line 1
+    # (CONE_TEXTS_AS_WRITTEN).  A text left on version 1 or 2 would otherwise be refused at line 1, and a case that
+    # reads only an exit status would pass without testing anything.
+    others = CONE_TEXTS_OF_ANOTHER_VERSION
+    failed += report(not others, "format: every cone text of the suite has the line 1 of version 3",
+                     f"{len(others)} other: {', '.join(name for name, _ in others[:6])}" if others else "", "\n".join("%s: %s" % o for o in others))
+    total += 1
 
     print(f"\n{total - failed} of {total} passed" + (f"   (SCONE_TEST_ARGS: {' '.join(TEST_ARGS)})" if TEST_ARGS else ""))
     if not py:
@@ -6902,7 +7270,7 @@ def sdpb_folder():
         code, out = pmp(tiny, ["--outDir", os.path.join(work, sub)] + opts, args=args)
         named.append(code == 0 and [line for line in out.split("\n") if line.startswith("  wrote ")] == ["  wrote %s: %s%s" % (os.path.join(work, sub), layout, tail)])
     case(all(named), "the report names the folder that was written, in one line", f"the default list, an empty list and y,z: {named}   expected the line in each", out)
-    code, out = pmp(ref_file("tiny_e1.json"), ["--outDir", os.path.join(work, "named_objectives"), "--writeSolution", "y", "--objectives", write("sdpb_out_named_objectives.txt", "up: 1 4 4\nacross: 0 1 0\n")], args=args)
+    code, out = pmp(ref_file("tiny_e1.json"), ["--outDir", os.path.join(work, "named_objectives"), "--writeSolution", "y", "--objectives", write("sdpb_out_named_objectives.txt", PMP_LIST + "up: 1 4 4\nacross: 0 1 0\n")], args=args)
     want = ["  wrote %s: %s and the files of --writeSolution y)" % (os.path.join(work, "named_objectives", label), layout) for label in ("up", "across")]
     case(code == 0 and [line for line in out.split("\n") if line.startswith("  wrote ")] == want, "the report names the folder of every objective", f"exit {code}   expected 0 and one line for each of the two folders", out)
     # and the folder of --outDir holds the y of y.txt of --out, in the other notation
@@ -7052,7 +7420,7 @@ def sdpb_folder():
     # reader of the objectives gives: a label, a label with blanks before its colon, a line without a label (obj2, by its place),
     # empty lines and comments passed over.  The folder of another label, of another run, stays as it is.
     out_dir = os.path.join(work, "earlier_objectives")
-    objectives = write("sdpb_out_objectives_labels.txt", "up: 1 4 4\n\n# a comment\nacross \t: 0 1 0\n0 0 1\n")
+    objectives = write("sdpb_out_objectives_labels.txt", PMP_LIST + "up: 1 4 4\n\n# a comment\nacross \t: 0 1 0\n0 0 1\n")
     labels = ("up", "across", "obj2")
     res = pmp(ref_file("tiny_e1.json"), ["--gap", "1e-15", "--outDir", out_dir, "--writeSolution", "y,z", "--objectives", objectives])
     made = res[0] == 0 and sorted(os.listdir(out_dir)) == sorted(labels) and all(len(state(os.path.join(out_dir, lab, "out.txt")) or b"") > 500 for lab in labels)
@@ -7165,7 +7533,7 @@ def sdpb_folder():
         ("no certificate at a point that satisfies the constraints", write("sdpb_out_direction_without_end.json", flat_direction), [], 1, reasons[3:4]),
         ("a constraint is violated", ref_file("tiny_infeasible.json"), [], 1, reasons[4:5]),
         ("the estimate of --gap-rule distance", tiny, ["--gap-rule", "distance"], 0, reasons[5:7]),
-        ("an objective that does not depend on y", ref_file("tiny_e1.json"), ["--objectives", write("sdpb_out_objective_constant.txt", "flat: 5 0 0\n")], 0, reasons[:1]),
+        ("an objective that does not depend on y", ref_file("tiny_e1.json"), ["--objectives", write("sdpb_out_objective_constant.txt", PMP_LIST + "flat: 5 0 0\n")], 0, reasons[:1]),
     )
     for i, (name, file, opts, want, allowed) in enumerate(said_cases):
         one, two = os.path.join(work, "said_%d_out" % i), os.path.join(work, "said_%d_outDir" % i)
@@ -7177,8 +7545,8 @@ def sdpb_folder():
         case(not wrong, "out.txt, " + name, f"exit {code}, terminateReason \"{words}\" in both files" + ("; " + "; ".join(wrong) if wrong else ""), out)
     # a native file (only --out writes for it): nothing to optimise, and a run without certificate
     for name, text, want, allowed in (
-            ("the equalities fix every variable", "scone-cone-problem 2\nn 1\nobjective 2 1\nE -3 1\nL 5 -1\n", 0, reasons[:1]),
-            ("a native file without certificate", "scone-cone-problem 2\nn 3\nobjective 0 1 0 0\nD 1 0 0 1 0 0 1 0 0\nL 100 0 0 -1\n", 1, reasons[3:4])):
+            ("the equalities fix every variable", "scone-cone-problem 3\nn 1\nobjective 1 2\nE -3 1\nL 5 -1\n", 0, reasons[:1]),
+            ("a native file without certificate", "scone-cone-problem 3\nn 3\nobjective 0 0 1 0\nD 1 0 0 1 0 0 1 0 0\nL 100 0 0 -1\n", 1, reasons[3:4])):
         one = os.path.join(work, "said_native_%d" % total)
         code, out = solve(write("sdpb_out_said_%d.cone" % total, text), [], out=one)
         wrong, words = what_is_said(code, out, [one])
@@ -7274,7 +7642,7 @@ def sdpb_folder():
          f"{said(state(os.path.join(one, 'out.txt')))}, that of --outDir {said(state(os.path.join(two, 'out.txt')))}   expected both empty, the second emptied again", out)
     # --out alone: a matrix file, a native file that is solved, and one whose equalities fix every variable
     for name, start in (("a matrix file", [SCONE, "--pmp", tiny]), ("a native file", [SCONE, "--cone", disc]),
-                        ("a native file whose equalities fix every variable", [SCONE, "--cone", write("sdpb_out_last_fixed.cone", "scone-cone-problem 2\nn 1\nobjective 2 1\nE -3 1\nL 5 -1\n")])):
+                        ("a native file whose equalities fix every variable", [SCONE, "--cone", write("sdpb_out_last_fixed.cone", "scone-cone-problem 3\nn 1\nobjective 1 2\nE -3 1\nL 5 -1\n")])):
         one, = last("alone_%d" % total, both=False)
         os.makedirs(os.path.join(one, "y.txt"))
         code, out = run(start + ["--quiet", "--threads", "2"] + ([] if preset else TEST_ARGS) + ["--out", one])
@@ -7361,7 +7729,7 @@ def sdpb_folder():
             os.makedirs(os.path.join(d, label))
             write(os.path.join(d, label, "out.txt"), kept["out.txt"])
     in_its_place(os.path.join(two, "up"))
-    code, out = pmp(ref_file("tiny_e1.json"), ["--out", one, "--outDir", two, "--writeSolution", "y", "--objectives", write("sdpb_out_start_objectives.txt", "up: 1 4 4\nacross: 0 1 0\n")])
+    code, out = pmp(ref_file("tiny_e1.json"), ["--out", one, "--outDir", two, "--writeSolution", "y", "--objectives", write("sdpb_out_start_objectives.txt", PMP_LIST + "up: 1 4 4\nacross: 0 1 0\n")])
     left = [state(os.path.join(d, sub, "out.txt")) for d, sub in ((one, ""), (one, "up"), (one, "across"), (two, ""), (two, "across"))]
     case(SDPB_OPTIMAL.encode() in kept["out.txt"] and code == 5 and out == os.path.join(two, "up", "out.txt") + ": Is a directory\n" and left == [b""] * 5,
          "no out.txt with text after a run that ends at its start, with --objectives",
@@ -7385,8 +7753,8 @@ def sdpb_folder():
     # left in the folder is emptied when the run starts, whatever its end, and nothing else is changed or made there.
     note = "NOTE: --outDir is for a matrix file (--pmp): nothing is written to '%s' for a native file. Use --out DIR, which writes out.txt and y.txt.\n"
     for name, text, want in (
-            ("a file without a feasible point", "scone-cone-problem 2\nn 1\nobjective 0 1\nL -1 1\nL -1 -1\n", 3),
-            ("a file that is refused", "# a comment\nscone-cone-problem 2\nn 1\nobjective 0 1\nL 1 -1\n", 1),
+            ("a file without a feasible point", "scone-cone-problem 3\nn 1\nobjective 1 0\nL -1 1\nL -1 -1\n", 3),
+            ("a file that is refused", "# a comment\nscone-cone-problem 3\nn 1\nobjective 1 0\nL 1 -1\n", 1),
             ("a file that is solved", DISC, 0)):
         one, two = last("native_%d" % total)
         code, out = solve(write("sdpb_out_native_%d.cone" % total, text), ["--outDir", two], out=one)
@@ -7401,7 +7769,7 @@ def sdpb_folder():
     for label in ("up", "across", "other"):
         os.makedirs(os.path.join(two, label))
         write(os.path.join(two, label, "out.txt"), kept["out.txt"])
-    code, out = solve(disc, ["--outDir", two, "--objectives", write("sdpb_out_native_objectives.txt", "up: 1 0 0\nacross: 0 1 0\n")], out=one)
+    code, out = solve(disc, ["--outDir", two, "--objectives", write("sdpb_out_native_objectives.txt", CONE_LIST + "up: 0 1 0\nacross: 0 0 1\n")], out=one)
     left = [state(os.path.join(two, sub, "out.txt")) for sub in ("", "up", "across")]
     untouched = state(os.path.join(two, "other", "out.txt")) == kept["out.txt"]
     nothing_made = sorted(os.listdir(two)) == ["across", "other", "out.txt", "up"] and all(os.listdir(os.path.join(two, label)) == ["out.txt"] for label in ("up", "across", "other"))
@@ -7427,14 +7795,14 @@ def sdpb_folder():
     # cannot name a folder (or holds a control character); a line refused later, for a number that cannot be read, does
     # not end that reading.
     for name, second, said_line, emptied in (
-            ("a number that cannot be read", "mid: 6 x 5", "line 2: 'x' is not a number (objective 'mid')", ("up", "mid", "last")),
-            ("a label that cannot name a folder", "a/b: 6 -4 5", "line 2: the label 'a/b' cannot name a directory", ("up",))):
+            ("a number that cannot be read", "mid: 6 x 5", "line 3: 'x' is not a number (objective 'mid')", ("up", "mid", "last")),
+            ("a label that cannot name a folder", "a/b: 6 -4 5", "line 3: the label 'a/b' cannot name a directory", ("up",))):
         one, two = last("labels_%d" % total)
         for d in (one, two):
             for label in ("up", "mid", "last"):
                 os.makedirs(os.path.join(d, label))
                 write(os.path.join(d, label, "out.txt"), kept["out.txt"])
-        code, out = pmp(tiny, ["--out", one, "--outDir", two, "--writeSolution", "y", "--objectives", write("sdpb_out_labels_%d.txt" % total, "up: 6 -4 5\n%s\nlast: 6 -4 5\n" % second)])
+        code, out = pmp(tiny, ["--out", one, "--outDir", two, "--writeSolution", "y", "--objectives", write("sdpb_out_labels_%d.txt" % total, PMP_LIST + "up: 6 -4 5\n%s\nlast: 6 -4 5\n" % second)])
         left = {label: [state(os.path.join(d, label, "out.txt")) for d in (one, two)] for label in ("up", "mid", "last")}
         as_read = all(left[label] == ([b""] * 2 if label in emptied else [kept["out.txt"]] * 2) for label in left)
         case(code == 1 and said_line in out and "result:" not in out and empty(one, two) and as_read,
@@ -7472,7 +7840,7 @@ def sdpb_folder():
 
     # ---- several objectives: one folder each ----
     out_dir = os.path.join(work, "objectives")
-    code, out = pmp(ref_file("tiny_e1.json"), ["--gap", "1e-15", "--outDir", out_dir, "--writeSolution", "y,z", "--objectives", write("sdpb_out_objectives.txt", "up: 1 4 4\nacross: 0 1 0\n")])
+    code, out = pmp(ref_file("tiny_e1.json"), ["--gap", "1e-15", "--outDir", out_dir, "--writeSolution", "y,z", "--objectives", write("sdpb_out_objectives.txt", PMP_LIST + "up: 1 4 4\nacross: 0 1 0\n")])
     bounds = [Fraction(x) for x in re.findall(r"bound: b\.y\s+=\s+(\S+)", out)]
     got = [Fraction(dict(sdpb_out_txt(os.path.join(out_dir, lab, "out.txt")))[SDPB_KEYS[2]]) for lab in ("up", "across")] if code == 0 else []
     ok = len(got) == 2 and len(bounds) == 2 and all(abs(u - v) <= Fraction(1, 10 ** 30) for u, v in zip(got, bounds)) and abs(got[0] - Fraction(33, 5)) < Fraction(1, 10 ** 12) and abs(got[1] - Fraction(3, 5)) < Fraction(1, 10 ** 12)

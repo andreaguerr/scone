@@ -1,0 +1,56 @@
+scone 0.2.0: example.cone
+  threads 4; --prec 768 bits: the precision of the data and of the final checks (and of Gram-Schmidt, if it computes the change of variables)
+  native cone problem; metric from all constraint rows, in the units of the file
+  variables 2; blocks 2 (1x1: 1, 2x2: 1, larger: 0); constraint rows 3
+  block reduction: 0 blocks depend on fewer amplitudes than matrix entries (0 rows saved of 3)
+  read + reduce: T s
+  preconditioning: T s (change of variables by exact products modulo primes: T s); metric from 2 bounding blocks (3 rows); cancellation depth of the basis ~ 2^0 (1e0)
+[dd] centring:  it   decrement   resid(s)   resid(x)  centrality          step-s step-x    |y|      time
+[dd] centring:   0   6.93e-01   3.88e-01   1.72e+00  [1.0e+00, 1.0e+00]  1.000  1.000  6.12e-01    T s
+[dd] centring:   1   4.21e-01   0.00e+00   1.51e-31  [6.2e-01, 9.5e-01]  1.000  1.000  1.23e+00    T s
+[dd] centring:   2   1.01e-01   1.85e-32   9.86e-32  [9.2e-01, 1.1e+00]  1.000  1.000  9.02e-01    T s
+[dd] centring:   3   8.06e-04   0.00e+00   7.40e-32  [1.0e+00, 1.0e+00]  1.000  1.000  9.71e-01    T s
+[dd]  it      mu           c.x                   b.y          cert.gap     rho    A^Tx+b  c+Ay-s   step-y step-x    time
+[dd]   0   2.66e+00   6.3222626489562e+00   6.8651271391381e-01   8.0e-01   1.9e-32   7.4e-32  0.0e+00   0.000  0.000     T s
+[dd]   1   3.88e-01   1.7637791318597e+00   9.4175618860682e-01   3.0e-01   1.0e-31   3.1e-32  9.2e-33   1.000  0.850     T s
+[dd]   2   5.24e-02   1.5982622686814e+00   1.4871018549818e+00   3.6e-02   4.8e-32   4.3e-32  2.5e-32   0.835  1.000     T s
+[dd]   3   5.90e-04   1.5011206928793e+00   1.4998682475394e+00   4.2e-04   2.9e-32   2.9e-32  5.8e-33   0.999  0.987     T s
+[dd]   4   5.90e-06   1.5000112070845e+00   1.4999986824730e+00   4.2e-06   4.9e-32   4.9e-32  3.7e-32   0.990  0.990     T s
+[dd]   5   5.90e-08   1.5000001120708e+00   1.4999999868247e+00   4.2e-08   8.5e-33   8.5e-33  6.0e-33   0.990  0.990     T s
+[dd]   6   5.90e-10   1.5000000011207e+00   1.4999999998682e+00   4.2e-10   1.7e-32   1.7e-32  2.5e-32   0.990  0.990     T s
+[dd]   7   5.90e-12   1.5000000000112e+00   1.4999999999987e+00   4.2e-12   5.0e-32   5.0e-32  7.7e-33   0.990  0.990     T s
+[dd]   8   5.90e-14   1.5000000000001e+00   1.5000000000000e+00   4.2e-14   8.1e-33   8.1e-33  9.9e-32   0.990  0.990     T s
+[dd] centred on the path at mu = 2.657e+00 in 3 Newton iterations
+[dd] path following: target reached after 8 iterations; stage time T s (path: scaling T, Schur T, Cholesky T, rest T)
+[dd]   the last iterations factorised through QR (Schur complement too ill-conditioned for Cholesky)
+[dd]   2 factorisations through QR in T s, all by the Gram-Schmidt loop (the fast routine is asked from 64 unknowns and 4 rows for each: here 3 rows, 2 unknowns)
+result: optimal to the requested tolerance, certified at high precision: no point that satisfies the constraints has an objective above the upper bound (see below)
+  bound: b.y                         = 1.499999999999986824729875850588159906377e+00
+  upper bound on the optimum         = 1.500000000000112070845490809475758622604e+00
+  relative gap 4.175e-14  (in units of the objective: 1.25e-13 the complementarity xh.s of the certifying multipliers, 4.26e-32 for eta
+    and for rounding)
+  certificate at 768 bits: eta = 3.40e-19 (limit 0.5), lam = 1.74e-14, sigma = 1.00e+00, |e| = 5.92e-33, 0 correction solves (T s)
+    What is proved.  y satisfies every constraint of the file (the check below).  Multipliers xh inside the cone are
+    exhibited: the smallest eigenvalue of every one of them is at least lam (in the units in which the constraints stood before the solver
+    brought them to unit size).
+    They miss their equation A^T xh + b = 0 by e, with |e| as above: 5.92e-33 as evaluated from the rows at 768 bits,
+    plus 2.10e-230 for the rounding of that evaluation, 3.82e-79 for what the rows that the solver holds can differ
+    from the rows of the file, and 3.22e-231 for what the objective vector that it holds can differ from that of the
+    file.  sigma is a lower bound on the smallest singular value of the constraint rows
+    (from the orthonormal rows of the change of variables).
+    With eta = |e| / (sigma lam) below 1 (the certificate asks for 1/2 at most), every point y* that satisfies the constraints has
+        b.y* <= b.y + (1 + eta) xh.s.
+    The upper bound above is that number with its allowances added, and b.y above is printed with its own subtracted:
+    5.73e-79 in all, for the rounding of b.y and of xh.s and for what the numbers that the solver holds can differ from those
+    of the file.  No distance to the optimum and no size of the feasible set is estimated or assumed; the objective is
+    thereby shown to be bounded.
+    The multipliers xh are those of the iteration, as they are.
+  feasibility of y, re-evaluated from the input file at 768 bits: 0 of 2 constraints violated
+    (1 discs, 1 linear; 0 saturated; smallest relative slack 4.39e-15 at line 5)
+  multipliers: 0 of 2 outside the cone
+  |y|: 2.121e+00 in the solver's variables, max 1.500e+00 in the original basis
+  8 path iterations; solve T s + checks T s
+  wrote result/out.txt and y.txt
+
+time: read T + precondition T + 1 objective(s) T = T s
+verdict: optimal, certified
