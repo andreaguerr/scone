@@ -18,7 +18,7 @@ the ansatz, whose functions nearly cancel; they are not needed to solve it. scon
 one change of variables in high precision, which removes the cancellations. After that
 its iterations run in about 32 digits, and high precision returns only at the end, to
 check the answer. How long this takes, next to SDPB, is measured in the paper
-(to appear). `docs/BENCHMARKS.md` is the report behind that comparison: the machine,
+(arXiv:2612.18881). `docs/BENCHMARKS.md` is the report behind that comparison: the machine,
 the versions of the two programs, the settings of SDPB, and every timing of the paper's
 Table 1, which was measured with version 0.1.0 of scone.
 
@@ -38,14 +38,14 @@ tests need Python 3.
     macOS:          xcode-select --install; brew install libomp gmp mpfr
     Debian/Ubuntu:  sudo apt-get install g++ make libgmp-dev libmpfr-dev python3
 
-    tar -xzf scone-0.2.0.tar.gz
-    cd scone-0.2.0
+    tar -xzf scone-0.3.0.tar.gz
+    cd scone-0.3.0
     make            # about a minute; the program is build/scone
     make check      # the tests: a few minutes
 
 Every command of this page is typed in that folder. `docs/INSTALL.md` has other systems
 and clusters, the compiler flags that matter, and what to do when a test fails.
-`build/scone --version` prints `scone 0.2.0`, and `build/scone --help` prints
+`build/scone --version` prints `scone 0.3.0`, and `build/scone --help` prints
 the options. The paper calls the program `scone`: here that is `build/scone`.
 
 ## A first run
@@ -100,7 +100,7 @@ A second example shows the whole report. From the top folder again:
 Two threads are plenty for it; without `--threads` scone uses every processor. The
 report, shortened, with `...` where text is left out:
 
-    scone 0.2.0: problem.cone
+    scone 0.3.0: problem.cone
       threads 2; --prec 768 bits: the precision of the data and of the final checks (and of Gram-Schmidt, if it computes the change of variables)
       native cone problem; metric from all constraint rows, in the units of the file
       1 equalities eliminated 1 of the 4 variables
@@ -127,15 +127,16 @@ clang). Two more lines, about the reading of the file, go to the standard error.
 
 Line by line (`docs/OUTPUT.md` explains every line and every column):
 
-- `scone 0.2.0: problem.cone`: the version of the program and the file, so
+- `scone 0.3.0: problem.cone`: the version of the program and the file, so
   that a report says which program wrote it.
 - `threads 2; --prec 768 bits`: the threads of the run and the precision of the data and
   of the final checks, 768 bits or 231 decimal digits by default.
 - `native cone problem; metric from all constraint rows, in the units of the file`: the
   input is in the native format, and the change of variables (the line
-  `preconditioning`) is computed from all the rows of the file, taken as they are
-  written. This is the default (`docs/OPTIONS.md`, `--metric`); there is nothing to do
-  about it.
+  `preconditioning`) is computed from all the rows of the file. They are taken as they
+  are written, unless a line below this one says that each row has a weight of its own.
+  This is the default (`docs/OPTIONS.md`, `--metric` and `--row-weights`); there is
+  nothing to do about it.
 - `1 equalities eliminated ...`, `variables 3; blocks 4`: the equality of the file
   removed one unknown. A block is one constraint as the solver holds it, a small matrix.
 - `preconditioning ... cancellation depth of the basis`: the one-time change of
@@ -242,7 +243,7 @@ equalities, and a disc is a disc and not a matrix. It is also the format to time
 matrix file whose discs stand next to other blocks, as those of a bootstrap problem do,
 is read with the inner product of the change of variables over all its rows (`--metric
 all`, the default), and takes the faster of the two ways in which scone computes that
-change where the scales of the file lie within 2^40 of each other; the native file of
+change where the scales of its rows, with their weights, lie within 2^40 of each other; the native file of
 the same problem takes it in more cases (`docs/SDPB.md`, "What differs from SDPB").
 `--metric unitarity` reads such a file as version 0.1.0 did, over the rows of its discs
 alone, and with the slower way.
@@ -294,9 +295,11 @@ What a script has to know, because it is not as with SDPB:
   that is refused (exit status 2) touches nothing, and a run that cannot open `out.txt`
   for writing (exit status 5) leaves it as it was: after either, the `out.txt` of an
   earlier run is still in the folder with its text.
-- **The output of a run can hold two or three reports.** On a matrix file whose discs
-  stand next to other blocks, a run that does not end with a certificate is made again,
-  from the start, as with `--metric unitarity`, and a NOTE stands between the reports.
+- **The output of a run can hold two reports or more.** A run that does not end with a
+  certificate within the gap asked is made again, from the start, where the numbers of the file made scone
+  choose something that may be to blame: without the weights that the rows had in the
+  change of variables (`--row-weights off`), and, on a matrix file whose discs stand next
+  to other blocks, as with `--metric unitarity`. A NOTE stands between the reports.
   The result is the last report: the exit status is that of the run that printed it, and
   an `out.txt` with text is that run's (`docs/SDPB.md`, "A second attempt on a matrix
   file").
@@ -372,8 +375,7 @@ kinds no option changes that. An objective
 without bound ends with exit status 1 at a y far out, and the report says that the
 objective may have no bound. Of the problems without a solution only some are proved
 infeasible (exit status 3), when the file is read or during the centring; the others
-end "NOT converged" at a y that violates constraints. A constraint written at a scale
-very far from that of the others can make a run fail.
+end "NOT converged" at a y that violates constraints.
 
 The answer is that of the numbers in the file. A file whose numbers were rounded to
 machine numbers, 16 or 17 digits, in a basis that cancels 13 of them, is certified, with
@@ -407,6 +409,6 @@ the method and `docs/OUTPUT.md` the report. `MANIFEST` has the SHA-256 of every 
 
 ## How to cite, and licence
 
-If you use scone, please cite the paper: A. Guerrieri, "scone: a cone solver for the S-matrix bootstrap", to appear
-(`CITATION.cff` holds the same reference). The licence is MIT; see `LICENSE`.
-Copyright (c) 2026 Andrea Guerrieri.
+If you use scone, please cite the paper: A. Guerrieri, "scone: a cone solver for the S-matrix bootstrap",
+arXiv:2612.18881 (`CITATION.cff` holds the same reference). The licence is MIT; see
+`LICENSE`. Copyright (c) 2026 Andrea Guerrieri.

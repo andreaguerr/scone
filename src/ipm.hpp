@@ -33,6 +33,7 @@ template <class R> struct Work {
   // sig2 = 0: no such frame, and the stage takes its own floor (Ipm::rows_floor).
   std::vector<R> scale;
   double sig2 = 0;
+  bool weak = false;   // HiProblem::Frame::weak: the stage's own floor is taken where there is one, sig2 otherwise
   // derived
   int dmax = 0, rmax = 0;
   long D = 0, sumd2 = 0, sumr2 = 0;
@@ -765,8 +766,9 @@ template <class R, class RF = R> class Ipm {
     std::vector<R> rm, zm, hz;   // (gap_metric) the residual of the multiplier equation on the scale of its largest entry, S^-1 of it, and S times that
     // (gap_metric) sigma^2 of the bound on rho below: the driver's (Work::sig2, with Work::scale) or the floor that
     // this stage establishes for its rows; zero if there is none, and rho_m then stays infinite.
-    const double sigma2 = !opt.gap_metric ? 0.0 : W.sig2 > 0 ? W.sig2 : (rows_floor().ok ? rows_floor().floor : 0.0);
-    const bool scaled = opt.gap_metric && W.sig2 > 0 && (long)W.scale.size() == W.D;
+    const bool own_floor = opt.gap_metric && W.sig2 > 0 && W.weak && rows_floor().ok;
+    const double sigma2 = !opt.gap_metric ? 0.0 : own_floor ? rows_floor().floor : W.sig2 > 0 ? W.sig2 : (rows_floor().ok ? rows_floor().floor : 0.0);
+    const bool scaled = opt.gap_metric && W.sig2 > 0 && !own_floor && (long)W.scale.size() == W.D;
     // (gap_metric) The anchor yanchor (see there), its slack ta and the smallest eigenvalue of each block of it, ma.
     std::vector<R> ta, ysave;
     std::vector<double> ma, mt, terms;

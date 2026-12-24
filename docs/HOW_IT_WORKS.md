@@ -15,7 +15,7 @@ stages, in this order:
 This page describes them in that order and then follows one small example through all
 four. *High precision* means `--prec` bits, 768 by default (231 decimal digits).
 *Double-double* is the arithmetic in which one number is held as the sum of two machine
-numbers, about 32 decimal digits. The paper (to appear) has the derivations and the
+numbers, about 32 decimal digits. The paper (arXiv:2612.18881) has the derivations and the
 measurements; this page gives no times.
 
 ## 1. Reading: every constraint is a small matrix
@@ -108,7 +108,9 @@ keeps the exact products. A file beyond it is read a second time, and the exact 
 are computed again with 120 bits after the binary point of R^-1 in the place of 72,
 checked and measured again (a limit near 2^91 in the runs seen), and kept if that limit
 holds the scales. A scale that the whole file shows, a file written as a whole at 1e155,
-is compared with 2^40 in every case. Otherwise the second way is used; it also takes
+is compared with 2^40 in every case. Where the rows have weights ("A weight for each
+row", below), all this is about the scales that the weights leave, and few files are
+beyond 2^40. Otherwise the second way is used; it also takes
 over when the first cannot certify its result, which happens when the cancellation is
 deeper than the routine was built for, about 2^490. The line under `preconditioning` in
 the report says why, and what was measured. No verdict depends on the choice: the y that
@@ -136,7 +138,8 @@ and `--ortho gs`, which computes the change of variables as the second attempt w
 
 The inner product is the sum over all constraint rows (`--metric all`, the default for
 both kinds of file), or over the rows of the records that bound the size of an amplitude
-(`--metric unitarity`). A native file enters it in its own units. The reader of a matrix
+(`--metric unitarity`). A native file enters it in its own units, but for the weights of
+the next paragraph. The reader of a matrix
 file takes some of its blocks for bounding, those that bound the unknowns as a unitarity
 disc does: under `--metric all` these enter the sum in the frame in which they bound the
 unknowns, and every other block with its own rows; under `--metric unitarity` the sum is
@@ -149,6 +152,58 @@ within 2^40 only, so that the run that follows it is always that one and never t
 second attempt of exact products kept beyond 2^40 ("A second attempt", above). After the
 change of variables every block is brought to unit size, and if all constraints show one
 common scale, that scale is divided out.
+
+**A weight for each row.** The slack of a constraint is its value at y, positive where the
+constraint holds with room to spare. Before the path, the solver moves from a first point
+to one well inside all constraints; this is the centring of section 3. It starts with a
+slack of one for every block, in the units that this inner product sets. That is a good start for a row whose
+numbers are of order one. It is a bad one for a row whose numbers are all tiny, such as
+the unitarity condition of a high spin near threshold: at the point where the centring
+should arrive, the slack of that row is many orders of magnitude below one, and the
+iterations are spent on that distance. So, under `--metric all`, each row enters the
+inner product divided by a power of two near its *natural size*, the largest value that
+the row can take while y satisfies the constraints. For example, take the disc
+|1 + i (y1 + i y2)| <= 1 next to the row y2 <= 1/2, written with all its numbers
+multiplied by 1e30:
+
+    U 1 0 0 1
+    L 0.5e30 0 -1e30
+
+With the weights, the maximum of y1 takes 4 iterations of the centring and 10 of the
+path. Without them the centring does not arrive in 200 iterations, and the path from the
+generic start takes 86 more.
+
+The natural size is an estimate, made from the numbers of the file in two steps. First
+every unknown gets a unit, about the largest value that it can take by itself before a
+constraint is violated: 1 for y1 where the file says |y1| <= 1, and 1e20 where it says
+|1e-20 y1| <= 1. A constraint that limits an unknown on one side only does not make its
+unit small: next to |y1| <= 1, the row y1 >= -1e-20 leaves it at 1. Then the size of a
+row is the largest constant of its block, or 1000 times the length of the row with every
+unknown in its unit, if that is smaller. A row of a block without constants, such as
+y1 >= 0, has the second number only. In a block that does not bound its entries from
+above, such as y1 >= -1e-20, a diagonal entry can be much larger than the constants: the
+largest of them, in these units, then stands in the place of the constant.
+
+The power of two is put back, exactly, wherever a row is used. The constraints, their
+slacks, their multipliers and the certificate are those of the file: the weights change
+the start and the variables in which the solver works, and not the problem. If every
+weight lies within 2^12 of one, none is used, and the run is that of `--row-weights off`,
+bit for bit; most files whose numbers are of order one are of this kind. Otherwise the
+report says
+
+    each row enters that inner product with a weight of its own, from 2^-100 to 2^-1 (--row-weights off: without them)
+
+An estimate can be wrong, and two things stand behind it. If a row that was taken for
+smaller than its constants turns out to be the only one that sees some combination of
+the unknowns, then it is its constant that bounds that combination: the file is read
+again without weights, and the report says so. And a run with weights that ends without a
+certificate within the gap asked, or stops in its change of variables, is made again from
+the start without them: a line that begins `NOTE: in the run
+above each row of the constraints entered the inner product` stands between the two
+reports, and everything below it is the output of the same command line with
+`--row-weights off`, with the second attempts of that run where it makes one. The weights
+are not used where no such run could follow (a list of `--objectives` that comes through
+a pipe), under `--gap-rule distance`, with `--eval-y` and with `--dump-rows`.
 
 `--ortho` is not `--qr`. The first is about this one change of variables; the second
 (section 5) is about a factorisation inside the iterations.
@@ -305,11 +360,11 @@ The report counts every case:
 
 or, where the routine is not asked,
 
-    8 factorisations through QR in ... s, all by the Gram-Schmidt loop (the fast routine is asked from 64 unknowns and 4 rows for each: here 166 rows, 40 unknowns)
+    4 factorisations through QR in ... s, all by the Gram-Schmidt loop (the fast routine is asked from 64 unknowns and 4 rows for each: here 166 rows, 40 unknowns)
 
 The first line is that of a problem of the test suite (`tests/run.py`) with 81 unknowns
-and 2,682 rows, which is none of the files of `docs/LIMITS.md`; the second is that of
-`examples/03_two_particles_2d`. Neither value of `--qr` can make a result wrong:
+and 2,682 rows, run with `--row-weights off`, which is none of the files of `docs/LIMITS.md`; the second is that of
+`examples/03_two_particles_2d` with `--gap 1e-18`. Neither value of `--qr` can make a result wrong:
 the certificate (section 6) computes the factors that it needs by the loop, and
 evaluates everything else from the data at `--prec` bits. The two values give iterates
 that differ in their last bits, hence the same bounds to the gap and not the same digits

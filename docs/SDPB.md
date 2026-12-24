@@ -122,7 +122,17 @@ and ends with 0. A script that takes any status other than 0 for a crash must le
 1 pass and read `out.txt`.
 
 **A second attempt on a matrix file.** scone builds its one-time change of variables on
-an inner product of the constraint rows. The reader of a matrix file takes some of its
+an inner product of the constraint rows. Three things about that inner product are
+choices that the numbers of a file can prove wrong, and behind each stands a run that
+the program makes by itself when a run ends without a certificate. The first is the same
+for both kinds of file: under the default each row has a weight of its own in the inner
+product (`--row-weights`; `docs/HOW_IT_WORKS.md`, section 2, "A weight for each row"),
+and a run with such weights is followed by the same command line without them, below a
+NOTE that begins `NOTE: in the run above each row of the constraints entered the inner
+product`. The other two are about bounding blocks, and what follows is about them; it
+holds for the run without weights, or for the first run where no row has a weight.
+
+The reader of a matrix file takes some of its
 blocks for bounding blocks: blocks that bound the unknowns, as unitarity discs do.
 Whether a block is one is decided when the file is read, by a test on the numbers of the
 block, and a block can pass that test without bounding anything. A 2 x 2 block of a
@@ -144,6 +154,7 @@ product is over the rows of the bounding blocks alone, `metric from 39 bounding 
 variables with the advice to raise `--prec`. Each reading has a second run of its own,
 which the program makes by itself on the same command line when a run on such a file
 ends without a certificate, under the conditions that the next two paragraphs give.
+The first of them is also the condition of the run without weights.
 
 *Under the default.* Nothing tells in advance whether the inner product over all rows
 serves a given file as well as the one over the bounding blocks. On one hand-made file
@@ -229,7 +240,8 @@ cannot be read again as it was (as above: nothing is said); and where the progra
 start itself again, one line on the standard error says so, with the words "a second
 attempt on this file, with no block taken for bounding, could not be started".
 
-On that small file a run with the default options thus prints three reports, the run
+On that small file a run with the default options thus prints three reports (its rows
+need no weights), the run
 over all rows, the run under `--metric unitarity` and its second attempt, with the two
 NOTEs between them, and ends with exit status 1, as 0.1.0 ends it. A run that ends with
 exit status 0 is never followed by another.
@@ -237,7 +249,7 @@ exit status 0 is never followed by another.
 What this means for a script:
 
 - The exit status is that of the last run.
-- The standard output holds two or three reports. The result is the last one. A script
+- The standard output holds two reports, or up to four. The result is the last one. A script
   that searches the output for the first line `bound: b.y` reads the bound of the first
   run, next to the exit status of the last: take the lines after the last line that
   begins `scone ` and the version.
@@ -254,7 +266,8 @@ What this means for a script:
   alone would have met can be reached during a later one; the run is then ended as any
   run is. Under the default a file with blocks of both kinds that is not certified is
   solved twice, or three times where `--metric unitarity` makes its own second attempt,
-  and a file of that kind that has no solution is never certified.
+  and once more where its rows had weights in the first run; and a file that has no
+  solution is never certified.
 - The process is the same one from the first line to the last: its number, its streams
   and its limits do not change, and a signal sent to it reaches whichever run is at
   work. On Linux every later run runs on the processors of the first, also where the
@@ -300,8 +313,9 @@ digits in most runs of the tests, in which the iteration ends in double-double a
 bits, and further, up to all of them, where the iteration goes on to a wider entry of
 `--work` (`docs/OUTPUT.md`, "The folder of `--outDir DIR`"). z ends with it, and so do
 the entries of `c_minus_By` where the numbers of the file are binary fractions. SDPB
-writes about 232 digits of each at 768 bits. Under the default, `--metric all`, this includes a matrix file with blocks
-of both kinds whose scales lie within 2^40 of each other, for which version 0.1.0
+writes about 232 digits of each at 768 bits. Under the default, `--metric all`, this
+includes a matrix file with blocks of both kinds whose rows, with their weights, lie
+within 2^40 of each other, for which version 0.1.0
 computed the change of variables by Gram-Schmidt and wrote 232 digits, as SDPB does. A
 script that compares the two folders as text, or counts digits, sees the difference;
 the digits beyond those that the gap fixes are not part of the result in either folder
@@ -398,11 +412,11 @@ y can differ beyond the digits that the iteration holds (in the 25th digit of th
 on example 4), far below the gap.
 
 **Speed.** How scone compares with SDPB in time is measured on the problems of the paper
-(to appear); nothing on this page is a measurement of time. One thing to know before
+(arXiv:2612.18881); nothing on this page is a measurement of time. One thing to know before
 timing it yourself: scone has two ways to compute its change of variables
 (`docs/HOW_IT_WORKS.md`, section 2). Under the default a matrix file that has discs next
-to other blocks, as bootstrap files do, takes the faster one where the scales of the
-file lie within 2^40 of each other. Beyond that the result of the faster way is
+to other blocks, as bootstrap files do, takes the faster one where the scales of its
+rows, with their weights, lie within 2^40 of each other. Beyond that the result of the faster way is
 discarded, the file is read a second time, and the slower way computes the change of
 variables over all rows. The native file of the same problem can keep the faster way
 beyond 2^40, up to a limit that its run measures, and it is the format to time. With
@@ -521,11 +535,11 @@ What not to rely on:
   run as the result of this one: after exit status 2 nothing is touched, and after
   exit status 5 an `out.txt` that could not be opened for writing keeps its text
   (`docs/OUTPUT.md`, "What happens to the files of an earlier run").
-- It reads the report from the standard output: after a second run there are two or
-  three reports, and the result is the last one ("A second attempt on a matrix file",
+- It reads the report from the standard output: after a second run there are two to
+  four reports, and the result is the last one ("A second attempt on a matrix file",
   above).
 - It sets a time limit: a run that ends without a certificate can take the time of two
-  or three runs, and each of them can try several starts.
+  to four runs, and each of them can try several starts.
 - After exit status 1 with an empty `out.txt` it does not read the other files of
   `--out` and `--outDir`: they can be those of an earlier run.
 
@@ -555,4 +569,4 @@ Two problems of the paper with 277 unknowns, 21,590 rows as matrix files and 22,
 native files, were run three times in each format with 64 threads, with version 0.1.0.
 As native files they peaked at 4.5 and 5.2 GB, as matrix files at 6.3 GB each; the
 matrix files also took the slower way to the change of variables ("Speed", above), as
-they do under the default of this version: their scales lie more than 2^40 apart.
+they do with `--row-weights off`: their scales lie more than 2^40 apart.

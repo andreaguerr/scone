@@ -1,6 +1,6 @@
 # Example 0: the example of the paper
 
-`example.cone` is the complete cone file that Appendix A of the paper (to appear)
+`example.cone` is the complete cone file that Appendix A of the paper (arXiv:2612.18881)
 prints, byte for byte: five lines, two unknowns.
 
     scone-cone-problem 3

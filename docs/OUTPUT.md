@@ -64,7 +64,7 @@ out the two tables of the iteration.
 
 ## The head
 
-    scone 0.2.0: problem.cone
+    scone 0.3.0: problem.cone
       threads 2; --prec 768 bits: the precision of the data and of the final checks (...)
       native cone problem; metric from all constraint rows, in the units of the file
       1 equalities eliminated 1 of the 4 variables
@@ -75,18 +75,22 @@ out the two tables of the iteration.
 
 | line | what it says |
 |---|---|
-| `scone 0.2.0: problem.cone` | the version of the program, which `build/scone --version` also prints, and the input file as it was named on the command line. Every report begins with this line: keep it with a result |
+| `scone 0.3.0: problem.cone` | the version of the program, which `build/scone --version` also prints, and the input file as it was named on the command line. Every report begins with this line: keep it with a result |
 | `threads`, `--prec` | the number of threads, and the precision at which the file is held and the answer is checked |
 | `native cone problem; metric from ...` | the input format, and the rows over which the change of variables sums its inner product (`--metric`). A matrix file has no such line |
+| `each row enters that inner product with a weight of its own, from 2^-100 to 2^-1 (--row-weights off: without them)` | only where the rows have weights (`--row-weights`, `docs/HOW_IT_WORKS.md`, section 2, "A weight for each row"): the smallest and the largest number by which a row is multiplied. For the example above there is no such line: all its weights would lie within 2^12 of one, and then none is used |
 | `1 equalities eliminated 1 of the 4 variables` | each equality removed one unknown. Lines of the same kind may follow, one for each thing that the reader did to the file: a pair of opposite inequalities read as an equality, a record that does not depend on y and was dropped (`docs/FORMAT.md`, "What is done with the file before the solve") |
+| `the weights of the rows are not used: 1 row of raised weight sees a direction that no other row sees, and the file was read again without them` | after the change of variables: the weights were given up, for the reason that the line says, and the run is that of `--row-weights off` from there on |
 | `variables 3; blocks 4 (...); constraint rows 6` | the problem as the solver holds it: the unknowns left after the equalities, the blocks by size, and the rows |
 | `block reduction` | how many blocks are built from fewer independent rows than they have entries, and how many rows that saves. A 2 x 2 block of a matrix file that states a disc has three entries and two independent rows. In a native file a disc is stored with its two rows from the start, and the count is 0 |
 | `read + reduce` | the time of the reading |
 | `preconditioning` | the one-time change of variables: its time, and which of the two ways computed it (`docs/HOW_IT_WORKS.md`, section 2). If it was Gram-Schmidt, a line `Gram-Schmidt because ...` gives the reason, and, in a run that measured a limit beyond 2^40, what was measured. A line `exact products kept beyond their first limit of 2^40: ...` says that the exact products were used on a file whose scales lie further apart than 2^40, with the spread of the scales, the line that stands furthest out, the bound that was measured and the limit that it gives; `from a second computation with 120 bits` in it means that the file was read twice |
 | `NOTE: this is the second attempt on this file. ...` | only in the report of a second attempt (`docs/HOW_IT_WORKS.md`, section 2; `docs/SDPB.md`, "A second attempt on a matrix file"). It stands as the third line, and says what the attempt before it did and what this one does differently: `In this attempt no block is taken for bounding` on a matrix file, `In this attempt the exact products of the change of variables are kept only while the scales of the file lie within 2^40` after exact products kept beyond 2^40. Read the result, the exit status and the files from the last report. The run that follows a run of the default on a matrix file with blocks of both kinds, below the NOTE of the next row, has no such line: it is the run of the same command line under `--metric unitarity`, and only the second attempt of that run, where it makes one, has the line |
 | `NOTE: the run above read this file with its inner product over all rows (--metric all): ...` | a line of its own, before the head of a report, after a run under the default on a matrix file with blocks of both kinds that did not end with a certificate within the gap asked, or stopped in its change of variables: it says which blocks the reader took for bounding and how their rows entered the inner product, and that everything below it is the output of the same command line under `--metric unitarity`, that run's own second attempt included (`docs/SDPB.md`, "A second attempt on a matrix file", quotes it whole). Read the result, the exit status and the files from the last report |
+| `NOTE: in the run above each row of the constraints entered the inner product of the change of variables at a size of its own (--row-weights on, the default), ...` | a line of its own, before the head of a report, after a run with weights of the rows that ended without a certificate within the gap asked, or stopped in its change of variables: everything below it is the output of the same command line with `--row-weights off`, its own second attempts included. It can follow a run on either kind of file. Read the result, the exit status and the files from the last report |
+| `NOTE: --row-weights on has no effect in this run: ...` | only where the option was named on the command line and cannot apply: the line says why |
 | `NOTE: the developer setting ... is in force` | a variable of `docs/DEVELOPING.md` was set: the run is not the solver as this page describes it |
-| `metric from 4 bounding blocks (6 rows)` | the blocks and rows over which the inner product of the change of variables is summed. For a native file these are all of them. For a matrix file they are the blocks that bound the size of an amplitude, such as discs (the report also calls them norm-bounded), as the reader took them for bounding: under `--metric unitarity`, and under the default for a file in which the reader took every block or none (`metric from 0 bounding blocks (0 rows)`: the inner product is then over all rows) |
+| `metric from 4 bounding blocks (6 rows)` | the blocks and rows over which the inner product of the change of variables is summed. For a native file these are all of them. For a matrix file they are the blocks that bound the size of an amplitude, such as discs (the report also calls them norm-bounded), as the reader took them for bounding: under `--metric unitarity`, and under the default for a file in which the reader took every block or none (`metric from 0 bounding blocks (0 rows)`, or `metric from all 5 rows` where the rows have weights: the inner product is then over all rows) |
 | `metric from all 129 rows (--metric all: the 78 rows of 39 bounding blocks, in the frame in which they bound the unknowns, and the 51 rows of the 8 other blocks)` | the same, for a matrix file with blocks of both kinds under the default, `--metric all`: the inner product is over all rows, the bounding blocks in the frame in which they bound the unknowns and every other block with its own rows (`docs/SDPB.md`, "A second attempt on a matrix file"; `docs/OPTIONS.md`, `--metric`) |
 | `cancellation depth of the basis ~ 2^0 (1e0)` | how many bits (in parentheses: decimal digits) the unknowns of the file cancel against each other in the constraint rows. `--prec` must be well above it: a WARNING is printed when the depth is more than 60% of `--prec` |
 
@@ -195,10 +199,10 @@ The line `N path iterations` counts the start that gave the result (and a path f
 centred point before it); the NOTEs carry the iterations of the other starts. A report
 without these NOTEs is the report of a run in which no larger start was made.
 
-The output of a run can hold two reports, and on a matrix file three
+The output of a run can hold up to three reports, and on a matrix file up to four
 (`docs/HOW_IT_WORKS.md`, section 2; `docs/SDPB.md`, "A second attempt on a matrix
 file"). One NOTE stands between two of them, and the lines of the result are those below
-the last line that begins `scone 0.2.0:`.
+the last line that begins `scone 0.3.0:`.
 
 ## The result
 
@@ -402,8 +406,9 @@ How the folder is handled:
   `DIR` before the run. The `y.txt` of an earlier run is left alone until this run
   writes its own.
 - A second attempt (`docs/HOW_IT_WORKS.md`, section 2; `docs/SDPB.md`, "A second
-  attempt on a matrix file"), and the run of a matrix file under `--metric unitarity`
-  that follows a run of the default, start as every run starts: every `out.txt` that
+  attempt on a matrix file"), the run without weights of the rows that follows one with
+  them, and the run of a matrix file under `--metric unitarity` that follows a run of
+  the default, start as every run starts: every `out.txt` that
   the run before wrote, in `DIR`, in the folder of `--outDir` and in the folders of the
   labels, is emptied before the input file is read, and the new run writes its own
   files when it has a result. So after them an `out.txt` with text is that of the last
@@ -461,8 +466,8 @@ tests, in which the iteration ends in double-double, the first entry of the defa
 up to all of them (`y.txt` of `--out`, in another notation, writes as many digits as
 always, the last of them zeros where the number ends earlier). So do those of z, and
 those of the blocks where the numbers of the file are binary fractions. Under the default,
-`--metric all`, that includes a matrix file with blocks of both kinds whose scales lie
-within 2^40 of each other, whose change of variables version 0.1.0 computed by
+`--metric all`, that includes a matrix file with blocks of both kinds whose rows, with
+their weights, lie within 2^40 of each other, whose change of variables version 0.1.0 computed by
 Gram-Schmidt. The digits of y beyond those that the gap fixes are not part of the result
 (`docs/SDPB.md`, "The solution y"). z and the blocks are those of the final check, which
 reads the file again and evaluates every block at `--prec` bits at the y that is

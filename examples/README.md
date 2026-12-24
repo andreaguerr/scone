@@ -43,7 +43,7 @@ to their size. Both solvers were asked for a relative gap of 1e-12, and the two
 objectives of each enclose the optimum, so the objectives of the one can differ from
 those of the other by a few times 1e-12 and no more: ten digits is what the two files
 can share. On `02_toy_sdpb` they differ by 9e-13 and 9e-13, on
-`04_two_particles_2d_sdpb` by 5e-13 and 3e-12.
+`04_two_particles_2d_sdpb` by 1.2e-12 and 5e-12.
 
 
 The script prints one line per check, nine in all, and ends with exit status 0 if
@@ -53,4 +53,4 @@ In every folder `expected_output.txt` is the report that one run printed on its 
 output, and `expected_out.txt` the file `out/out.txt` of that run (`result/out.txt` for
 the example of the paper, run with its README's command). Every time in them is
 replaced by the letter T: times differ from run to run, and how long scone takes is
-measured in the paper (to appear), not here.
+measured in the paper (arXiv:2612.18881), not here.

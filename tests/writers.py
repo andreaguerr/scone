@@ -1268,11 +1268,13 @@ def the_page_on_the_converter():
     code, out, lines = convert(name, matrix_file(["0", "1", "1"], UNIT, [DISC, [[["2.5e155", "-1e155", "0"]]]]))
     c1, lo1, up1, out1 = solve("--pmp", os.path.join(OUT, name + ".json"), name + "_matrix")
     c2, lo2, up2, out2 = solve("--cone", os.path.join(OUT, name + ".cone"), name + "_native")
+    c4, lo4, up4, out4 = solve("--cone", os.path.join(OUT, name + ".cone"), name + "_native_no_weights", ["--row-weights", "off"])
     c3, lo3, up3, out3 = solve("--cone", os.path.join(OUT, name + ".cone"), name + "_native_unitarity", ["--metric", "unitarity"])
-    failed += report(code == 0 and lines == ["D 1 0 0 1 0 0 1", "L 2.5e155 -1e155 0"] and near(c1, lo1, up1, ROOT2) and c2 == 1 and lo2 is None
-                     and "Write the constraints in comparable units" in out2 and near(c3, lo3, up3, ROOT2) and agree(lo1, up1, lo3, up3),
+    failed += report(code == 0 and lines == ["D 1 0 0 1 0 0 1", "L 2.5e155 -1e155 0"] and near(c1, lo1, up1, ROOT2) and near(c2, lo2, up2, ROOT2)
+                     and agree(lo1, up1, lo2, up2) and c4 == 1 and lo4 is None and "Write the constraints in comparable units" in out4
+                     and near(c3, lo3, up3, ROOT2) and agree(lo1, up1, lo3, up3),
                      "converter: a row written 1e155 away from the others",
-                     f"matrix file: exit {c1} [{show(lo1)}, {show(up1)}]   converted: exit {c2}, refused; with --metric unitarity: exit {c3} [{show(lo3)}, {show(up3)}]", out1 + out2 + out3)
+                     f"matrix file: exit {c1} [{show(lo1)}, {show(up1)}]   converted: exit {c2} [{show(lo2)}, {show(up2)}]; with --row-weights off: exit {c4}, refused; with --metric unitarity: exit {c3} [{show(lo3)}, {show(up3)}]", out1 + out2 + out3 + out4)
     total += 1
 
     # "Both inputs": the counts that the page gives are those of the table MATRIX_FILES

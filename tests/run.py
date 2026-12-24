@@ -69,10 +69,14 @@ The group "several threads" follows (threads that end the program at the same mo
 variables on a matrix file: the second attempt begins all the same; also under --metric unitarity).
 Then "kept beyond" (the exact products of the change of variables kept beyond their first limit, with 72
 bits or with 120, and the second attempt behind them).
-The last group is "metric all" (the default reading of a matrix file whose reader takes some of its blocks for bounding
+Then comes "metric all" (the default reading of a matrix file whose reader takes some of its blocks for bounding
 and not all: the inner product over all rows, the bounding blocks in the frame in which they bound the unknowns; and
 behind a run on such a file that does not end with a certificate, the net: the same command line as --metric unitarity
 runs it, with the second attempt of the group "second attempt" where that run makes one).
+The last group is "weights" (--row-weights: the inner product over all rows in which each row has a weight of its own, the
+default; the files on which it matters, those on which it must change nothing, and the run without weights behind one that
+ends without a certificate).  The cases of the other groups about routes and refusals that this default avoids name
+--row-weights off (WEIGHTS_OFF below).
 
 A run on a matrix file can print more than one report, and its result is the last one ("the reports of one run",
 below).
@@ -104,6 +108,22 @@ SCONE = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "build", "scone
 CHECKER = os.path.join(ROOT, "tools", "check_cone.py")
 OUT = os.path.join(ROOT, "build", "tests")
 TEST_ARGS = shlex.split(os.environ.get("SCONE_TEST_ARGS", ""))
+
+# --row-weights (scone 0.3.0): with the default, on, a file with rows of very different sizes takes few iterations and seldom
+# needs Gram-Schmidt, exact products beyond their first limit, a factorisation through QR or a second attempt.  The cases
+# about those parts, written for the versions before it, run without the weights: a case names WEIGHTS_OFF, or its whole
+# group stands in without_weights().  The group "weights" has the default on the same files.
+WEIGHTS_OFF = ["--row-weights", "off"]
+
+
+class without_weights:
+    """TEST_ARGS begins with WEIGHTS_OFF inside this block (the list itself is changed: every command line adds it when it is made)"""
+    def __enter__(self):
+        TEST_ARGS[:0] = WEIGHTS_OFF
+
+    def __exit__(self, *_):
+        del TEST_ARGS[:len(WEIGHTS_OFF)]
+
 
 S2 = math.sqrt(2.0)
 HEAD2 = "scone-cone-problem 3\nn 2\nobjective 0 1 -1\n"
@@ -406,7 +426,7 @@ TOYS = [
      "scone-cone-problem 3\nn 2\nobjective 0 1 1\nD 1 0 0 1 0 0 1\n", ["--gap-rule", "distance", "--feas", "1e-25"], "within --feas 1.0e-25"),
     # a centring that fails is tried at the next entry of --work before the generic start
     ("centring_at_the_next_precision", 1.5,
-     "scone-cone-problem 3\nn 2\nobjective 0 0 1\nU 1 0 0 1\nL 1.5e40 0 -1e40\n", [], "[mp192/dd] centred on the path"),
+     "scone-cone-problem 3\nn 2\nobjective 0 0 1\nU 1 0 0 1\nL 1.5e40 0 -1e40\n", WEIGHTS_OFF, "[mp192/dd] centred on the path"),
     # One row at 1e30 among rows of order one: the feasible set is 1e30 long in the solver's variables
     ("one_row_at_1e30", 3.0,
      "scone-cone-problem 3\nn 2\nobjective 0 1 1\nL 2e30 -1e30 0\nL 1 0 -1\nL 0 1 0\nL 0 0 1\n"),
@@ -458,7 +478,7 @@ TOYS = [
     # The unit disc as D, Q, P 2 and H 2, and a linear program, every number multiplied by 1e155 or 1e-300: the
     # constraints do not change.
     ("disc_at_1e155", S2, "scone-cone-problem 3\nn 2\nobjective 0 1 1\nD 1e155 0e155 0e155 1e155 0e155 0e155 1e155\n",
-     [], "a scale common to all constraints is removed"),
+     WEIGHTS_OFF, "a scale common to all constraints is removed"),
     ("cone_at_1e155", S2, "scone-cone-problem 3\nn 2\nobjective 0 1 1\nQ 1e155 0 0 0 0 1e155 0 0 1e155\n"),
     ("symmetric_at_1e155", S2, "scone-cone-problem 3\nn 2\nobjective 0 1 1\nP 2\n1e155 1e155 0\n0 0 1e155\n1e155 -1e155 0\n"),
     ("hermitian_at_1e155", S2, "scone-cone-problem 3\nn 2\nobjective 0 1 1\nH 2\n1e155 0 0 0 0 0\n0 0 1e155 0 0 1e155\n1e155 0 0 0 0 0\n"),
@@ -1416,7 +1436,7 @@ def signs_commandline_advice():
     # Where the multipliers are nowhere near their equation the report says so and names no ladder: a matrix block
     # written at 1e100 next to a unitarity record (the residual stays at 1.00e+00).
     path = write("signs_options_block_at_1e100.cone", "scone-cone-problem 3\nn 2\nobjective 0 0 1\nU 1 0 0 1\nP 2\n1e100 0 0\n-0.5e100 0 1e100\n1e100 0 0\n")
-    code, out = solve(path, [])
+    code, out = solve(path, WEIGHTS_OFF)
     ok = (code == 1 and "why no certificate: eta = " in out and "|e| = 1.00e+00" in out and "its multipliers are not near a solution of their equation" in out
           and "A higher precision" not in out and "the gap is missed by its residual term" not in out and " 0 of 2 constraints violated" in out)
     failed += report(ok, "signs and options: no ladder is advised where the multipliers are far from their equation", f"exit {code}   expected 1, what the multipliers miss, and no ladder", out)
@@ -2366,7 +2386,7 @@ def centring_and_fallback_start():
             # an optimum that is not unique (y2 is free between two rows that are not active): solved, by multipliers that
             # the certificate has corrected
             ("an optimum that is not unique", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nU 0.3 0.4 -0.2 0.5\nL 1e10 -1e10 0e10\nL 1e10 0e10 -1e10\n"
-             "L 1e10 1e10 0e10\nL 1e10 0e10 1e10\n", [], 1.0, [certified, "corrected for what these miss of their equation"]),
+             "L 1e10 1e10 0e10\nL 1e10 0e10 1e10\n", WEIGHTS_OFF, 1.0, [certified, "corrected for what these miss of their equation"]),
             ("no objective", "scone-cone-problem 3\nn 1\nobjective .701 .0\nL -0.508 0.180\n", [], 0.701,
              [certified + ": the objective does not depend on y, and y satisfies every constraint", "no multipliers are needed"]),
             ("the generic start asked for", "scone-cone-problem 3\nn 1\nobjective 0 1\nL 0 1\nL 1.5e13 -1e13\n", ["--no-center"], 1.5, [certified]),
@@ -2475,7 +2495,7 @@ def centring_and_fallback_start():
             ("a padded block that is one side of a slab", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nD 1 0 0 1 0 0 1\nP 2\n0 0 1\n0 0 0\n0 0 0\nL 1e-30 0 -1\n",
              1.0, ["[dd] centred on the path"])):
         path = write("centring_%s.cone" % name.replace(" ", "_"), text)
-        code, out = solve(path, [])
+        code, out = solve(path, WEIGHTS_OFF)
         ok = (("no interior" not in out and "can hold only with equality" not in out and all(t in out for t in texts))
               and (solved(code, out, want) if isinstance(want, float) else (solved(code, out, want[0]) or code == want[1]) if isinstance(want, tuple)
                    else code == want))
@@ -2485,7 +2505,7 @@ def centring_and_fallback_start():
     # The iteration limit, reached with every digit the centring needed: not tried again at the next entry (where the
     # digits are missing it is: centring_at_the_next_precision).
     path = write("centring_limit.cone", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nU 1 0 0 1\nL 0.5e30 0 -1e30\n")
-    code, out = solve(path, [])
+    code, out = solve(path, WEIGHTS_OFF)
     ok = "[dd] the centring did not arrive within its 200 iterations" in out and "not for lack of digits" in out and "[mp192/dd] the centring" not in out
     failed += report(ok, "centring: the iteration limit of the centring is not repeated", f"exit {code}   expected one centring, stopped at its limit", out)
     total += 1
@@ -2594,7 +2614,7 @@ def gap_rule_metric():
     # ---- the judge is the evaluation at --prec bits ----
     # With the test of the iteration switched off (SCONE_GAP_RHO: every rho is accepted) the certificate at --prec bits
     # refuses the point and sends it on: the run never ends with exit status 0 and the wrong bound.
-    code, out = solve(write("stopping_far_row_at_1e30.cone", STOPPING_SIDE % (30, 30)), metric, env={"SCONE_GAP_RHO": "1e300"})
+    code, out = solve(write("stopping_far_row_at_1e30.cone", STOPPING_SIDE % (30, 30)), metric + WEIGHTS_OFF, env={"SCONE_GAP_RHO": "1e300"})
     sent_on = "the certificate at 768 bits refuses this point: eta = " in out
     ok = sent_on and (code != 0 or solved(code, out, exact)) and "developer settings are in force" in out
     failed += report(ok, "stopping rule: a point accepted by the iteration alone is judged at --prec bits",
@@ -2697,6 +2717,7 @@ def certificate_verdicts():
     certified = "result: optimal to the requested tolerance, certified at high precision"
 
     def numbers(out):
+        out = out[max(out.rfind("\nscone "), 0):]   # the last report, where a second attempt followed the first
         m = re.search(r"bound: b\.y\s+=\s+(\S+)", out)
         u = re.search(r"upper bound on the optimum\s+=\s+([-+0-9.eE]+)\s", out)
         return (Decimal(m.group(1)) if m else None), (Decimal(u.group(1)) if u else None)
@@ -3212,7 +3233,7 @@ def command_line(py):
     half = write("command_line_half_line.cone", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nL 1 -1 0\nL 0 0 1\n")
     for name, path, optimum in (("a row at 1e40 next to a unitarity record", row40, Decimal("1.5")), ("a linear program with a row at 1e30", row30, Decimal(3))):
         for prec in ("128", "160"):
-            code, out = solve(path, ["--prec", prec])
+            code, out = solve(path, ["--prec", prec] + WEIGHTS_OFF)
             lower, upper = bracket(out)
             ok = right(code, out, optimum) and ("the precision ladder is dd,mp%s/dd" % prec) in out and (name.startswith("a linear") or ("[mp%s/dd]" % prec) in out)
             verdict(ok, "--prec %s, %s: the verdict is right" % (prec, name),
@@ -6224,7 +6245,7 @@ def metric_all():
               and certified(out, [optimum], slack))
         case(ok, name + ": certified in one attempt", f"exit {code}, {count_reports(out)} report(s), {said(out)}   expected 0, one report, the line of the rows, the exact "
              "products, and -17/16 between the two bounds", out + err)
-    code, out, err = pmp(seed6)
+    code, out, err = pmp(seed6, WEIGHTS_OFF)   # (--metric unitarity has no weights of the rows)
     code_u, out_u, err_u = pmp(seed6, UNITARITY)
     ok = (code == 0 and code_u == 0 and count_reports(out) == 1 and "metric from 0 bounding blocks (0 rows)" in out and certified(out, [optimum], slack)
           and mask(out) == mask(out_u) and mask(err) == mask(err_u))
@@ -6276,7 +6297,7 @@ def metric_all():
     # A first attempt that stops in its change of variables (norm0110_K0_J225.json at --prec 512, --ortho auto: where a
     # change of variables stops can follow its route): the NOTE says so, and the run under --metric unitarity stops there
     # as well, twice.
-    runs, (before, note, after), wrong = against_unitarity("norm0110", os.path.join(REPRO, "norm0110_K0_J225.json"), auto + ["--prec", "512"], ())
+    runs, (before, note, after), wrong = against_unitarity("norm0110", os.path.join(REPRO, "norm0110_K0_J225.json"), auto + ["--prec", "512"] + WEIGHTS_OFF, ())
     code, out, err, _ = runs["default"]
     seen = net_note(1, 1, 5, 2, 2, NET_STOPPED)
     ok = not wrong and code == 1 and note == seen and count_reports(out) == 3 and "result:" not in before and "preconditioning" not in before
@@ -6372,8 +6393,8 @@ def metric_all():
     # rows and keeps them only within 2^40: Gram-Schmidt computes the change of variables, and the file is certified.
     lp = write("metric_all_keep_lp.json", KEEP_LP)
     lp_disc = write("metric_all_keep_lp_with_a_disc.json", metric_all_lp_with_a_disc())
-    code0, out0, err0 = pmp(lp, auto)
-    code, out, err = pmp(lp_disc, auto)
+    code0, out0, err0 = pmp(lp, auto + WEIGHTS_OFF)
+    code, out, err = pmp(lp_disc, auto + WEIGHTS_OFF)
     ok = (code0 == 0 and KEEP_KEPT72.search(out0) is not None
           and code == 0 and count_reports(out) == 1 and NET_START not in out and "metric from all " in out and GS_LINE in out and "    Gram-Schmidt because " in out
           and KEEP_FROZEN.search(out) is not None and KEEP_ANY.search(out) is None and certified(out, [F(15)]))
@@ -6519,6 +6540,267 @@ def metric_all():
     return failed, total
 
 
+WEIGHTS_LINE = re.compile(r"(?m)^  each row enters that inner product with a weight of its own, from 2\^(-?\d+) to 2\^(-?\d+) \(--row-weights off: without them\)$")
+WEIGHTS_LONE = re.compile(r"(?m)^  the weights of the rows are not used: (\d+) rows? of raised weight sees? a direction that no other row sees, and the file was read again without them$")
+WEIGHTS_NOTE = ("NOTE: in the run above each row of the constraints entered the inner product of the change of variables at a size of its own (--row-weights "
+                "on, the default), and that run %s, possibly because of it: what it advises (to raise --prec, for one) need not apply. A second attempt "
+                "follows: the same command line from the start, without weights of the rows. Everything below this NOTE, to the end of the output of this "
+                "run, is the output that the same command line with --row-weights off gives, its own second attempt included where it makes one.")
+WEIGHTS_ENDED, WEIGHTS_STOPPED = "ended without a certificate within the gap asked", "stopped in its change of variables"
+WEIGHTS_NO_EFFECT = "  NOTE: --row-weights on has no effect in this run: "
+
+
+def weights_of_the_rows():
+    """--row-weights on, the default: each row enters the inner product over all rows divided by a power of two near its
+    natural size (pmp::weigh_rows).
+
+    The cases.  Files with a record written at another scale, or with a scale of its own that no factor removes, each with
+    its optimum: solved with few iterations of the centring.  The answers do not depend on the units: a file with an unknown
+    or a record in other units takes the iterations of the file as it was.  Where every row has about the size of its
+    constants nothing changes: the output of the run is that of --row-weights off.  The parts behind the weights: a
+    direction that one row of raised weight sees alone (the file is read again without weights), a run that ends without a
+    certificate or stops in its change of variables (the same command line follows with no weights, and what stands below
+    its NOTE is the output of --row-weights off, line for line but for the times, with its exit status and its files), and
+    where that run is not made.  Where the weights do not apply: --metric unitarity, --gap-rule distance, --eval-y,
+    --dump-rows, an input that cannot be read twice.  The other routes of the solver behind weighted rows: Gram-Schmidt,
+    exact products kept beyond their first limit, factorisations through QR.  The same files on one thread and on four."""
+    failed = total = 0
+
+    def case(ok, name, what, out=""):
+        nonlocal failed, total
+        failed += report(ok, "weights: " + name, what, out)
+        total += 1
+
+    def start(path, opts=(), env=None, stdin=None, threads="2", timeout=None):
+        """exit status, standard output, standard error; --ortho auto, the default, whatever SCONE_TEST_ARGS says"""
+        cmd = [SCONE, "--pmp" if path.endswith(".json") else "--cone", path, "--quiet", "--threads", threads] + TEST_ARGS + ["--ortho", "auto"] + list(opts)
+        res = subprocess.run(cmd, capture_output=True, stdin=stdin, timeout=timeout, env=dict(os.environ, **env) if env else None)
+        return res.returncode, res.stdout.decode("utf-8", "replace"), res.stderr.decode("utf-8", "replace")
+
+    def place(name):
+        d = os.path.join(OUT, "weights_" + name)
+        shutil.rmtree(d, ignore_errors=True)
+        return d
+
+    mask = lambda text, folder=None: re.sub(r"\d+\.\d+(?=s\b)", "T", sdpb_mask(text.replace(folder, "PLACE") if folder else text))
+    count_reports = lambda out: len(re.findall(r"(?m)^scone \S+: ", out))
+    centred = lambda out: [int(v) for v in re.findall(r"centred on the path at mu = \S+ in (\d+) Newton iterations", out)]
+    path_steps = lambda out: [int(v) for v in re.findall(r"(\d+) path iterations;", out)]
+    # what the default adds to the report of a file whose rows have weights, taken out again
+    without_lines = lambda out: re.sub(r"metric from (all \d+ rows|\d+ bounding blocks \(\d+ rows\))", "metric", WEIGHTS_LONE.sub("", WEIGHTS_LINE.sub("", out))).replace("\n\n", "\n")
+    steps = lambda out: f"centring {centred(out) or '-'}, path {path_steps(out) or '-'}"
+
+    # ---- files with an optimum that is known ----
+    head2, head3 = "scone-cone-problem 3\nn 2\nobjective 0 ", "scone-cone-problem 3\nn 3\nobjective 0 "
+    s3 = math.sqrt(0.75)
+    unitarity = "U 1 0 0 1\n"   # y1^2 + (y2 - 1)^2 <= 1
+    known = [
+        # the row y2 <= 1/2, or y2 <= 3/2, with every number multiplied by 10^30 ... 10^150, next to numbers of order one
+        ("a unitarity record and y2 <= 1/2 at 1e30", head2 + "1 0\n" + unitarity + "L 0.5e30 0 -1e30\n", s3),
+        ("a unitarity record and y2 <= 1/2 at 1e100", head2 + "1 0\n" + unitarity + "L 0.5e100 0 -1e100\n", s3),
+        ("a unitarity record and y2 <= 1/2 at 1e-100", head2 + "1 0\n" + unitarity + "L 0.5e-100 0 -1e-100\n", s3),
+        ("a unitarity record and y2 <= 3/2 at 1e40", head2 + "0 1\n" + unitarity + "L 1.5e40 0 -1e40\n", 1.5),
+        ("a unitarity record and y2 <= 3/2 at 1e150", head2 + "0 1\n" + unitarity + "L 1.5e150 0 -1e150\n", 1.5),
+        # refused by the versions before: the rows of the second record are beyond the range of the iteration
+        ("two discs, one at 1e160", head2 + "1 1\nD 1 0 0 1 0 0 0\nD 1e160 0 0 0 0 1e160 0\n", 2.0),
+        ("three discs, the third at 1e40", SCALES_THREE_DISCS % (40, 40), SCALES_THREE_DISCS_OPTIMUM),
+        ("a linear program with one row at 1e150", head2 + "1 1\nL 2e150 -1e150 0\nL 1 0 -1\nL 0 1 0\nL 0 0 1\n", 3.0),
+        ("the unit disc at 1e155", head2 + "1 1\nD 1e155 0 0 1e155 0 0 1e155\n", S2),
+        ("the unit disc at 1e-100000000", head2 + "1 1\nD 1e-100000000 0 0 1e-100000000 0 0 1e-100000000\n", S2),
+        ("rows without a constant at 1e40 next to a disc", head2 + "1 1\nD 1 0 0 1 0 0 1\nL 0 1e40 -1e40\n", S2),
+        # a slab 1e-34 wide in the unit disc, its two rows almost opposite
+        ("a slab 1e-34 wide", head2 + "1 1\nD 1 0 0 1 0 0 1\nL 0 1 -1\nL 1e-34 -1 1\n", S2),
+        ("an optimum that is not unique", head2 + "1 0\nU 0.3 0.4 -0.2 0.5\nL 1e10 -1e10 0\nL 1e10 0 -1e10\nL 1e10 1e10 0\nL 1e10 0 1e10\n", 1.0),
+        ("many rows and one more variable at 1e35", scales_many_rows_plus_one_variable(35), 20 * S2 + 1),
+    ]
+    for name, text, exact in known:
+        code, out, err = start(write("weights_%s.cone" % re.sub(r"\W+", "_", name), text))
+        ok = solved(code, out, exact) and WEIGHTS_LINE.search(out) is not None and count_reports(out) == 1 and "certified at high precision" in out
+        ok = ok and (len(centred(out)) == 1 and centred(out)[0] <= 25)
+        case(ok, name, f"exit {code}; {steps(out)}   expected the optimum {exact:.14g} in one attempt, the line of the weights, and at most 25 iterations of the centring", out + err)
+
+    # ---- a constraint on one side with a tiny constant ----
+    # y1 >= -1e-20 next to |y| <= 1 says nothing about the size of y1: the other side sets its unit.  (With units from the
+    # tiny constant alone the centring of these files takes tens of iterations more than without weights.)
+    for name, text, exact in (
+            ("y1 >= -1e-20 in the unit disc", head2 + "1 1\nD 1 0 0 1 0 0 1\nL 1e-20 1 0\n", S2),
+            ("y1 >= -1e-20 in the unit disc, towards it", head2 + "-1 1\nD 1 0 0 1 0 0 1\nL 1e-20 1 0\n", 1.0),
+            ("a 2 x 2 matrix with constants of 1e-20", head3 + "1 1 1\nD 1 0 0 1 0 0 1 0 0\nD 1 0 0 0 0 0 0 1 0\nP 2\n1e-20 1 0 0\n0 0 1 0\n1e-20 0 0 1\n", 1 + S2),
+            ("a 2 x 2 matrix with constants of 1e-20, the optimum on it", head3 + "-1 1 0\nD 1 0 0 1 0 0 1 0 0\nD 1 0 0 0 0 0 0 1 0\nP 2\n1e-20 1 0 0\n0 0 1 0\n1e-20 0 0 1\n", 0.25),
+            ("a unitarity record with numbers of 1e-20 and one with numbers of order one",
+             head3 + "1 0 0\nU 1 0 0 1 0 0\nU 0 0 0 0 1e-20 1e-20\nL 1e-20 0 0 1e-20\nL 0.5 0 -1 0\n", s3)):
+        path = write("weights_%s.cone" % re.sub(r"\W+", "_", name), text)
+        a, b = start(path), start(path, WEIGHTS_OFF)
+        total_steps = [sum(centred(o)) + sum(path_steps(o)) for o in (a[1], b[1])]
+        ok = solved(a[0], a[1], exact) and count_reports(a[1]) == 1 and b[0] == 0 and total_steps[0] <= total_steps[1] + 4
+        case(ok, name, f"exit {a[0]}; {steps(a[1])}, with off {steps(b[1])}   expected the optimum {exact:.14g} in one attempt, in no more iterations than with off (and 4)", a[1] + a[2] + b[1])
+
+    # ---- the units of the file ----
+    # A problem of the shape of the benchmark files, then with its unknowns and its records in other units: the weights are
+    # made from ratios that do not see them, and the iterations are the same.
+    base = scales_benchmark_like().rstrip("\n").split("\n")
+    n = int(base[1].split()[1])
+    unit = [Fraction(10) ** e for e in ([0, 9, -12, 3, 17, -5, 8, -20, 1, -2, 30, -7] * n)[:n]]
+    power = lambda v: "%se%d" % (v[0], v[1])
+
+    def scaled(line, per_block):
+        """a record with its unknowns in the units `unit`, all its numbers times 10^per_block"""
+        words = line.split()
+        per = {"U": 2, "L": 1}[words[0]]
+        lead = 1 if words[0] == "L" else 0
+        out = [words[0]] + [power((w, per_block)) for w in words[1:1 + lead]]
+        for k in range(n):
+            for w in words[1 + lead + per * k:1 + lead + per * (k + 1)]:
+                e = len(str(unit[k].numerator)) - 1 if unit[k] >= 1 else -(len(str(unit[k].denominator)) - 1)
+                out.append(power((w, e + per_block)))
+        return " ".join(out)
+    other = base[:2] + ["objective " + base[2].split()[1] + " " + " ".join(
+        power((w, len(str(unit[k].numerator)) - 1 if unit[k] >= 1 else -(len(str(unit[k].denominator)) - 1))) for k, w in enumerate(base[2].split()[2:]))]
+    # (a unitarity record has the constant 1 of its own, and no factor; the rows through the origin take any)
+    other += [scaled(line, 0 if line[0] == "U" else (-1) ** i * (i % 40)) for i, line in enumerate(base[3:])]
+    code0, out0, err0 = start(write("weights_units_base.cone", "\n".join(base) + "\n"))
+    code1, out1, err1 = start(write("weights_units_other.cone", "\n".join(other) + "\n"))
+    b0, b1 = (re.search(r"bound: b\.y\s+=\s+(\S+)", o) for o in (out0, out1))
+    ok = (code0 == code1 == 0 and b0 is not None and b1 is not None and abs(float(b0.group(1)) - float(b1.group(1))) <= 1e-10 * max(1.0, abs(float(b0.group(1))))
+          and WEIGHTS_LINE.search(out1) is not None and centred(out0) and centred(out1) and abs(centred(out0)[0] - centred(out1)[0]) <= 2 and abs(path_steps(out0)[0] - path_steps(out1)[0]) <= 3)
+    case(ok, "unknowns and rows in other units: the same iterations", f"exits {code0}, {code1}; {steps(out0)} and {steps(out1)}   expected 0, 0, the same bound, and the same numbers but for two or three", out0 + out1 + err1)
+
+    # ---- where nothing changes ----
+    # (a matrix file with numbers of order one: y1, y2 and y3 stand in the off-diagonal entries of its 2 x 2 blocks alone.
+    # The reduction of a block combines its rows, and the zeros of the diagonal come back as roundings, 1e-230: they are no
+    # limits on these unknowns)
+    zeros = [
+        ("1 0 0 0 -1 -0.2194", "0.2085 0.1583 -0.1470 -0.0027 -0.0303 0.0910", "1 0 0 0 0.1732 -1"),
+        ("1 0 0 0 -1 -0.2437", "-0.2830 0.2015 -0.0403 0.1574 -0.2987 -0.0328", "1 0 0 0 0.1329 -1"),
+        ("1 0 0 0 -1 -0.1627", "0.2672 0.2409 -0.2816 -0.2847 0.0248 0.2635", "1 0 0 0 -0.0713 -1"),
+        ("1 -1 0 0 0 0",),
+        ("1 0 -1 0 0 0",),
+        ("1 0 0 -1 0 0",),
+        ("3 0 0 0 1 0",),
+        ("3 0 0 0 0 1",)]
+    entry = lambda words: "[" + ", ".join('["%s"]' % w for w in words.split()) + "]"
+    square = lambda e: "[[%s]]" % entry(e[0]) if len(e) == 1 else "[[%s, %s], [%s, %s]]" % (entry(e[0]), entry(e[1]), entry(e[1]), entry(e[2]))
+    zeros_file = write("weights_zeros_of_a_block.json", '{"objective": [%s], "normalization": ["1", "0", "0", "0", "0", "0"], "PositiveMatrixWithPrefactorArray": [%s]}\n' % (
+        ", ".join('"%s"' % w for w in "0 -0.1700 -0.0467 -0.2826 1 1".split()),
+        ", ".join('{"prefactor": {"base": "1", "constant": "1", "poles": []}, "polynomials": %s}' % square(e) for e in zeros)))
+    for name, path in (("many rows", write("weights_many_rows.cone", MANY_ROWS)), ("the toy problem", write("weights_disc.cone", DISC)),
+                       ("zeros of a matrix file that come back as roundings", zeros_file),
+                       ("a disc at 100 next to a disc", write("weights_within_the_band.cone", head2 + "1 1\nD 1 0 0 1 0 0 1\nD 200 0 0 100 0 0 100\n"))):
+        d = [place("same_%d" % i) for i in range(2)]
+        runs = [start(path, ["--out", d[0]]), start(path, WEIGHTS_OFF + ["--out", d[1]])]
+        same = mask(runs[0][1], d[0]) == mask(runs[1][1], d[1]) and all(read_file(os.path.join(d[0], f)) == read_file(os.path.join(d[1], f)) for f in ("y.txt",))
+        ok = runs[0][0] == runs[1][0] == 0 and same and WEIGHTS_LINE.search(runs[0][1]) is None
+        case(ok, "rows of comparable size, %s: the run of --row-weights off, bit for bit" % name, f"exits {runs[0][0]}, {runs[1][0]}; the outputs {'the same' if same else 'NOT the same'}   expected 0, 0 and the same", runs[0][1] + runs[1][1])
+
+    # ---- a direction that one row of raised weight sees alone ----
+    for name, path in (("two columns that differ by 1e-90", write("weights_nearly_repeated_column.cone", nearly_repeated_column(90))),):
+        d = [place("lone_%d" % i) for i in range(2)]
+        runs = [start(path, ["--out", d[0]]), start(path, WEIGHTS_OFF + ["--out", d[1]])]
+        m = WEIGHTS_LONE.search(runs[0][1])
+        same = all(os.path.exists(os.path.join(v, "y.txt")) for v in d) and read_file(os.path.join(d[0], "y.txt")) == read_file(os.path.join(d[1], "y.txt"))
+        lines = [ln for ln in without_lines(mask(runs[0][1], d[0])).split("\n") if ln.strip()] == [ln for ln in without_lines(mask(runs[1][1], d[1])).split("\n") if ln.strip()]
+        ok = runs[0][0] == runs[1][0] == 0 and m is not None and same and lines
+        case(ok, name + ": the weights are given up, and the run is that of --row-weights off", f"exits {runs[0][0]}, {runs[1][0]}; the line of it: {m is not None}; y.txt {'the same' if same else 'NOT the same'}; "
+             f"the reports {'the same' if lines else 'NOT the same'}   expected 0, 0, the line, and the same", "\n".join(runs[0][1:]) + runs[1][1])
+
+    # ---- the run behind one that ends without a certificate ----
+    # two columns that agree to 90 digits: at 256 bits the second is taken for a multiple of the first
+    ones = ["1." + "0" * 89 + c for c in "12"]
+    equal_columns = head2 + "1 0\nD 1 0 0 1 0 %s 0\nD 1 0 0 0 1 0 %s\nL 1 1 1\nL 1 -1 -1\nL 3e30 -1e30 -1e30\n" % tuple(ones)
+    objective_along_a_half_line = head2 + "1 0\nL 1e30 -1e30 0\nL 0 0 1\nL 0 0 1e30\n"   # y1 <= 1, y2 >= 0: the optimum 1, and no certificate exists
+    for name, path, opts, want, ended in (
+            ("no certificate exists", write("weights_half_line.cone", objective_along_a_half_line), [], 1, WEIGHTS_ENDED),
+            ("a change of variables that stops", write("weights_equal_columns.cone", equal_columns), ["--prec", "256"], 1, WEIGHTS_STOPPED),
+            ("a file that the run without weights certifies", write("weights_face.cone", head2 + "1 -1\nL 1e150 -1 -1\nL 0 1 1\nL 1 -1 1\nL 0 1 -1\n"), [], 0, WEIGHTS_ENDED)):
+        d = [place("net_%d" % i) for i in range(2)]
+        runs = [start(path, opts + ["--out", d[0]]), start(path, opts + WEIGHTS_OFF + ["--out", d[1]])]
+        code, out, err = runs[0]
+        parts = out.split(WEIGHTS_NOTE % ended + "\n")
+        below = len(parts) == 2 and mask(parts[1], d[0]) == mask(runs[1][1], d[1])
+        alone = start(path, opts + ["--out", place("net_2")], env={"SCONE_ONE_ATTEMPT": "1"})
+        one = alone[0] == 1 and count_reports(alone[1]) <= 1 and "A second attempt follows" not in alone[1]
+        count, differ = larger_starts_folders(d[0], d[1])
+        ok = code == runs[1][0] == want and below and count_reports(parts[0]) <= 1 and not differ and one
+        case(ok, "the run without weights behind one that failed: " + name, f"exits {code}, {runs[1][0]}; {len(parts)} parts; below the NOTE {'the output of' if below else 'NOT the output of'} --row-weights off; "
+             f"{count} files, {len(differ)} differ; SCONE_ONE_ATTEMPT: {'one report' if one else 'NOT one report'}   expected {want}, {want}, the NOTE once, the same output, files and exit status", out + err)
+    # the numbers of the file show that the set has no interior: weights change nothing about that, and no run follows
+    code, out, err = start(write("weights_no_interior.cone", head3 + "1 1 1\nD 1 0 0 1 0 0 1 0 0\nD 1 0 0 0 0 0 0 1 0\nL 0 1e40 -1e40 0\nL 0 0 1e40 -1e40\nL 0 -1e40 0 1e40\n"))
+    ok = code == 1 and WEIGHTS_LINE.search(out) is not None and count_reports(out) == 1 and "the feasible set has no interior" in out and "A second attempt follows" not in out
+    case(ok, "a set without interior: no run follows", f"exit {code}, {count_reports(out)} report(s)   expected 1, one report that says why", out + err)
+
+    # ---- where the weights do not apply ----
+    far = os.path.join(OUT, "weights_a_unitarity_record_and_y2_1_2_at_1e30.cone")
+    y_far = write_y("weights_far.y.txt", ["0.5", "0.4"])
+    for name, opts in (("--metric unitarity", ["--metric", "unitarity"]), ("--gap-rule distance", ["--gap-rule", "distance"]), ("--eval-y", ["--eval-y", y_far])):
+        a, b, c = start(far, opts), start(far, opts + WEIGHTS_OFF), start(far, opts + ["--row-weights", "on"])
+        note = [ln for ln in c[1].split("\n") if ln.startswith(WEIGHTS_NO_EFFECT)]
+        rest = "\n".join(ln for ln in c[1].split("\n") if not ln.startswith(WEIGHTS_NO_EFFECT))
+        ok = a[0] == b[0] == c[0] and mask(a[1]) == mask(b[1]) == mask(rest) and len(note) == 1 and WEIGHTS_LINE.search(a[1]) is None
+        case(ok, "no weights under " + name, f"exits {a[0]}, {b[0]}, {c[0]}; with --row-weights on named: {len(note)} NOTE   expected the output of --row-weights off, and one NOTE where the option is named", a[1] + c[1])
+    dumps = [os.path.join(OUT, "weights_rows_%s.bin" % w) for w in ("on", "off")]
+    codes = [start(far, ["--dump-rows", f] + o)[0] for f, o in zip(dumps, ([], WEIGHTS_OFF))]
+    case(codes == [0, 0] and read_file(dumps[0]) == read_file(dumps[1]), "--dump-rows writes the rows as they are read", f"exits {codes}   expected 0, 0 and the same file")
+    lines = CONE_LIST + "a: 0 1 0\n"
+    res = subprocess.run([SCONE, "--cone", far, "--quiet", "--threads", "2"] + TEST_ARGS + ["--row-weights", "on", "--objectives", "/dev/stdin"], input=lines.encode(), capture_output=True)
+    out = res.stdout.decode("utf-8", "replace")
+    ok = res.returncode == 0 and WEIGHTS_LINE.search(out) is None and WEIGHTS_NO_EFFECT + "a second attempt without them could not follow this run" in out
+    case(ok, "no weights where the objectives come through a pipe", f"exit {res.returncode}   expected 0, no line of the weights, and the NOTE", out + res.stderr.decode("utf-8", "replace"))
+    code, out, err = start(far, ["--row-weights", "yes"])
+    case(code == 2 and "bad value 'yes' of --row-weights (on | off)" in err, "another word is refused", f"exit {code}   expected 2", out + err)
+    a, b = start(far), start(far, env={"SCONE_ROW_WEIGHTS": "1:e"})
+    case(a[0] == b[0] == 0 and mask(a[1]) == mask(b[1]), "a value of SCONE_ROW_WEIGHTS that this process did not write is not read", f"exits {a[0]}, {b[0]}   expected the same output", b[1])
+    # (nor does it hide the value that the run writes for the one that follows it, which would then have weights and be followed in its turn)
+    half_line = os.path.join(OUT, "weights_half_line.cone")
+    a = start(half_line)
+    for value in ("off", "", "1:e"):
+        try:
+            b = start(half_line, env={"SCONE_ROW_WEIGHTS": value}, timeout=120)
+        except subprocess.TimeoutExpired:
+            b = (None, "", "no end within 120 seconds")
+        case(a[0] == b[0] == 1 and mask(a[1]) == mask(b[1]) and count_reports(b[1]) == 2, f"SCONE_ROW_WEIGHTS='{value}' in the environment of a run that fails: one run follows it",
+             f"exits {a[0]}, {b[0]}; {count_reports(b[1])} reports   expected 1, 1 and two", b[1] + b[2])
+    # (a file on standard input: /dev/stdin is that file from its beginning on Linux, and from where the first run left it on macOS)
+    face, objectives = os.path.join(OUT, "weights_face.cone"), write("weights_face_objectives.txt", CONE_LIST + "a: 0 1 -1\n")
+    a = start(face, ["--objectives", objectives])
+    with open(objectives) as f:
+        b = start(face, ["--objectives", "/dev/stdin"], stdin=f)
+    # (not the whole report: with this list the exact products have another limit on macOS, which the report says; docs/LIMITS.md)
+    bounds = [re.findall(r"(?:bound: b\.y|upper bound on the optimum)\s+=\s+\S+", v[1]) for v in (a, b)]
+    ok = a[0] == b[0] == 0 and bounds[0] == bounds[1] and len(bounds[0]) >= 2 and count_reports(a[1]) == count_reports(b[1]) == 2
+    case(ok, "a list of objectives redirected from a file: the run that follows reads it again", f"exits {a[0]}, {b[0]}; {count_reports(b[1])} reports; {bounds}   expected 0, 0, two reports, and the bounds of the list named by its path", b[1] + b[2])
+
+    # ---- the other routes behind weighted rows ----
+    for name, text, want, texts in (
+            ("exact products kept beyond their first limit, a slab 1e-20 wide", head2 + "1 1\nD 1 0 0 1 0 0 1\nL 0 1 -1\nL 1e-20 -1 1\n", S2, ["exact products kept beyond their first limit"]),
+            ("Gram-Schmidt, a rectangle 1e50 long", head2 + "1 0\nL 1 -1 0\nL 1 1 0\nL 1e50 0 -1\nL 1e50 0 1\n", 1.0, [])):
+        code, out, err = start(write("weights_route_%s.cone" % re.sub(r"\W+", "_", name), text))
+        ok = solved(code, out, want) and all(t in out for t in texts)
+        case(ok, name, f"exit {code}; {steps(out)}   expected {want:.14g} and {texts}", out + err)
+
+    # ---- a solution far from the start: the file of the group "larger starts", where it is there ----
+    far_file = os.environ.get("SCONE_TEST_FAR_SOLUTION") or os.path.join(LARGER_STARTS, "far_solution.cone")
+    for name, path in (("the cone file", far_file), ("the same as a matrix file", os.path.join(OUT, "larger_starts_far_solution.json"))):
+        if not (os.path.isfile(far_file) and os.path.isfile(path)):
+            continue
+        code, out, err = start(path)
+        b = [re.search(re.escape(w) + r"\s+=\s+(\S+)", out) for w in ("bound: b.y", "upper bound on the optimum")]
+        ok = (code == 0 and count_reports(out) == 1 and WEIGHTS_LINE.search(out) is not None and all(b) and "certified at high precision" in out
+              and Decimal(b[0].group(1)) <= LARGER_STARTS_OPTIMUM[1] and Decimal(b[1].group(1)) >= LARGER_STARTS_OPTIMUM[0])
+        case(ok, "a solution far from the start, " + name, f"exit {code}; {steps(out)}; weights {WEIGHTS_LINE.search(out).groups() if WEIGHTS_LINE.search(out) else 'none'}   expected the certificate in one attempt", out + err)
+
+    # ---- threads, and several objectives ----
+    path = os.path.join(OUT, "weights_many_rows_and_one_more_variable_at_1e35.cone")
+    d = [place("threads_%d" % i) for i in range(2)]
+    a, b = start(path, ["--out", d[0]], threads="1"), start(path, ["--out", d[1]], threads="4")
+    same = a[0] == b[0] == 0 and read_file(os.path.join(d[0], "y.txt")) == read_file(os.path.join(d[1], "y.txt"))
+    case(same, "one thread and four: the same y.txt", f"exits {a[0]}, {b[0]}; y.txt {'the same' if same else 'NOT the same'}", a[1] + b[1])
+    code, out, err = start(far, ["--objectives", write("weights_objectives.txt", CONE_LIST + "a: 0 1 0\nb: 0 0 1\nc: 0 -1 0\n")])
+    got = [float(v) for v in re.findall(r"bound: b\.y\s+=\s+(\S+)", out)]
+    ok = code == 0 and len(got) == 3 and all(abs(u - v) <= 1e-10 for u, v in zip(got, (s3, 0.5, s3))) and WEIGHTS_LINE.search(out) is not None and count_reports(out) == 1
+    case(ok, "three objectives in one run", f"exit {code}; {got}   expected 0 and sqrt(0.75), 1/2, sqrt(0.75)", out + err)
+    return failed, total
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     failed = total = 0
@@ -6555,7 +6837,8 @@ def main():
 
     for name, data, want_code, want_text in REFUSED:
         path = write("refused_" + name + ".cone", data)
-        code, out = run([SCONE, "--cone", path, "--quiet", "--threads", "2"] + TEST_ARGS)
+        # (with the weights of the rows the last of these files is solved: the group "weights")
+        code, out = run([SCONE, "--cone", path, "--quiet", "--threads", "2"] + TEST_ARGS + (WEIGHTS_OFF if name == "scales_too_far_apart" else []))
         failed += report(code == want_code and want_text in out, name, f"exit {code}   expected {want_code} and '{want_text}'", out)
         total += 1
     for name, opts, want_code, want_text in (("one_row_at_1e50", [], 0, "result: optimal to the requested tolerance, certified at high precision"),
@@ -6616,10 +6899,12 @@ def main():
 
     failed, total = map(sum, zip((failed, total), version_3_alone(py)))
     failed, total = map(sum, zip((failed, total), paper_appendix()))
-    failed, total = [a + b for a, b in zip((failed, total), route_and_scales())]
+    with without_weights():
+        failed, total = [a + b for a, b in zip((failed, total), route_and_scales())]
     failed, total = [a + b for a, b in zip((failed, total), signs_commandline_advice())]
     failed, total = map(sum, zip((failed, total), opposite_records(py)))
-    failed_r, total_r = routes()
+    with without_weights():
+        failed_r, total_r = routes()
     failed += failed_r
     total += total_r
     failed, total = map(sum, zip((failed, total), reader_and_final_check(py)))
@@ -6629,15 +6914,20 @@ def main():
     failed, total = map(sum, zip((failed, total), certificate_verdicts()))
     failed, total = map(sum, zip((failed, total), numbers_of_the_file()))
     failed, total = map(sum, zip((failed, total), sdpb_folder()))
-    failed, total = map(sum, zip((failed, total), fast_qr_route()))
+    with without_weights():
+        failed, total = map(sum, zip((failed, total), fast_qr_route()))
     failed, total = map(sum, zip((failed, total), command_line(py)))
     failed, total = map(sum, zip((failed, total), bounds_at_the_border()))
     failed, total = map(sum, zip((failed, total), second_attempt()))
-    failed, total = map(sum, zip((failed, total), larger_starts()))
-    failed, total = map(sum, zip((failed, total), larger_starts_same_run()))
+    with without_weights():
+        failed, total = map(sum, zip((failed, total), larger_starts()))
+    with without_weights():
+        failed, total = map(sum, zip((failed, total), larger_starts_same_run()))
     failed, total = map(sum, zip((failed, total), several_threads()))
-    failed, total = map(sum, zip((failed, total), kept_beyond()))
+    with without_weights():
+        failed, total = map(sum, zip((failed, total), kept_beyond()))
     failed, total = map(sum, zip((failed, total), metric_all()))
+    failed, total = map(sum, zip((failed, total), weights_of_the_rows()))
 
     # The last case: every cone text that the suite wrote has the line 1 of version 3, but for the cases of line 1
     # (CONE_TEXTS_AS_WRITTEN).  A text left on version 1 or 2 would otherwise be refused at line 1, and a case that
@@ -7321,7 +7611,7 @@ def sdpb_folder():
     text = '{"objective": ["0", "1", "1"], "normalization": ["1", "0", "0"], "PositiveMatrixWithPrefactorArray": [%s]}\n' % ", ".join(
         [cell("1e155", "-1e155", "0"), cell("1e155", "0", "-1e155"), cell("3e155", "1e155", "0"), cell("3e155", "0", "1e155")])
     out_dir = os.path.join(work, "common_scale")
-    code, out = pmp(write("sdpb_out_common_scale.json", text), ["--gap", "1e-15", "--outDir", out_dir, "--writeSolution", "x,y"])
+    code, out = pmp(write("sdpb_out_common_scale.json", text), WEIGHTS_OFF + ["--gap", "1e-15", "--outDir", out_dir, "--writeSolution", "x,y"])
     xs = [Fraction(sdpb_table(os.path.join(out_dir, "x_%d.txt" % j))[2][0]) for j in range(4)] if code == 0 and os.path.isdir(out_dir) else []
     unit = Fraction(1, 10 ** 155)
     ok = (code == 0 and "a scale common to all constraints is removed" in out and len(xs) == 4 and all(abs(v - unit) <= SDPB_CLOSE * unit for v in xs[:2])

@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.3.0 (2026-12-24)
+
+What this version changes against version 0.2.0:
+
+- **A better start for files whose rows differ much in size.** Before it follows the path
+  to the optimum, scone centres: it goes from a first point, at which every constraint
+  has a slack of one, to a point well inside all of them. A row whose numbers are all
+  tiny, such as the unitarity condition of a high spin near threshold, has there a slack
+  many orders of magnitude below one, and the centring spent its iterations on that
+  distance; on large files it could end without arriving. Now each row has a weight of
+  its own in the change of variables, a power of two near the inverse of its natural
+  size, which scone reads from the numbers of the file (`docs/HOW_IT_WORKS.md`, section
+  2, "A weight for each row"). On `examples/03_two_particles_2d` the centring takes 4
+  iterations in the place of 17, and on `examples/04_two_particles_2d_sdpb` 3 in the
+  place of 15; on files with many spins the gain is larger. The problem, the slacks, the
+  multipliers and the certificate are those of the file, as before.
+- **The option `--row-weights`.** `on` is the default. `off` repeats the runs of version
+  0.2.0. A file in which no weight would be further than 2^12 from one has none, and
+  its run is that of 0.2.0 in any case.
+- **A second run behind the weights.** A run with weights that ends without a
+  certificate within the gap asked, or stops in its change of variables, is followed by
+  the same command line without them, and a NOTE stands between the two reports. The
+  result is the last report, with its exit status and its files. So the standard output
+  can now hold one report more than before, up to three on a native file and four on a
+  matrix file; and on a file that has no certificate the run takes longer, often twice
+  as long
+  (`docs/LIMITS.md`, "Scales"; `docs/OUTPUT.md`).
+- **Constraints written at very different scales are solved.** Files that 0.2.0 refused
+  with the words "Write the constraints in comparable units", or on which it ended
+  without a certificate, because one constraint was written at 1e154 times the scale of
+  the others or beyond, are now certified in as many iterations as in comparable units.
+- **sigma of the certificate.** In many runs with weights the number sigma of the report
+  comes from a factorisation in the arithmetic of the iteration, as it did under
+  `--metric unitarity`, and not from the orthonormal rows of the change of variables.
+  The report says which. The second of the three allowances of `docs/CERTIFICATE.md`
+  then applies to it.
+- The format of the input, the other options and their defaults, the output files and
+  the meanings of the exit statuses are those of 0.2.0.
+
 ## 0.2.0 (2026-12-12)
 
 What this version changes against version 0.1.1:

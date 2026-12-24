@@ -104,9 +104,9 @@ equal diagonal quarters and an antisymmetric lower left quarter B, number by num
   a list of the one kind given with a problem file of the other kind, at its line 1, with
   exit status 1. `--objectives IN OUT` converts IN.
 - **A row far from the others.** For the largest y1 + y2 on the unit disc with the row
-  2.5e155 - 1e155 y1 >= 0, scone certifies sqrt 2 from the matrix file and refuses the
-  converted file ("... in comparable units"); with `--metric unitarity` it certifies sqrt 2
-  from the converted file too.
+  2.5e155 - 1e155 y1 >= 0, scone certifies sqrt 2 from both files. Without the weights of
+  the rows (`--row-weights off`) it refuses the converted file ("... in comparable units")
+  and certifies the matrix file; with `--metric unitarity` it certifies both.
 - **Both inputs.** Of the nineteen small matrix files of the package, twelve are certified
   from both with intervals that agree; one is certified, and one is proved infeasible,
   from the converted file only; five are solved from neither at the default precision:

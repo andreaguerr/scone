@@ -2865,6 +2865,7 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
 
   // rows that define the metric come first: those of the norm-bounded blocks, or all rows
   P.nblk_metric = metric_all ? P.nblk : nbound;
+  P.nblk_two_sided = nbound;
   P.m_metric = metric_all ? P.m : mbound;
   // native_diam: two feasible points are at most this far apart in the metric of the norm-bounded blocks, a rigorous term
   // of the gap.  A disc enters by s.y / eta, its share 2, not 2 eta; P.Ginv maps the metric rows back.  metric_all: no division.
@@ -2912,6 +2913,7 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
     for (int a = 0; a < r; ++a)
       for (int b2 = 0; b2 < r; ++b2) P.Ginv.push_back(a != b2 ? Mp(0) : metric_all ? Mp(1) : eta[j]);
   }
+  if (metric_all) pmp::weigh_rows(P);
   if (verbose) {
     fprintf(stderr, "  read %ld blocks:", nblk);
     const char* names[] = {"U unitarity", "D discs", "L linear", "Q cones", "P symmetric", "H Hermitian", "C coupled"};

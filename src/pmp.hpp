@@ -166,6 +166,16 @@ struct HiProblem {
   // widened: metric_over_all_rows() widened the inner product of a matrix file to all rows; the blocks that its reader
   // took for bounding are the first nblk_bounding, with m_bounding rows.
   bool widened = false;
+  // weighted: weigh_rows() gave the rows weights of their own in the inner product (which then has no radius), from
+  // 2^-weight_lo to 2^-weight_hi.  nblk_framed: the first blocks of a matrix file, whose rows are in the frame in which
+  // their block bounds the unknowns.
+  bool weighted = false;
+  long nblk_framed = 0;
+  long nblk_two_sided = 0;    // the first blocks, which bound the size of what they hold (discs, unitarity, frames): the others are only positive
+  bool unframed = false;      // no block of the file bounds the unknowns: the unit maps in Ginv are those of weigh_rows()
+  long weight_lo = 0, weight_hi = 0;
+  std::vector<char> raised;   // per row, 1: it entered at a size below that of the constants of its block, or its block has none
+  long lone_rows = 0;         // set by precondition(): raised rows that carry more than LONE_ROW of a direction alone
   long nblk_bounding = 0, m_bounding = 0;
   // Two feasible points are at most `radius` apart in the solver's variables: 2 sqrt(sum d^2) over the bounding blocks,
   // each PSD with trace d in its metric frame.  Only for an inner product over bounding rows alone; 0 if unknown.
@@ -208,6 +218,9 @@ struct HiProblem {
   // carries 4^odd).
   struct Frame {
     bool ok = false;           // frame 0 exists and sig2 is established
+    // sig2 is small only because of the weights of the rows (weigh_rows): the floor under the rows as the solver holds
+    // them (Ipm::rows_floor) is taken in its place where it can be established
+    bool weak = false;
     Mp sig2;                   // sigma^2 >= sig2 > 0
     std::vector<Mp> scale;     // per block, its d numbers scale_j (block j at off[j])
     std::vector<long> off;
@@ -996,6 +1009,7 @@ inline void read_blocks(const std::string& path, HiProblem& P, long tolbits, boo
   for (size_t i = 0; i < kept.size(); ++i)
     if (kept[i].bounding) order.push_back((long)i);
   P.nblk_metric = (long)order.size();
+  P.nblk_framed = P.nblk_two_sided = P.nblk_metric;
   for (size_t i = 0; i < kept.size(); ++i)
     if (!kept[i].bounding) order.push_back((long)i);
   for (long oi = 0; oi < (long)order.size(); ++oi) {
@@ -1055,6 +1069,215 @@ inline void metric_over_all_rows(HiProblem& P) {
   }
   P.nblk_metric = P.nblk;
   P.m_metric = P.m;
+}
+
+// ---- weights of the rows --------------------------------------------------------------------------------------------
+// The start of the centring gives every block a slack of one in the units that the inner product over all rows sets.  A row
+// whose numbers are all tiny (a high spin near threshold) has at the centre a slack far below one: without weights the
+// centring spends its iterations on that distance.
+//
+// Every row enters the inner product divided by 2^e, about its natural size min(T, WEIGHT_K |row|); in a block without
+// constants, WEIGHT_K |row|.
+//
+// |row| is its norm with every unknown in a unit of its own, about the largest value that the unknown takes in the feasible
+// set: the largest that it can take alone before a block is violated.  A block that bounds what it holds (a disc) limits an
+// unknown on both sides; a diagonal entry of any other block, which is only positive, limits it on one side, and the unit is
+// the larger of the two limits: y >= -1e-20 next to |y| <= 1 leaves the unit at one.
+//
+// T is the size of the block: its largest constant (1 for a block in the frame in which it bounds the unknowns), and where
+// the block is only positive the size of its diagonal in these units, if that is larger.
+//
+// Ginv gives 2^e back, exactly.  Neither the units of the unknowns nor a common factor of a block matters.  Where every
+// weight lies within 2^+-WEIGHT_BAND nothing is changed: the problem runs as without weights, bit for bit.
+//
+// A size by itself is no proof that the constant of a small row does not matter: precondition() counts the rows for which it
+// does (lone_rows), and the driver then reads the file again without weights.
+constexpr long WEIGHT_K = 1000, WEIGHT_BAND = 12;
+constexpr double LONE_ROW = 0.9;
+inline bool rows_weighted = false;   // set by the driver, for the inner product over all rows
+inline void weigh_rows(HiProblem& P) {
+  if (!rows_weighted) return;
+  const long nblk = P.nblk, m = P.m;
+  const int n = P.n;
+  if (P.nblk_metric != 0 && P.nblk_metric != nblk) return;   // (an inner product over the bounding rows alone)
+  // The entries of the blocks that are only positive as sums over their rows: entry a of block j is the sum of
+  // factor * row over terms[first[P.offS[j] + a]], ..., terms[first[P.offS[j] + a + 1] - 1].
+  struct Term { long row; const Mp* factor; };
+  std::vector<Term> terms;
+  std::vector<long> first(P.ptot + 1, 0), block_of(m);
+  std::vector<char> diagonal(P.ptot, 0);
+  std::vector<Mp> constant(nblk), size(nblk), unit(n);
+  for (long j = 0; j < nblk; ++j) {
+    const int r = P.r[j], p = pdim(P.d[j]);
+    for (int q = 0; q < r; ++q) block_of[P.offR[j] + q] = j;
+    for (int i = 0; i < P.d[j]; ++i) diagonal[P.offS[j] + pk(i, i)] = 1;
+    for (int a = 0; a < p; ++a) {
+      const Mp v = abs(P.c[P.offS[j] + a]);
+      if (v > constant[j]) constant[j] = v;
+      first[P.offS[j] + a] = (long)terms.size();
+      if (j >= P.nblk_two_sided)
+        for (int q = 0; q < r; ++q)
+          if (const Mp& b = P.B[P.offB[j] + (size_t)a * r + q]; !mpfr_zero_p(b.v)) terms.push_back({P.offR[j] + q, &b});
+    }
+    if (j < P.nblk_framed) constant[j] = Mp(1);
+    size[j] = constant[j];
+  }
+  first[P.ptot] = (long)terms.size();
+  // v = the coefficient of unknown k in entry e of a block that is only positive; false: it is zero.  Where the file has a
+  // zero and the rows of the block were combined, the sum leaves a rounding, which would pass for a very weak limit on the
+  // unknown: it is taken for zero.
+  struct Room { Mp v, part, most; };
+  auto entry = [&](long e, int k, Room& w) {
+    mpfr_set_zero(w.v.v, 1);
+    mpfr_set_zero(w.most.v, 1);
+    for (long t = first[e]; t < first[e + 1]; ++t) {
+      const Mp& q = P.Q[(size_t)k * m + terms[t].row];
+      if (mpfr_zero_p(q.v)) continue;
+      mpfr_mul(w.part.v, terms[t].factor->v, q.v, MPFR_RNDN);
+      mpfr_add(w.v.v, w.v.v, w.part.v, MPFR_RNDN);
+      if (mpfr_cmpabs(w.part.v, w.most.v) > 0) mpfr_set(w.most.v, w.part.v, MPFR_RNDN);
+    }
+    if (mpfr_zero_p(w.v.v)) return false;
+    mpfr_mul_2si(w.most.v, w.most.v, -(long)Mp::prec / 2, MPFR_RNDN);
+    return mpfr_cmpabs(w.v.v, w.most.v) > 0;
+  };
+  // (the rows and the entries of the blocks that bound come first)
+  const long m2 = P.nblk_two_sided < nblk ? P.offR[P.nblk_two_sided] : m;
+  const long e2 = P.nblk_two_sided < nblk ? P.offS[P.nblk_two_sided] : P.ptot;
+  std::vector<long> entry_block(P.ptot);
+  for (long j = 0; j < nblk; ++j) for (int a = 0; a < pdim(P.d[j]); ++a) entry_block[P.offS[j] + a] = j;
+  std::vector<char> known(n, 0), now(n, 0);
+  // 1 / unit of an unknown, from its limits on the two sides.  First the limits by the blocks with constants, on the rows of
+  // the blocks that bound and on the diagonals of the others; then, pass after pass, those by blocks that hold an unknown
+  // whose unit is known.  An unknown that a pass leaves has no entry in any block that had a size: the next pass looks only at
+  // the blocks that got theirs since (fresh), and every block is looked at once.
+  std::vector<Mp> square(P.ptot);   // per diagonal entry: the sum over the unknowns with a unit of (coefficient * unit)^2
+  std::vector<long> fresh;
+  int left = n;
+  for (int pass = 0; left > 0; ++pass) {
+    int found = 0;
+    std::fill(now.begin(), now.end(), 0);
+#pragma omp parallel for schedule(dynamic, 1) reduction(+ : found)
+    for (int k = 0; k < n; ++k) {
+      if (known[k]) continue;
+      Room w;
+      Mp side[2];
+      bool shut[2] = {false, false};
+      auto limit = [&](const Mp& v, long j, bool both) {
+        const Mp a = abs(v);
+        const int s = mpfr_sgn(v.v) < 0;
+        for (int z = 0; z < 2; ++z) if ((both || z == s) && a > side[z] * size[j]) side[z] = a / size[j];
+      };
+      if (pass == 0) {
+        for (long i = 0; i < m2; ++i) {
+          const Mp& v = P.Q[(size_t)k * m + i];
+          if (!mpfr_zero_p(v.v) && size[block_of[i]] > Mp(0)) limit(v, block_of[i], true);
+        }
+        for (long e = e2; e < P.ptot; ++e) {
+          if (!diagonal[e] || !entry(e, k, w)) continue;
+          // (a diagonal entry without a constant, y >= 0, shuts its side: the unit is then the limit on the other side)
+          if (mpfr_zero_p(P.c[e].v)) shut[mpfr_sgn(w.v.v) < 0] = true;
+          else if (size[entry_block[e]] > Mp(0)) limit(w.v, entry_block[e], false);
+        }
+      } else {
+        for (const long j : fresh)
+          for (long e = P.offS[j]; e < P.offS[j] + pdim(P.d[j]); ++e)
+            if (entry(e, k, w)) limit(w.v, j, true);
+      }
+      Mp top;
+      if (shut[0] != shut[1] && !mpfr_zero_p(side[shut[0] ? 1 : 0].v)) top = side[shut[0] ? 1 : 0];
+      else top = mpfr_zero_p(side[0].v) ? side[1] : mpfr_zero_p(side[1].v) ? side[0] : side[0] < side[1] ? side[0] : side[1];
+      if (top > Mp(0)) { unit[k] = Mp(1) / top; now[k] = 1; ++found; }
+    }
+    if (!found && pass > 0) {   // no constant reaches these unknowns by any chain of blocks: their largest number becomes one
+#pragma omp parallel for schedule(dynamic, 1)
+      for (int k = 0; k < n; ++k) {
+        if (known[k]) continue;
+        Mp top(0);
+        for (long i = 0; i < m; ++i) { Mp a = abs(P.Q[(size_t)k * m + i]); if (a > top) top = a; }
+        unit[k] = top > Mp(0) ? Mp(1) / top : Mp(1);
+        now[k] = 1;
+      }
+      found = left;
+    }
+    for (int k = 0; k < n; ++k) if (now[k]) known[k] = 1;
+    left -= found;
+    std::vector<char> grown(nblk, 0);
+#pragma omp parallel for schedule(dynamic, 16)
+    for (long j = P.nblk_two_sided; j < nblk; ++j) {
+      Room w;
+      const bool had = size[j] > Mp(0);
+      for (int i = 0; i < P.d[j]; ++i) {
+        const long e = P.offS[j] + pk(i, i);
+        for (int k = 0; k < n; ++k) {
+          if (!now[k] || !entry(e, k, w)) continue;
+          const Mp a = w.v * unit[k];
+          square[e] += a * a;
+        }
+        const Mp nn = sqrt(square[e]);
+        if (nn > size[j]) size[j] = nn;
+      }
+      grown[j] = size[j] > Mp(0) && (!had || pass == 0);
+    }
+    fresh.clear();
+    for (long j = P.nblk_two_sided; j < nblk; ++j) if (grown[j]) fresh.push_back(j);
+  }
+  std::vector<long> ex(m, 0);
+  std::vector<char> raised(m, 0);
+  long lo = LONG_MAX, hi = LONG_MIN;
+#pragma omp parallel for schedule(dynamic, 16) reduction(min : lo) reduction(max : hi)
+  for (long i = 0; i < m; ++i) {
+    Mp nn(0);
+    for (int k = 0; k < n; ++k) {
+      if (mpfr_zero_p(P.Q[(size_t)k * m + i].v)) continue;
+      Mp a = P.Q[(size_t)k * m + i] * unit[k];
+      nn += a * a;
+    }
+    if (!(nn > Mp(0))) continue;
+    const long j = block_of[i];
+    Mp s = sqrt(nn) * Mp((double)WEIGHT_K);
+    if (!mpfr_zero_p(constant[j].v) && s > size[j]) s = size[j];
+    raised[i] = mpfr_zero_p(constant[j].v) || s < constant[j];
+    ex[i] = (long)mpfr_get_exp(s.v) - 1;   // (2^e <= s < 2^(e+1): a block with constants of one keeps its rows as they are)
+    lo = std::min(lo, ex[i]);
+    hi = std::max(hi, ex[i]);
+  }
+  if (lo > hi || (lo >= -WEIGHT_BAND && hi <= WEIGHT_BAND)) return;
+  if (P.nblk_metric == 0) {   // (all rows, without maps: the unit matrices)
+    P.offG.clear();
+    P.Ginv.clear();
+    for (long j = 0; j < nblk; ++j) {
+      P.offG.push_back((long)P.Ginv.size());
+      const int r = P.r[j];
+      for (int a = 0; a < r; ++a)
+        for (int b2 = 0; b2 < r; ++b2) P.Ginv.push_back(a != b2 ? Mp(0) : Mp(1));
+    }
+    P.nblk_metric = nblk;
+    P.m_metric = m;
+    P.unframed = true;
+  }
+  P.weighted = true;
+  P.weight_lo = lo;
+  P.weight_hi = hi;
+  P.raised.swap(raised);
+#pragma omp parallel for schedule(dynamic, 16)
+  for (long i = 0; i < m; ++i) {
+    const long j = block_of[i], e = ex[i];
+    const int r = P.r[j], q = (int)(i - P.offR[j]);
+    if (e == 0) continue;
+    for (int k = 0; k < n; ++k) {
+      Mp& v = P.Q[(size_t)k * m + i];
+      mpfr_mul_2si(v.v, v.v, -e, MPFR_RNDN);
+      if (!P.err_row.empty()) {
+        int32_t& er = P.err_row[(size_t)k * m + i];
+        er = err_exp(err_mag(er) * mag_2exp(-e));
+      }
+    }
+    for (int a = 0; a < r; ++a) {   // column q of the map back
+      Mp& g = P.Ginv[P.offG[j] + (size_t)a * r + q];
+      mpfr_mul_2si(g.v, g.v, e, MPFR_RNDN);
+    }
+  }
 }
 
 // The change of variables as the rest of the program sees it: each map is a product with Rp or Tp, or a triangular
@@ -1759,8 +1982,8 @@ inline Preconditioned precondition(HiProblem& P, bool verbose, const OrthoChoice
             P.ortho.fast ? "T" : "Rp", hash_values(P.ortho.fast ? P.Tp : P.Rp), hash_values(P.Q));
   const double t_basis = omp_get_wtime();
   P.radius = 0;
-  // (not where the inner product of a matrix file was widened to all rows: HiProblem::radius)
-  if (P.nblk_metric > 0 && P.n_null_dirs == 0 && !P.widened) {
+  // (not where the inner product of a matrix file was widened to all rows, nor where its rows have weights: HiProblem::radius)
+  if (P.nblk_metric > 0 && P.n_null_dirs == 0 && !P.widened && !P.weighted) {
     double sd = 0;
     for (long j = 0; j < P.nblk_metric; ++j) sd += (double)P.d[j] * P.d[j];
     P.radius = 2.0 * std::sqrt(sd);
@@ -2017,6 +2240,22 @@ inline Preconditioned precondition(HiProblem& P, bool verbose, const OrthoChoice
     // neglected.
     const double dev = (double)n * (std::ldexp(1.0, -ortho_modular::ORTH_BITS) + 2.0 * (double)m * 0x1p-53);
     for (double* rad : {&P.radius, &P.native_diam}) *rad = dev < 0.25 ? *rad * (1.0 + dev) : 0.0;
+  }
+  P.lone_rows = 0;
+  if (P.weighted) {   // |row of Q|^2 is the part of a direction that the row carries: at most 1
+    long alone = 0;
+    double most = 0;
+#pragma omp parallel for schedule(static) reduction(+ : alone) reduction(max : most)
+    for (long i = 0; i < m; ++i) {
+      if (!P.raised[i]) continue;
+      double part = 0;
+      for (int k = 0; k < n; ++k) { const double q = mpfr_get_d(P.Q[(size_t)k * m + i].v, MPFR_RNDN); part += q * q; }
+      alone += part > LONE_ROW;
+      most = std::max(most, part);
+    }
+    P.lone_rows = alone;
+    if (debug) fprintf(stderr, "  [debug] weights of the rows: 2^%ld to 2^%ld; raised rows that carry more than %g of a direction alone: %ld (the most: %.9f)\n",
+                       -P.weight_hi, -P.weight_lo, LONE_ROW, alone, most);
   }
   // The blocks of the metric: metric rows -> the block's own rows, through Ginv (the unit matrix for one that does not
   // bound).
@@ -2365,6 +2604,8 @@ inline Preconditioned precondition(HiProblem& P, bool verbose, const OrthoChoice
       P.frame.wmin = mpfr_get_d(wmin_frame.v, MPFR_RNDD);
       P.frame.ok = mpfr_number_p(P.frame.sig2.v) && P.frame.sig2 > Mp(0);
       if (!P.frame.ok) P.frame.why = "the floor under the rows of the change of variables is not a positive number";
+      // (a row whose weight is far above one stands in frame 0 at its small size, and sigma with it)
+      P.frame.weak = P.frame.ok && P.weighted && mpfr_cmp_d(P.frame.sig2.v, 0x1p-12) < 0;
     }
     if (!P.frame.ok)   // (no frame 0: the multipliers are taken as the solver holds them, and sigma comes from Ipm::rows_floor)
       for (Mp& v : P.frame.scale) v = Mp(1);

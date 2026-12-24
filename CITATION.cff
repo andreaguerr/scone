@@ -6,8 +6,8 @@ type: software
 authors:
   - family-names: "Guerrieri"
     given-names: "Andrea"
-version: "0.2.0"
-date-released: "2026-12-12"
+version: "0.3.0"
+date-released: "2026-12-24"
 license: MIT
 keywords:
   - "S-matrix bootstrap"
@@ -15,10 +15,14 @@ keywords:
   - "interior-point method"
   - "arbitrary precision"
 preferred-citation:
-  type: unpublished
+  type: article
   title: "scone: a cone solver for the S-matrix bootstrap"
   authors:
     - family-names: "Guerrieri"
       given-names: "Andrea"
   year: 2026
-  notes: "To appear."
+  url: "https://arxiv.org/abs/2612.18881"
+  identifiers:
+    - type: other
+      value: "arXiv:2612.18881"
+      description: "The arXiv number of the paper"

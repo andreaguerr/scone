@@ -1,4 +1,4 @@
-scone 0.2.0: problem.cone
+scone 0.3.0: problem.cone
   threads 2; --prec 768 bits: the precision of the data and of the final checks (and of Gram-Schmidt, if it computes the change of variables)
   native cone problem; metric from all constraint rows, in the units of the file
   variables 2; blocks 2 (1x1: 1, 2x2: 1, larger: 0); constraint rows 3

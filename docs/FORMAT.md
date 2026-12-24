@@ -86,7 +86,7 @@ from 1 to 64: a `P` record states a real matrix of at most 64 x 64, an `H` or a 
 a complex matrix of at most 64 x 64, which the solver holds as a real matrix of twice the
 size, at most 128 x 128.
 
-The paper (to appear) lists the same records in its Appendix A, with the letters alpha for
+The paper (arXiv:2612.18881) lists the same records in its Appendix A, with the letters alpha for
 y, f for g, eta for r, tau for t and c for c_0.
 
 ## A complete small file
@@ -376,7 +376,7 @@ digits of the file are few. Three consequences.
   are not enough for such a basis. Compute the rows in the precision in which the
   ansatz has to be evaluated, and write all the digits: more digits cost nothing but
   the size of the file. Where the basis cancels little, the same rule holds with a
-  small depth: on `examples/03_two_particles_2d`, whose depth is 2^6 (1e2), rounding
+  small depth: on `examples/03_two_particles_2d`, whose depth is 2^7 (1e2), rounding
   every number to 8 digits moves the bound from 4.8391907 to 4.8391858, in the sixth
   digit, and rounding to 16 digits moves it by less than the gap of 1e-12.
 - **Two rows that are opposite only to the digits that were printed are not a pair.**
@@ -449,9 +449,11 @@ solved as well.
   exactly).
 - A factor common to the whole file does no harm: a file written throughout at 1e155 or
   at 1e-300 is solved like the same file at scale one.
-- What is not handled is a direction that only a constraint written at a scale far from
-  that of the others can see. Beyond a factor of about 1e150 the run stops and names the
-  record. See `docs/LIMITS.md`, "Scales".
+- A constraint written at a scale far from that of the others is handled too: each row
+  gets a weight of its own in the change of variables. Without the weights
+  (`--row-weights off`), and where only such a constraint sees some direction, the run
+  stops beyond a factor of about 1e150 and names the record. See `docs/LIMITS.md`,
+  "Scales".
 
 ## SDPB matrix files (`--pmp`)
 
@@ -567,7 +569,7 @@ Matrix files are a path for comparison and for existing pipelines. The native fo
 states more (equalities, discs with their two rows, coupled channels), lets the reader
 decide more exactly, and takes the faster of the two ways to compute the change of
 variables in more cases: a matrix file with blocks of both kinds takes it, under the
-default, only where the scales of the file lie within 2^40 of each other, and a native
+default, only where the scales of its rows, with their weights, lie within 2^40 of each other, and a native
 file can keep it beyond, up to a limit that its run measures (`docs/HOW_IT_WORKS.md`,
 section 2; `docs/SDPB.md`, "Speed"). `docs/SDPB.md`, "From a matrix file to the native
 format", has the rules to go from one to the other.

@@ -74,9 +74,9 @@ error and ends with exit status 2.
 Print the name and the version of the program and end with exit status 0:
 
     build/scone --version
-    scone 0.2.0
+    scone 0.3.0
 
-The first line of every report names the version too (`scone 0.2.0:
+The first line of every report names the version too (`scone 0.3.0:
 problem.cone`), so that a report says which program wrote it. The version is the one
 line of the file `VERSION`, which the Makefile hands to the compiler.
 
@@ -334,7 +334,7 @@ How the one-time change of variables is computed (`docs/HOW_IT_WORKS.md`, sectio
 is over all rows (`--metric all`), and the run stops if it cannot be used or cannot
 certify its result. `gs`: by modified Gram-Schmidt at `--prec` bits, the slower way.
 `auto`, the default: `fast` where it applies, `--gap` is not below 3e-67 and the
-constraints of the file are written at scales within 2^40 of each other, or within the
+constraints, with the weights of their rows (`--row-weights`), have scales within 2^40 of each other, or within the
 larger limit that the run measures on its result (`docs/HOW_IT_WORKS.md`, section 2);
 `gs` otherwise, and whenever `fast` cannot certify its result. `auto` keeps the
 exact products beyond 2^40 only up to the limit that the run measures, and a run that
@@ -357,13 +357,32 @@ native file and the blocks of a matrix file that its reader takes for bounding. 
 how version 0.1.0 read every matrix file, and with `--metric unitarity` this version
 reads a matrix file as 0.1.0 did, bit for bit. Where `unitarity` leaves rows out, the
 change of variables is computed by Gram-Schmidt. A matrix file in which the reader
-takes no block for bounding, or every block, is read in the same way with either value.
+takes no block for bounding, or every block, is read in the same way with either value,
+but for the weights of the rows (`--row-weights`, below), which only `all` has.
 Under the default, a run on a matrix file with blocks of both kinds that does not end
 with a certificate is made again as the same command line runs with `--metric
 unitarity` (`docs/SDPB.md`, "A second attempt on a matrix file").
 
     build/scone --cone examples/01_toy/problem.cone --metric unitarity
     build/scone --pmp examples/02_toy_sdpb/problem.json --metric unitarity
+
+**`--row-weights WHICH`**
+Whether each constraint row has a weight of its own in that inner product, for both kinds
+of file (`docs/HOW_IT_WORKS.md`, section 2, "A weight for each row"). `on`, the default:
+under `--metric all` each row enters it divided by a power of two near its natural size,
+which scone reads from the numbers of the file, so that rows whose numbers are all tiny,
+or all huge, do not slow the centring down. The problem and its certificate are the same.
+Where every weight would lie within 2^12 of one, none is used. A run with weights that
+ends without a certificate within the gap asked, or stops in its change of variables, is
+made again as with `off`, and a NOTE stands between the two reports. `off`: every row as it is written, or,
+for a block of a matrix file that is taken for bounding, in the frame in which it bounds
+the unknowns, as in the versions before 0.3.0. With `off` this version repeats the runs
+of version 0.2.0. `on` has no effect under `--metric unitarity` and `--gap-rule
+distance`, with `--eval-y` and `--dump-rows`, and where a run without weights could not
+follow (`--objectives` through a pipe); if the option is named there, a NOTE at the head
+of the report says why.
+
+    build/scone --cone examples/03_two_particles_2d/problem.cone --row-weights off
 
 ## Running
 
@@ -448,7 +467,7 @@ it; the lines of a report that begin with `result:` are all in `docs/OUTPUT.md`.
 | 0 | the problem is solved: y satisfies every constraint of the file and the upper bound is proved within `--gap` | `result: optimal to the requested tolerance, certified at high precision`, and, as the last line of the run when every objective is certified, `verdict: optimal, certified` |
 | 0 | the equalities of a native file fix every variable, and that point satisfies every constraint | `result: the equalities fix every variable, and that point satisfies every constraint: it is the optimum`, and, as the last line of the run, `verdict: optimal, certified` |
 | 0 | `--eval-y`: the y satisfies every constraint | `--eval-y: this y satisfies every constraint of the file (exit status 0)` |
-| 0 | `--help`, `--version`, `--dump-rows`: nothing was solved | the list of options; `scone 0.2.0`; `wrote 6 x 3 rows to rows.bin` |
+| 0 | `--help`, `--version`, `--dump-rows`: nothing was solved | the list of options; `scone 0.3.0`; `wrote 6 x 3 rows to rows.bin` |
 | 0 | only with `--gap-rule distance`: solved by the estimate of that rule, not certified | `result: optimal to the requested tolerance by the ESTIMATE of --gap-rule distance`, and no line `verdict:` |
 | 1 | not solved: the two bounds are proved and further apart than `--gap` | `result: NOT solved to the requested tolerance: the certificate holds, and its upper bound is not within the gap asked` |
 | 1 | not solved: y satisfies every constraint, and no upper bound is proved | `result: NOT solved: no certificate.` |

@@ -43,14 +43,14 @@ const char* const DEFAULT_WORK = "dd,mp192/dd";
 const long DEFAULT_WORK_BITS = 192, DD_BITS = 106;
 
 struct Args {
-  std::string pmp, cone, metric = "all", out, work = DEFAULT_WORK, objectives, eval_y, dump_rows, schur = "tiles", ortho = "auto";
+  std::string pmp, cone, metric = "all", row_weights = "on", out, work = DEFAULT_WORK, objectives, eval_y, dump_rows, schur = "tiles", ortho = "auto";
   std::string gap_rule = "metric";
   std::string qr = QR_FAST_BY_DEFAULT ? "fast" : "gs";
   long prec = 768;
   double gap = 1e-12, feas = 1e-15, kappa = 3.0, rho = 0.0;
   int threads = 0, maxit = 200;
   bool verbose = true, center = true;
-  bool work_given = false;
+  bool work_given = false, row_weights_given = false;
   bool stages = false;   // set by --verbose
   sdpb_out::Folder sdpb;   // --outDir, --writeSolution
 };
@@ -90,6 +90,12 @@ static std::string usage_text() {
           "                     over all rows: where unitarity leaves rows out, Gram-Schmidt computes the change of\n"
           "                     variables.  A matrix file in which the reader takes no block for bounding, or every block, is\n"
           "                     read in the same way with either value  [all]\n"
+          "  --row-weights WHICH   on: with --metric all, each row enters that inner product at a size of its own, so that\n"
+          "                     rows whose numbers are all tiny (high spins near threshold) do not slow the centring down.\n"
+          "                     The problem and its certificate are the same.  Where every row is about as large as the\n"
+          "                     constants of its block nothing changes; a run that ends without a certificate within the\n"
+          "                     gap asked is followed by the same run with off.  off: every row in the units of the file,\n"
+          "                     as in versions before 0.3.0  [on]\n"
           "  --out DIR          write out.txt and y.txt (SDPB layout) into DIR.  DIR is made, and tested for writing, before\n"
           "                     any work: a folder that cannot be written ends the run at once, with exit status 5\n"
           "  --outDir DIR       (also -o DIR; SDPB's option) for --pmp: write into DIR the output folder that SDPB writes for the\n"
@@ -281,6 +287,7 @@ template <class R> Work<R> build_work(const HiProblem& P) {
       if (!(v > 0) || !std::isfinite(v) || !std::isfinite(1.0 / (v * v))) fine = false;
     }
     const double s2 = mpfr_get_d(P.frame.sig2.v, MPFR_RNDD);
+    W.weak = P.frame.weak;
     if (fine && s2 > 0 && std::isfinite(s2)) W.sig2 = s2;
     else W.scale.clear();
   }
@@ -365,8 +372,10 @@ template <class R, class RF = R> struct Stage : StageBase {
           ipm->dump_blocks(getenv("SCONE_DUMP"));
           std::string op = std::string(getenv("SCONE_DUMP")) + ".orig";
           FILE* fo = fopen(op.c_str(), "w");
-          // (last column: 1 for a block taken for bounding, the first nblk_bounding where the metric was widened, else nblk_metric)
-          for (long j = 0; j < P.nblk; ++j) fprintf(fo, "%ld %ld %d\n", j, P.orig[j], j < (P.widened ? P.nblk_bounding : P.nblk_metric) ? 1 : 0);
+          // (last column: 1 for a block taken for bounding: the first nblk_bounding where the metric was widened, none of an
+          // unframed file, else the first nblk_metric)
+          const long bounding = P.widened ? P.nblk_bounding : P.unframed ? 0 : P.nblk_metric;
+          for (long j = 0; j < P.nblk; ++j) fprintf(fo, "%ld %ld %d\n", j, P.orig[j], j < bounding ? 1 : 0);
           fclose(fo);
           printf("%s dumped per-block slack/multiplier after centring (mu1 = %.3e, iterations %d); stopping\n", opt.tag, mu1, it_centre);
           exit(0);
@@ -884,10 +893,11 @@ static int output_folder(const std::string& dir) {
 // no net, no larger starts, and no exact products kept beyond their first limit.
 static const char* one_attempt = nullptr;
 
-// ---- the second attempt on a matrix file ---------------------------------------------------------------------------
+// ---- the second attempt --------------------------------------------------------------------------------------------
 // at_exit() decides whether a run that ends with exit status 1, or inside its change of variables, is followed by
 // another: the same command line in a new process image (execve), so that no state of this one reaches it, with one more
-// environment variable, SCONE_NO_BOUNDING, SCONE_METRIC_NET (the net) or SCONE_ORTHO_LIMIT40 (docs/DEVELOPING.md).
+// environment variable: SCONE_ROW_WEIGHTS, SCONE_NO_BOUNDING, SCONE_METRIC_NET (the net) or SCONE_ORTHO_LIMIT40
+// (docs/DEVELOPING.md).
 extern char** environ;
 
 namespace second {
@@ -895,10 +905,12 @@ namespace second {
 const char* const VARIABLE = "SCONE_NO_BOUNDING";
 const char* const LIMIT40 = "SCONE_ORTHO_LIMIT40";   // the second attempt after exact products kept beyond their first limit
 const char* const NET = "SCONE_METRIC_NET";          // the net
+const char* const WEIGHTS = "SCONE_ROW_WEIGHTS";     // the attempt without weights of the rows, after one with them (pmp::weigh_rows)
 
 static bool no_bounding = false;   // VARIABLE is set: no block is taken for bounding, and no further attempt is made
 static bool is_second = false;     // this is the second attempt: VARIABLE was set by the first attempt of this process
 static bool metric_net = false;    // this process is the net: it reads a matrix file as --metric unitarity reads it
+static bool no_weights = false;    // WEIGHTS is set by an earlier attempt of this process: the rows have no weights
 static bool armed = false;         // at_exit is registered
 static bool limit40 = false;       // LIMIT40 is set: no limit beyond the first is measured, and no further attempt is made
 static bool limit40_second = false;   // this is the second attempt: LIMIT40 was set by the first attempt of this process
@@ -971,6 +983,10 @@ struct First {
   long limit = 0;
   bool in_wider = false;    // the second call of pmp::precondition, with 120 bits, is under way
   bool refused = false;     // in that call the routine of the exact products was refused memory (second::refused)
+  // Weights of the rows (pmp::weigh_rows):
+  bool weighted = false;          // this attempt has them
+  bool weighted_change = false;   // and its change of variables is under way
+  bool flat = false;              // the numbers of the file show that the feasible set has no interior, which weights do not change
 };
 // (Never destroyed, nor are executable and named: at_exit reads them, and no end of the program, in whichever thread, may
 // have destroyed them first.)
@@ -1021,6 +1037,16 @@ struct Named {
   Input input, objectives, eval_y;
   bool estimate_rule = false;         // --gap-rule distance
   bool inputs_as_they_were() const { return input.as_it_was() && objectives.as_it_was() && eval_y.as_it_was(); }
+  // For the attempt without weights of the rows, which had can_start() at the start: a file that this attempt read through a
+  // descriptor it was given (/dev/stdin on macOS) is at its end now, and goes back to its beginning.
+  bool inputs_back_as_they_were() const {
+    for (const Input* file : {&input, &objectives, &eval_y})
+      if (!file->path.empty() && file->id.same(FileId::of(file->path))) {
+        const int fd = open(file->path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd >= 0) { lseek(fd, 0, SEEK_SET); close(fd); }
+      }
+    return inputs_as_they_were();
+  }
   // For the attempt behind exact products kept beyond their first limit: every file a regular file that a reader opens at
   // its beginning, the same file or not (can_start() asked that).  The first file that is not; nullptr: none.
   const Input* not_read_again() const {
@@ -1134,6 +1160,12 @@ static std::string head_limit40() {
   return text_of("the developer setting %s is in force (environment: %s=%s): no limit beyond the first one of 2^40 is measured for the exact products of the change "
                  "of variables, and no second attempt is made: this run is not the solver as the README describes it", LIMIT40, LIMIT40, value ? value : "");
 }
+// (for a run with SCONE_ONE_ATTEMPT, which leaves named empty)
+static bool readable_again(const std::string& path) {
+  Named::Input file;
+  file.take(path);
+  return file.as_it_was();
+}
 static bool can_start() { return armed && !executable.empty() && named.inputs_as_they_were(); }
 
 // Registered by start() before the run registers anything else, so it runs after every handler of the run and before
@@ -1146,7 +1178,16 @@ static void at_exit() {
   bool net = false;
   // After exact products kept beyond their first limit (route), the second attempt follows whatever this attempt has
   // established: the conditions of the other second attempt are not asked.
-  const bool route = (first.kept != 0 && first.status == 1) || first.in_wider;
+  bool route = (first.kept != 0 && first.status == 1) || first.in_wider;
+  // An attempt with weights of the rows is followed by the same command without them: a first attempt of its own, which all
+  // that is below can follow.  Where it cannot be, or could change nothing, what is below follows this one.
+  const bool weights = first.weighted && (first.status == 1 || first.weighted_change) && !first.folder && !first.verdict && !first.flat &&
+                       named.inputs_back_as_they_were();
+  if (weights) {
+    how = first.refused ? 'm' : first.weighted_change ? 'c' : 'e';
+    route = false;
+    goto the_executable;
+  }
   if (route) {
     how = first.refused ? 'm' : first.in_wider ? 'c' : 'e';
     goto the_executable;
@@ -1174,7 +1215,8 @@ static void at_exit() {
     return;
   }
 the_executable:
-  const char* const could_not = route ? "a second attempt on this file, with the exact products of the change of variables kept only within their first limit (the same "
+  const char* const could_not = weights ? "a second attempt on this file, without weights of the rows (the same command line with --row-weights off), could not be started" :
+                                route ? "a second attempt on this file, with the exact products of the change of variables kept only within their first limit (the same "
                                         "command line with --ortho gs computes the change of variables as that attempt would), could not be started" :
                                 net ? "a second attempt on this file, with the file read as under --metric unitarity, could not be started" :
                                 "a second attempt on this file, with no block taken for bounding, could not be started";
@@ -1197,14 +1239,16 @@ the_executable:
   std::string entry = text_of("%s=%ld:%c:%ld:%ld:%ld:%ld:%ld:%ld", VARIABLE, (long)getpid(), how, seen.blocks, seen.rows, seen.all_rows, seen.unknowns,
                               seen.counted, seen.prec);
   if (route) entry = text_of("%s=%ld:%c:%d:%ld:%ld", LIMIT40, (long)getpid(), how, first.in_wider ? 120 : first.kept, first.spread, first.limit);
+  if (weights) entry = text_of("%s=%ld:%c", WEIGHTS, (long)getpid(), how);
   if (net)
     entry = text_of("%s=%ld:%c:%ld:%ld:%ld:%ld:%ld:%ld:%ld", NET, (long)getpid(), how, seen.blocks, seen.rows, seen.all_rows, seen.unknowns, seen.others,
                     first.objectives, first.failed);
   std::vector<char*> env;
-  const size_t name = strlen(VARIABLE), net_name = strlen(NET);
-  // (without VARIABLE and NET: the net has its own record in its environment, and hands on none)
+  // (without VARIABLE and NET: the net has its own record in its environment, and hands on none; and without a WEIGHTS that
+  // this attempt was given and did not take for a record: the next one would find it before its own)
+  auto sets = [](const char* e, const char* variable) { const size_t n = strlen(variable); return strncmp(e, variable, n) == 0 && e[n] == '='; };
   for (char** e = environ; e && *e; ++e)
-    if (!(strncmp(*e, VARIABLE, name) == 0 && (*e)[name] == '=') && !(strncmp(*e, NET, net_name) == 0 && (*e)[net_name] == '=')) env.push_back(*e);
+    if (!sets(*e, VARIABLE) && !sets(*e, NET) && !(weights && sets(*e, WEIGHTS))) env.push_back(*e);
   env.push_back(&entry[0]);
   env.push_back(nullptr);
   // stdout only, not fflush(nullptr), which takes the lock of every stream, stderr's too, that a thread blocked in a write
@@ -1250,6 +1294,24 @@ static void start(char** argv) {
   if (getenv("SCONE_DEBUG")) say_processors();
 #endif
   args = argv;
+  if (const char* value = getenv(WEIGHTS)) {
+    // (the record stays in the environment of the attempts that follow this one: they have no weights either, and leave the
+    // NOTE to this one)
+    long process = 0;
+    char how = 0;
+    int end = 0;
+    if (sscanf(value, "%ld:%c%n", &process, &how, &end) == 2 && value[end] == '\0' && process == (long)getpid() && (how == 'e' || how == 'c' || how == 'm')) {
+      no_weights = true;
+      if (!getenv(LIMIT40) && !getenv(VARIABLE) && !getenv(NET)) {
+        printf("NOTE: in the run above each row of the constraints entered the inner product of the change of variables at a size of its own (--row-weights "
+               "on, the default), and that run %s, possibly because of it: what it advises (to raise --prec, for one) need not apply. A second attempt "
+               "follows: the same command line from the start, without weights of the rows. Everything below this NOTE, to the end of the output of this "
+               "run, is the output that the same command line with --row-weights off gives, its own second attempt included where it makes one.\n",
+               how == 'e' ? "ended without a certificate within the gap asked" : how == 'c' ? "stopped in its change of variables" : "was refused memory in its change of variables");
+        fflush(stdout);
+      }
+    }
+  }
   if (const char* value = getenv(LIMIT40)) {
     limit40 = true;
     long process = 0, spread = 0, limit = 0;
@@ -1364,6 +1426,7 @@ static int attempt(int argc, char** argv) {
     else if (k == "--pmp") A.pmp = val();
     else if (k == "--cone") A.cone = val();
     else if (k == "--metric") A.metric = val();
+    else if (k == "--row-weights") { A.row_weights = val(); A.row_weights_given = true; }
     else if (k == "--out") A.out = val();
     else if (k == "--outDir" || k == "-o") { A.sdpb.dir = val(); A.sdpb.dir_given = true; }
     else if (k.rfind("--outDir=", 0) == 0) { A.sdpb.dir = k.substr(9); A.sdpb.dir_given = true; }
@@ -1419,6 +1482,7 @@ static int attempt(int argc, char** argv) {
   }
   // (any other word is refused: a misspelt "all" would change the solve without a message)
   if (A.metric != "all" && A.metric != "unitarity") { fprintf(stderr, "bad value '%s' of --metric (all | unitarity)\n", A.metric.c_str()); return 2; }
+  if (A.row_weights != "on" && A.row_weights != "off") { fprintf(stderr, "bad value '%s' of --row-weights (on | off)\n", A.row_weights.c_str()); return 2; }
   // (the net reads its matrix file as --metric unitarity does; the command line itself is left as it was given)
   if (second::metric_net && A.cone.empty()) A.metric = "unitarity";
   if (A.schur != "tiles" && A.schur != "dot") { fprintf(stderr, "bad value '%s' of --schur (tiles | dot)\n", A.schur.c_str()); return 2; }
@@ -1613,6 +1677,20 @@ static int attempt(int argc, char** argv) {
     fflush(stdout);
   }
 
+  // Weights of the rows: only in a run that solves and ends by a certificate, and only where an attempt without them can
+  // follow (second::at_exit).
+  {
+    const std::string why_not =
+        A.metric != "all" ? "the inner product of the change of variables is over the rows of the norm-bounded blocks only (--metric unitarity)"
+        : !metric_rule ? "a result under --gap-rule distance is an estimate, and no second attempt follows such a run"
+        : !A.eval_y.empty() || !A.dump_rows.empty() ? "nothing is solved"
+        : !(second::can_start() || (one_attempt && second::readable_again(A.cone.empty() ? A.pmp : A.cone)))
+            ? "a second attempt without them could not follow this run (a file of its command line cannot be read twice, or the program did not find its own executable)"
+            : "";
+    pmp::rows_weighted = A.row_weights == "on" && !second::no_weights && why_not.empty();
+    if (A.row_weights_given && A.row_weights == "on" && !second::no_weights && !why_not.empty())
+      printf("  NOTE: --row-weights on has no effect in this run: %s\n", why_not.c_str());
+  }
   // again: a second reading of the same file, for the rows that the exact products of the change of variables overwrote
   cone::KeptForm kept_form;   // the equalities solved in fractions, if the reader kept them (for --objectives)
   auto read_problem = [&](bool again) {
@@ -1625,13 +1703,17 @@ static int attempt(int argc, char** argv) {
                 &kept_form, !second::no_bounding);
       // (--metric all: where the reader took some blocks for bounding and not all, the inner product is over all rows; at
       // every reading, so that a reading again gives the same problem)
-      if (A.metric == "all") pmp::metric_over_all_rows(P);
+      if (A.metric == "all") {
+        pmp::metric_over_all_rows(P);
+        pmp::weigh_rows(P);
+      }
     }
   };
   read_problem(false);
   debug_memory("the file is read");
   if (!A.cone.empty())
     printf("  native cone problem; metric from %s\n", A.metric == "all" ? "all constraint rows, in the units of the file" : "the rows of the norm-bounded blocks only");
+  if (P.weighted) printf("  each row enters that inner product with a weight of its own, from 2^%ld to 2^%ld (--row-weights off: without them)\n", -P.weight_hi, -P.weight_lo);
   {
     if (P.n_full)
       printf("  %ld equalities eliminated %d of the %d variables%s\n", P.n_eq, P.n_full - P.n, P.n_full,
@@ -1883,8 +1965,30 @@ static int attempt(int argc, char** argv) {
   // one the routine of the exact products calls second::refused where it is refused memory here)
   if (second::armed && A.cone.empty() && P.widened) modmat::pool_refused = second::refused;
   second::first.enter(A.cone.empty() ? &P : nullptr);
+  second::first.weighted = second::first.weighted_change = P.weighted;
   pmp::Preconditioned pre = pmp::precondition(P, A.verbose, ortho);
   second::first.leave();
+  // A direction that one row of raised weight sees and no other row: there the constant of that row bounds the unknowns, not
+  // the unit that its weight was taken from.  The file is read again, without weights, and `how` computes its change of
+  // variables.  false: no such row.
+  auto lone_rows = [&](const pmp::OrthoChoice& how) {
+    if (!P.weighted || P.lone_rows == 0) return false;
+    const long rows = P.lone_rows;
+    pmp::rows_weighted = false;
+    second::first.weighted = second::first.weighted_change = false;
+    P = HiProblem();
+    {
+      Hush hush;
+      read_problem(true);
+    }
+    printf("  the weights of the rows are not used: %ld row%s of raised weight see%s a direction that no other row sees, and the file was read again without them\n",
+           rows, rows == 1 ? "" : "s", rows == 1 ? "s" : "");
+    second::first.enter(A.cone.empty() ? &P : nullptr);
+    pre = pmp::precondition(P, A.verbose, how);
+    second::first.leave();
+    return true;
+  };
+  lone_rows(ortho);
   if (second::armed && A.cone.empty() && P.widened) modmat::pool_refused = nullptr;
   // ---- a second computation of the exact products, with 120 bits (an eligible run only) ----
   // The exact products overwrote the rows: the file is read again, and precondition either keeps the exact products of
@@ -2056,9 +2160,10 @@ static int attempt(int argc, char** argv) {
     gs.mode = pmp::OrthoChoice::gs;
     // (on a widened matrix file this call can end the program as the first one can: the net follows, see at_exit)
     second::first.enter(A.cone.empty() && P.widened ? &P : nullptr);
-    const bool again_done = pmp::precondition(P, A.verbose, gs) == pmp::Preconditioned::done;
+    pre = pmp::precondition(P, A.verbose, gs);
     second::first.leave();
-    if (!again_done) {
+    lone_rows(gs);
+    if (pre != pmp::Preconditioned::done) {
       fprintf(stderr, "%s: the file is not what it was when it was first read\n", input.c_str());
       return 1;
     }
@@ -2072,6 +2177,7 @@ static int attempt(int argc, char** argv) {
     }
     P.ortho.developer = developer;
   }
+  second::first.weighted_change = false;
   // (for at_exit: this attempt goes on with exact products kept beyond their first limit; set in an eligible run only)
   if (P.ortho.beyond) {
     second::first.kept = P.ortho.beyond;
@@ -2126,6 +2232,7 @@ static int attempt(int argc, char** argv) {
         P.widened ? text_of("metric from all %ld rows (--metric all: the %ld row%s of %ld bounding block%s, in the frame in which %s the unknowns, and the "
                             "%ld row%s of the %ld other block%s)", P.m, P.m_bounding, many(P.m_bounding), P.nblk_bounding, many(P.nblk_bounding),
                             P.nblk_bounding == 1 ? "it bounds" : "they bound", m_other, many(m_other), nblk_other, many(nblk_other))
+        : P.unframed ? text_of("metric from all %ld rows", P.m)
                   : text_of("metric from %ld bounding blocks (%ld rows)", P.nblk_metric, P.m_metric);
     printf("  preconditioning: %.1f s (change of variables by %s: %.2f s); %s; "
            "cancellation depth of the basis ~ 2^%.0f (1e%.0f)\n",
@@ -2438,10 +2545,41 @@ static int attempt(int argc, char** argv) {
     std::string why;
     double seconds = 0;
   } cert_sigma;
+  // (for weighted_mu, below: floors under the rows of each block at the scales of P.frame, computed once; they go with those scales)
+  std::vector<Mp> k0floor;
+  bool k0_done = false, k0_ok = true;
   auto sigma_of = [&](StageBase* sg) -> const CertSigma& {
     if (cert_sigma.done) return cert_sigma;
     cert_sigma.done = true;
     const double t0 = omp_get_wtime();
+    // (the floor of the entry's own rows; the multipliers are then taken as the solver holds them)
+    auto own_floor = [&](const RowsFloor& f) {
+      // the rows of the entry are those of --prec bits rounded to its type (f.unit of each entry: at most that
+      // times the root of the trace of their Gram matrix in the Frobenius norm); and the rows of the file
+      Mag rows2;
+      for (long i = 0; i < P.m; ++i) rows2 = rows2 + P.row_err[i] * P.row_err[i];
+      for (const Mag& v : P.ent_err) rows2 = rows2 + v * v * 2.0;   // (an entry off the diagonal counts twice in the trace norm)
+      Mp s, lost;
+      mpfr_set_d(s.v, f.floor, MPFR_RNDD);
+      mpfr_sqrt(s.v, s.v, MPFR_RNDD);
+      mpfr_set_d(lost.v, 2.0 * f.unit * std::sqrt(f.trace), MPFR_RNDU);
+      lost = up_add(lost, mag_mp(pmp::mag_sqrt(rows2)));
+      mpfr_sub(cert_sigma.value.v, s.v, lost.v, MPFR_RNDD);
+      return mpfr_number_p(cert_sigma.value.v) && cert_sigma.value > Mp(0);
+    };
+    if (P.frame.ok && P.frame.weak && sg) {   // (as Ipm::run does)
+      const RowsFloor f = sg->rows_floor();
+      if (f.ok && f.floor > 0 && own_floor(f)) {
+        cert_sigma.ok = true;
+        P.frame.ok = false;
+        P.frame.why = "the weights of the rows make its floor small";
+        for (Mp& v : P.frame.scale) v = Mp(1);
+        k0_done = false;
+        k0_ok = true;
+        cert_sigma.seconds = omp_get_wtime() - t0;
+        return cert_sigma;
+      }
+    }
     if (P.frame.ok) {
       cert_sigma.frame0 = true;
       mpfr_sqrt(cert_sigma.value.v, P.frame.sig2.v, MPFR_RNDD);
@@ -2450,18 +2588,7 @@ static int attempt(int argc, char** argv) {
     } else if (sg) {
       const RowsFloor f = sg->rows_floor();
       if (f.ok && f.floor > 0) {
-        // the rows of the entry are those of --prec bits rounded to its type (f.unit of each entry: at most that
-        // times the root of the trace of their Gram matrix in the Frobenius norm); and the rows of the file
-        Mag rows2;
-        for (long i = 0; i < P.m; ++i) rows2 = rows2 + P.row_err[i] * P.row_err[i];
-        for (const Mag& v : P.ent_err) rows2 = rows2 + v * v * 2.0;   // (an entry off the diagonal counts twice in the trace norm)
-        Mp s, lost;
-        mpfr_set_d(s.v, f.floor, MPFR_RNDD);
-        mpfr_sqrt(s.v, s.v, MPFR_RNDD);
-        mpfr_set_d(lost.v, 2.0 * f.unit * std::sqrt(f.trace), MPFR_RNDU);
-        lost = up_add(lost, mag_mp(pmp::mag_sqrt(rows2)));
-        mpfr_sub(cert_sigma.value.v, s.v, lost.v, MPFR_RNDD);
-        cert_sigma.ok = mpfr_number_p(cert_sigma.value.v) && cert_sigma.value > Mp(0);
+        cert_sigma.ok = own_floor(f);
         if (!cert_sigma.ok) cert_sigma.why = "the floor under the rows as the entry of --work holds them is within their rounding";
       } else
         cert_sigma.why = "no floor under the smallest singular value of the rows could be established (" + P.frame.why +
@@ -2778,8 +2905,6 @@ static int attempt(int argc, char** argv) {
   // EVERY BLOCK AT ITS OWN WEIGHT: |d|_M >= mu |d| for any mu^2 below the smallest eigenvalue of sum_j lam_j^2 A0_j^T A0_j,
   // lam_j a floor under the eigenvalues of block j; the theorem then holds with eta = |e| / mu.  Zero: no such floor (a
   // block of more than 64 rows, or a floor within the rounding of the entry's arithmetic).
-  std::vector<Mp> k0floor;
-  bool k0_done = false, k0_ok = true;
   auto weighted_mu = [&](const CertEval& ev, StageBase* sg) -> Mp {
     Mp none(0);
     const long prec = (long)Mp::prec;
@@ -3614,8 +3739,8 @@ static int attempt(int argc, char** argv) {
     double t_cert_refused = 0, offer_below = 0, unsure_below = 0;
     Mp rows_short_eta;
     size_t si_start = 0;
-    // Of the run: the ladder, which entries are set up and what their solvers keep (IpmHistory), the anchor, cert_sigma, and
-    // how many iterations the log of the output folder held.
+    // Of the run: the ladder, which entries are set up and what their solvers keep (IpmHistory), the anchor, cert_sigma with
+    // the frame that it can change (sigma_of; held only where it can), and how many iterations the log of the output folder held.
     std::vector<std::string> ladder;
     std::vector<Rung> rungs;
     std::vector<char> entry_there;
@@ -3624,6 +3749,7 @@ static int attempt(int argc, char** argv) {
     Mp run_anchor_depth;
     bool run_anchor_judged = false;
     CertSigma cert_sigma;
+    HiProblem::Frame frame;
     size_t logged = 0;
   };
 
@@ -3825,6 +3951,7 @@ static int attempt(int argc, char** argv) {
         if (stages[i]) { kept.entry_there[i] = 1; kept.entry_history[i] = stages[i]->history(); }
       kept.run_anchor = run_anchor; kept.run_anchor_depth = run_anchor_depth; kept.run_anchor_judged = run_anchor_judged;
       kept.cert_sigma = cert_sigma;
+      if (P.frame.weak) kept.frame = P.frame;
       kept.logged = A.sdpb.iterations.size();
     };
     auto back_to_start = [&]() {
@@ -3847,6 +3974,11 @@ static int attempt(int argc, char** argv) {
       stages.resize(kept.entry_there.size());
       run_anchor = kept.run_anchor; run_anchor_depth = kept.run_anchor_depth; run_anchor_judged = kept.run_anchor_judged;
       cert_sigma = kept.cert_sigma;
+      if (P.frame.weak) {
+        P.frame = kept.frame;
+        k0_done = false;
+        k0_ok = true;
+      }
       A.sdpb.iterations.erase(A.sdpb.iterations.begin() + (std::ptrdiff_t)kept.logged, A.sdpb.iterations.end());
     };
     // A start from the generic start gave no result that the verdict calls solved: the NOTE (reason: whole sentences of the
@@ -4468,8 +4600,10 @@ static int attempt(int argc, char** argv) {
     if (reported_centred)
       printf("  (two paths were followed, from the centred point and from the generic start; neither arrived, and this is the end of the first)\n");
     if (!solved && !trouble.empty()) printf("  a likely reason of the failure: %s\n", trouble.c_str());
-    if (!solved && flat.found)
+    if (!solved && flat.found) {
+      second::first.flat = true;
       printf("  the feasible set has no interior, which the iteration needs: %s\n", flat.sentence.c_str());
+    }
     if (certificate_rule && !solved && !cert.flat) {
       // ---- no certificate: why (one line in every case), and what would help where the numbers of the run say it ----
       const bool at_end = cert.slack0 < room;   // complementarity alone is within the gap asked

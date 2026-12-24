@@ -1,6 +1,12 @@
 # Benchmarks: the timings of the paper, run by run
 
-This page holds the measurements behind Table 1 of the paper (to appear), which compares
+**This page was written for version 0.2.0, and "this release" on it means version 0.2.0.**
+Nothing on it was measured with a later version. From version 0.3.0 on, each constraint row has by
+default a weight of its own in the change of variables (`docs/HOW_IT_WORKS.md`, section 2), and
+the iterations and times of these problems are others. To repeat a run of this page with such a
+version, add `--row-weights off` to its command line.
+
+This page holds the measurements behind Table 1 of the paper (arXiv:2612.18881), which compares
 scone with SDPB on 24 problems in five families. It is written for a reader who wants
 to check that the comparison is fair, or to repeat a timing. It gives the machine and the two
 programs, the settings of SDPB for each problem and what was not searched, every run of both
@@ -10,7 +16,7 @@ repeat one row of each family.
 
 **The version that was measured.** Table 1 of the paper was measured with scone 0.1.0 and SDPB
 3.0.0-90-g72ad4d8b, and so was every time of sections 1 to 5 but the runs of 0.1.1 at the end
-of section 5. This page comes with scone
+of section 5. This page was written for scone
 0.2.0, whose solver is that of version 0.1.1 and which reads the cone file in format 3
 (`docs/FORMAT.md`). No time on this page was measured with 0.2.0, and Table 1 has not
 been timed again with 0.1.1. Which numbers of Table 1 differ with this release (section 6):

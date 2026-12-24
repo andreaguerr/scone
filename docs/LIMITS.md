@@ -49,16 +49,18 @@ feasible points.
 
 ## Sizes and memory
 
-- **What was run.** Of the problems of the paper (to appear), the largest that were
-  run with this version are the last three of the table below, and all end certified
-  with the default options. Unknowns and rows are counted as the report counts them,
+- **What was run.** Of the problems of the paper (arXiv:2612.18881), the largest that were
+  run with version 0.2.0 are the last three of the table below, and all end certified
+  with its default options, those of `--row-weights off`. Unknowns and rows are counted as the report counts them,
   after the equalities (`docs/OUTPUT.md`, "The head"). The dual bound has the most
   unknowns, 2,087; 2,000 unknowns of its file are each the value of a function at one
   energy ("Unknowns attached to one sample point", above). The pion problems have the
   most rows, 39,000 each, and the input file of the largest is 4.86 GB. The two-particle
   problem with M = 256 has the most entries of (rows) x (unknowns). The conformal
   problem above, 274 unknowns and 37,452 rows, ends certified after a larger start.
-- **How the time grows with the size.** The runs of this version with the default
+- **How the time grows with the size.** The numbers of this item are those of version
+  0.2.0, and of this one with `--row-weights off`; with the weights of the rows the
+  centring of many of these problems is shorter. The runs with the default
   options and one thread per core on 31 files of the problems of the paper made 42 to
   229 iterations each, centring and path together, and each file made the same number
   in every run, on two kinds of node, with 40 and with 64 threads. The problem decides
@@ -156,7 +158,8 @@ fractions, so nothing is called zero that is not zero in the file.
 - it imposes an equality that hides in a record: [[1, y1], [y1, 0]] is positive
   semidefinite only where y1 = 0;
 - it divides one scale out of the solver's variables when every constraint shows it: "a
-  scale common to all constraints is removed";
+  scale common to all constraints is removed" (where the rows have no weights: with
+  them, below under "Scales", such a scale never enters those variables);
 - it stores a block of a matrix file by fewer rows than it has entries, where entries
   are multiples of each other (the line `block reduction` counts such blocks);
 - it turns to rounded numbers, each with a bound on its error, where fractions are out
@@ -289,27 +292,43 @@ constraints leave no such point is solved only where the reader can restate it.
 ## Scales
 
 A factor common to the whole file is harmless: the same three rows written at 1e155 or
-at 1e-300 are solved like the file at scale one. What costs is a constraint written far
-from the others.
+at 1e-300 are solved like the file at scale one. A constraint written far from the others
+is harmless too under the default, in which each row has a weight of its own in the
+change of variables (`--row-weights`; `docs/HOW_IT_WORKS.md`, section 2). The items
+below say what each kind of file does without those weights, that is with `--row-weights
+off`, in the versions before 0.3.0, and in the run that follows one with weights that
+failed.
 
 - **A direction that only a far constraint bounds.** Take 0 <= y1 <= 2 with the upper
   bound written at 1eK times the scale of the other rows, `L 2eK -1eK 0`, next to
-  0 <= y2 <= 1, and maximise y1 + y2. The file is certified, at the optimum 3, at
-  K = 100 and at K = 153. At K = 154 it is refused when it is read, with the line of
+  0 <= y2 <= 1, and maximise y1 + y2. With the weights the file is certified, at the
+  optimum 3, in 3 iterations of the centring and 8 of the path at K = 100, at K = 154 and
+  at K = 100000. Without them it is certified at K = 100 and at K = 153, and at K = 154
+  it is refused when it is read, with the line of
   the record and the words "Write the constraints in comparable units": the iteration
   squares such numbers, and the squares leave the range of machine numbers. The same
-  holds for the unit disc next to the row `L 1.5eK 0 -1eK`: solved at K = 153, refused
-  at K = 154.
+  holds for the unit disc next to the row `L 1.5eK 0 -1eK`: without weights solved at
+  K = 153 and refused at K = 154.
 - **A far constraint that is not where the iteration starts.** The disc `U 1 0 0 1`
   next to `L 0.5eK 0 -1eK` (y2 <= 0.5, written at 1eK), maximising y1: the optimum is
-  0.866. It is certified at K = 30 and 80, and at K = 100 and 120 with one or two
-  entries that the program adds to its precision ladder. At K = 154 the run ends with
+  0.866. With the weights it is certified in 4 iterations of the centring and 10 of the
+  path at K = 30, at K = 154 and at K = 100000. Without them it is certified at K = 30
+  and 80, and at K = 100 and 120 with one or two
+  entries that the program adds to its precision ladder; at K = 154 the run ends with
   exit status 1 and `NOT solved: no certificate`, at a feasible point whose bound is
   4e-93: a true bound from below, far from the optimum, with no upper bound claimed.
-- **A constraint written far below the others.** A unitarity record of order one next
-  to a row written at 1e300 stops the change of variables, with exit status 1 and the
-  message that an unknown "is linearly dependent on the previous ones"; the message
-  adds that constraints written far below the rest have this effect.
+- **A constraint written far below the others.** Without weights, a unitarity record of
+  order one next to a row written at 1e300 that contains the same unknowns stops the change of variables, with exit
+  status 1 and the message that an unknown "is linearly dependent on the previous ones";
+  the message adds that constraints written far below the rest have this effect. With
+  them the file is certified.
+- **What the weights do not cover.** They are one number for each row, read from sizes.
+  A block whose own entries lie many orders of magnitude apart, 1e9 on one diagonal entry
+  and 1e-9 on the next, can take more iterations with weights than without: 16 + 14
+  against 4 + 12 on one random file of this kind. And a feasible set that is very long
+  in one direction and thin in another, such as 0 <= p + q <= 1e50 with 0 <= p - q <= 1,
+  is one on which the run with weights can end without a certificate; the run without
+  them that follows gives the result, in the time of the two.
 - **Files written at very different scales.** Up to 2^40 (1e12) between the scales of
   a file the exact products are always kept. Beyond that they are kept up to a limit
   that the run measures on them (2^66 to 2^68 in the runs seen, near 2^91 after a second
@@ -324,8 +343,22 @@ from the others.
   of variables, and the report says which line stands apart and what was measured:
   "Gram-Schmidt because line 4 stands too far from the other constraints ...". The rule
   looks at sizes only, so a file with one constraint that is never active goes the same
-  way. A scale that the whole file shows, a file written as a whole at 1e155, is
-  compared with 2^40 in every case.
+  way. Where the rows have weights, the scales that count are those that the weights
+  leave, and few files are beyond 2^40. A scale that the whole file shows, a file
+  written as a whole at 1e155 and read without weights, is compared with 2^40 in every
+  case.
+- **A run with weights of the rows that fails is made a second time**, without them. The
+  result is that of the second run, also where the first had a certificate that missed
+  the gap asked and was closer to it, and for every objective of a list, those included
+  that the first had certified. It costs the time of both, and a file that has no
+  solution, or whose optimum has no certificate, always pays it: such a file often takes
+  about twice as long to end with exit status 1 as with `--row-weights off`, and it can
+  take much longer, when the run with weights goes on for longer before it gives up.
+  The exceptions are a file whose own numbers show
+  that its constraints can hold only with equality, or not at all, and a run that is
+  ended from outside. The second run needs the files of the command line and the
+  executable as they were, as the next item says; where a list of objectives comes
+  through a pipe the rows have no weights.
 - **A run that kept the exact products beyond 2^40 and fails is made a second time**,
   with the exact products kept within 2^40 (`docs/HOW_IT_WORKS.md`, section 2, "A
   second attempt"). Its cost is that of two runs. A run that is ended from outside (a
@@ -410,7 +443,7 @@ iteration did.
   to, an error of at most 8 times that of the Gram-Schmidt loop on the same matrix,
   failed in 36 of these calls, all on matrices of one constructed kind and all with
   exactly 32 columns; with 64 columns and more, where the solver asks, none of 794,675
-  calls failed. With this version, on a problem with 239 unknowns and 16,640 rows the
+  calls failed. In version 0.2.0, on a problem with 239 unknowns and 16,640 rows the
   routine answered all 68 factorisations of the run, on one with 815 unknowns all 3,
   and the first of these two ends with the same two bounds to 22 digits under
   `--qr gs`. The routine does not always answer: on the conformal problem with 274
@@ -435,7 +468,7 @@ iteration did.
   call.
 
 How long either route takes is not said here; the paper has the measurements
-(to appear).
+(arXiv:2612.18881).
 
 ## Matrix files (`--pmp`)
 
@@ -517,12 +550,13 @@ unchanged (`docs/SDPB.md`). The native format is the better statement of a probl
     does not take" speaks.
   - It costs the runs that follow, and each of them can end without a certificate as
     well: under the default a file with blocks of both kinds that is not certified is
-    solved twice, or three times, and the standard output then holds two or three
+    solved twice, or three times, and once more if its rows had weights ("Scales",
+    above), and the standard output then holds as many
     reports, none with a certificate. Each run can also try the larger starts.
 - **Unitarity blocks next to positivity blocks.** Under the default, a matrix file that
   has blocks of both kinds takes the inner product of its change of variables over all
-  rows, and the exact products compute it where the scales of the file lie within 2^40
-  of each other. Beyond that, their result is discarded, the file is read a second
+  rows, and the exact products compute it where the scales of the rows, with their
+  weights, lie within 2^40 of each other. Beyond that, their result is discarded, the file is read a second
   time, and Gram-Schmidt computes the change of variables over all rows ("The change
   of variables", above), which can be much of the time of a large run. Under `--metric
   unitarity`, as in version 0.1.0, the inner product is over the bounding blocks only,
@@ -592,7 +626,7 @@ unchanged (`docs/SDPB.md`). The native format is the better statement of a probl
   standard output, and NOTEs and messages to the standard error. A program that starts
   scone with both streams as pipes and reads neither of them until scone has ended can
   wait for ever once what scone prints is more than a pipe holds; after a second
-  attempt there are two or three reports. Read the streams as they come, or send them
+  attempt there are two reports or more. Read the streams as they come, or send them
   to files.
 - **Several threads that find the same fault.** When the rows of blocks are too close
   to dependent to be brought to unit size after the change of variables, each thread
@@ -618,8 +652,8 @@ unchanged (`docs/SDPB.md`). The native format is the better statement of a probl
 
 ## What was tried
 
-For this page the program was built and run with Apple clang on macOS (Apple silicon);
-its solver, that of version 0.1.1, also with g++ 11.4 on Linux (x86-64). `docs/INSTALL.md` says which compilers and systems
+For this page the program was built and run with Apple clang on macOS (Apple silicon).
+`docs/INSTALL.md` says which compilers and systems
 were tried and what is known not to work. `docs/SDPB.md` compares the output folders of
 scone and of SDPB on three matrix files, number by number. How long the two take is
-measured in the paper (to appear), not here.
+measured in the paper (arXiv:2612.18881), not here.

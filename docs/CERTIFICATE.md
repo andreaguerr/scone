@@ -168,11 +168,18 @@ the constraints stood before the solver brought them to unit size": the solver's
 variables, before a second step that scales every block for the iteration.) eta is a
 ratio and does not depend on these units, and neither do the two bounds.
 
-The sigma of a report is 1.00 whenever the file has a linear row, as here. A file in
+Where the rows have no weights in the change of variables, as here, the sigma of a
+report is 1.00 whenever the file has a linear row. A file in
 which every constraint is a disc or a unitarity record prints `sigma = 1.41e+00`, the
 square root of 2: the two rows of a disc, the real and the imaginary part of its
 amplitude, each stand in two entries of its 2 x 2 matrix, and the length of A u counts
-every entry.
+every entry. Where the rows have weights (`--row-weights`, the line `each row enters
+that inner product with a weight of its own` of the report) it is the weighted rows that
+are orthonormal, and sigma, which is about the rows themselves, is another number. If
+the bound on it that follows from the weighted rows is below 1/64, sigma is computed
+from a factorisation in its place. The report says which of the two it was, "from the
+orthonormal rows of the change of variables" or "from a factorisation of the rows as the
+solver holds them", and the next section says what the second means.
 
 The paragraph "What is proved." of the report then lists what |e| consists of: 2.64e-32
 as evaluated from the rows at 768 bits, plus 1.72e-230 for the rounding of that
@@ -216,8 +223,13 @@ on every term:**
    bound on the backward error of an orthogonalisation.
 2. **the lower bounds sigma and mu, when they come from a factorisation in the
    arithmetic of the iteration.** That is the case for mu always, and for sigma where
-   the change of variables does not leave orthonormal rows. If such a bound were too
-   high by a factor f, the true eta would be f times the printed one.
+   the change of variables does not leave orthonormal rows: under `--metric unitarity`
+   where it leaves rows out, and in many runs in which the rows have weights
+   (`--row-weights`, the default). If such a bound were too
+   high by a factor f, the true eta would be f times the printed one, and the printed one
+   is as a rule many orders of magnitude below its limit: 3.5e-9 in
+   `examples/03_two_particles_2d`, where the limit is 0.5. A run with `--row-weights off`
+   takes sigma from the orthonormal rows.
 3. **the unknowns that the equalities of a native file eliminate, when they are
    computed again for the y that is written.** This concerns every native file with an
    `E` record. Each `E` record removes one unknown, and the solver works with the
