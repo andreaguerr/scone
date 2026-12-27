@@ -52,6 +52,8 @@ struct Mp {
     return *this;
   }
 
+  // without a number, as after a move: only to be assigned to by a move
+  static Mp none() { return Mp(None()); }
   // copy of o rounded to the current working precision
   static Mp rounded(const Mp& o) { Mp r; mpfr_set(r.v, o.v, MPFR_RNDN); return r; }
   static Mp from_string(const char* s) {
@@ -59,6 +61,9 @@ struct Mp {
     if (mpfr_set_str(r.v, s, 10, MPFR_RNDN) != 0) mpfr_set_nan(r.v);
     return r;
   }
+
+  struct None {};
+  explicit Mp(None) noexcept { v[0]._mpfr_d = nullptr; }
 
   Mp& operator+=(const Mp& o) { mpfr_add(v, v, o.v, MPFR_RNDN); return *this; }
   Mp& operator-=(const Mp& o) { mpfr_sub(v, v, o.v, MPFR_RNDN); return *this; }

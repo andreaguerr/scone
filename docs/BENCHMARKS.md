@@ -3,8 +3,9 @@
 **This page was written for version 0.2.0, and "this release" on it means version 0.2.0.**
 Nothing on it was measured with a later version. From version 0.3.0 on, each constraint row has by
 default a weight of its own in the change of variables (`docs/HOW_IT_WORKS.md`, section 2), and
-the iterations and times of these problems are others. To repeat a run of this page with such a
-version, add `--row-weights off` to its command line.
+from version 1.0 on the path begins without a centring (the same page, section 3): the iterations
+and times of these problems are others. To repeat a run of this page, add to its command line
+`--row-weights off` with version 0.3.0, and `--direct off --row-weights off` from version 1.0 on.
 
 This page holds the measurements behind Table 1 of the paper (arXiv:2612.18881), which compares
 scone with SDPB on 24 problems in five families. It is written for a reader who wants

@@ -107,14 +107,14 @@ equal diagonal quarters and an antisymmetric lower left quarter B, number by num
   2.5e155 - 1e155 y1 >= 0, scone certifies sqrt 2 from both files. Without the weights of
   the rows (`--row-weights off`) it refuses the converted file ("... in comparable units")
   and certifies the matrix file; with `--metric unitarity` it certifies both.
-- **Both inputs.** Of the nineteen small matrix files of the package, twelve are certified
-  from both with intervals that agree; one is certified, and one is proved infeasible,
-  from the converted file only; five are solved from neither at the default precision:
-  with `--prec 900` the five converted files are certified, and so are the five matrix files.
-  On some machines (Apple's arm64 builds among them) the run on the matrix file
-  `tiny_singular.json` ends on a slack that is exactly zero, which no precision decides, and
-  that file is then certified from its converted file only; `tests/writers.py` accepts either
-  end for that one file.
+- **Both inputs.** Of the nineteen small matrix files of the package, twelve are
+  certified from both with intervals that agree; one is certified from the converted
+  file only; one is proved from both to have no solution; five are solved from neither
+  at the default precision: with `--prec 900` the five converted files are certified,
+  and so are the five matrix files. On some machines (Apple's arm64 builds among them)
+  the run on the matrix file `tiny_singular.json` ends on a slack that is exactly zero,
+  which no precision decides, and that file is then certified from its converted file
+  only; `tests/writers.py` accepts either end for that one file.
 
 ## Three mistakes that cost digits
 

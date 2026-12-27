@@ -6,8 +6,8 @@ type: software
 authors:
   - family-names: "Guerrieri"
     given-names: "Andrea"
-version: "0.3.0"
-date-released: "2026-12-24"
+version: "1.0.0"
+date-released: "2026-12-26"
 license: MIT
 keywords:
   - "S-matrix bootstrap"

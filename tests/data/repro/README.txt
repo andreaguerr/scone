@@ -61,3 +61,34 @@ bounding_two_blocks_K12.json
     rows of the two together see all three directions.  No direction is unseen, so the second attempt of the
     program is not made, and the run ends without a certificate at the default --prec (it is certified at 512
     bits, where block 12 is not taken for bounding, and with no block taken for bounding).  The optimum is -17/16.
+
+direct_list_constant_first.cone, direct_list_constant_first.txt, direct_groups_behind.cone
+    Two files on which the direct start fails and the run of --direct off behind it must arrive (random boxes, some at scales
+    far apart).  The first, with its list of objectives and --row-weights off: the first objective is constant and its
+    direct start fails, and the objective after it needs the run behind it.  The second, 34 unknowns of which 30 are bounded
+    alone: its change of variables is made by Gram-Schmidt and has no groups of unknowns, and the run behind the direct start
+    may not use them either.  Both must end certified by default and with --direct off.
+
+none_multipliers_that_cancel.cone
+    A file without a solution, by a margin of 1e-2: 32 unknowns, linear records and records P 2, some with rows down to 1e-8 of
+    their constants.  The multipliers of the path grow in a direction in which their parts of A^T x cancel, and prove it after
+    about ten iterations.  Where each multiplier goes as far as it can by itself (Ipm::own_steps), whatever that leaves of
+    A^T x + b, the cancelling is undone, and the run ends with exit status 1.
+none_long_feasible_set.cone, path_long_feasible_set.cone
+    Random problems whose feasible set is long in a few directions (discs, linear records and records P 2 in 4 and in 7 unknowns).
+    To the first a row was added that asks for more than its optimum: no point satisfies it, and the multipliers of the path show it
+    after about 17 iterations.  The second is certified after about 20.  A rule for the steps far from the path that lets the
+    slacks too go each as far as it can takes 111 iterations for the first, without a proof, and 40 for the second.
+path_y_on_its_way.cone, path_constant_objective.cone
+    Two random problems about the end of a path.  In the first, with --work mp192/dd, the last iterates have the gap that is asked
+    while c + A y lies outside the cone by a little, and by less from one to the next: the path has to go on until it is inside.
+    In the second the objective is zero, so every iterate has the gap, and the path may not wait for y at a large mu.
+path_without_interior.cone
+    A random problem whose feasible set has no interior (discs and records P, 21 unknowns and two equalities).  No version certifies it.  The path comes as near as
+    its digits allow, and then the multipliers are lost: rho goes from 1e-15 to 1e30.  A path that goes on from there makes 40 more
+    iterations, each at hundreds of times the usual price in the entry mp192/dd.
+path_rho_from_rounding.cone, path_scales_far_apart.cone
+    Two random problems of 5 and 10 unknowns, with coefficients from 1e-64 to 1e19 and from 1e-65 to 1e60, for --work double.  rho, the
+    bound on what the multipliers miss of their equation, is below 1 at one iterate or more and then stands above 1e9, by rounding
+    alone, while x.s and A^T x + b go on falling as they should.  That is no loss of the multipliers: where the path is ended at such
+    iterates, the first file needs a second attempt, and the second has no certificate.

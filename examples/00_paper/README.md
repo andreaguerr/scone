@@ -60,5 +60,5 @@ The run makes the folder `result` and writes two files into it:
 `--threads`, so the run uses the number of threads that the environment variable
 `OMP_NUM_THREADS` gives, or else every processor of the machine, and the second line of
 the report says how many. On another machine that number differs, and so do the numbers
-at the level of rounding: the residual columns of the two tables, `eta`, `|e|`, the last
+at the level of rounding: the residual columns of the table, `eta`, `|e|`, the last
 number of the line `relative gap`, and the digits of the two bounds beyond the gap.

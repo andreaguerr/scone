@@ -15,7 +15,8 @@ far_solution.cone
     comment line of the file).  With the objective a itself the file is solved from the centring.
     The optimum lies between -1.062654827779668 and -1.062654827779412 (two certified runs that do not use the
     larger starts: one start with the starting slack 1e12, and a centring that is allowed 2000 iterations).
-    What a run does on it: the centring does not arrive within its 200 iterations; the path from the generic
+    The default run certifies it from the direct start, in about 50 iterations.  What a run with --direct off does on it, for
+    which it is here: the centring does not arrive within its 200 iterations; the path from the generic
     start comes inside the feasible set far from the central path and advances by steps of a few per cent.
     That path uses the 200 iterations of the entry in double-double without arriving.  With the default ladder
     the entry at 192 bits goes on and arrives, after nearly as many iterations again: the run is then the run

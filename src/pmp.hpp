@@ -19,9 +19,11 @@
 #include <limits>
 #include <string>
 #include <vector>
+#include "decimal.hpp"
 #include "mp.hpp"
 #include "real.hpp"
 #include "smallmat.hpp"
+#include "groups.hpp"
 #include "ortho_modular.hpp"
 #include "syrk_tiles.hpp"
 
@@ -106,6 +108,31 @@ struct Apart {
   } far, other;
 };
 
+// The fingerprint of a block: 128 bits of its text in the input file (two streams of multiplications and rotations as in
+// MurmurHash3, which is in the public domain).  By it --hot-start finds the blocks of an earlier run's file in the file of
+// this run: two blocks with the same text have the same print, and two texts of a real file never share one by chance.
+struct BlockPrint {
+  unsigned long long a = 0, b = 0;
+  bool operator==(const BlockPrint& o) const { return a == o.a && b == o.b; }
+  bool operator<(const BlockPrint& o) const { return a < o.a || (a == o.a && b < o.b); }
+};
+inline BlockPrint print_of_text(const char* p, size_t n) {
+  typedef unsigned long long u64;
+  const u64 c1 = 0x87c37b91114253d5ULL, c2 = 0x4cf5ad432745937fULL;
+  auto rot = [](u64 v, int k) { return (v << k) | (v >> (64 - k)); };
+  auto mix = [](u64 k) { k ^= k >> 33; k *= 0xff51afd7ed558ccdULL; k ^= k >> 33; k *= 0xc4ceb9fe1a85ec53ULL; k ^= k >> 33; return k; };
+  u64 h1 = 0x9e3779b97f4a7c15ULL, h2 = 0xd1b54a32d192ed03ULL, k[2];
+  for (size_t i = 0; i < n; i += 16) {
+    k[0] = k[1] = 0;
+    memcpy(k, p + i, std::min<size_t>(16, n - i));
+    k[0] *= c1; k[0] = rot(k[0], 31); k[0] *= c2; h1 ^= k[0]; h1 = rot(h1, 27); h1 += h2; h1 = h1 * 5 + 0x52dce729;
+    k[1] *= c2; k[1] = rot(k[1], 33); k[1] *= c1; h2 ^= k[1]; h2 = rot(h2, 31); h2 += h1; h2 = h2 * 5 + 0x38495ab5;
+  }
+  h1 ^= n; h2 ^= n; h1 += h2; h2 += h1; h1 = mix(h1); h2 = mix(h2); h1 += h2; h2 += h1;
+  return BlockPrint{h1, h2};
+}
+inline bool keep_prints = false;   // set by the driver (--save-start, --hot-start): the readers fill HiProblem::print
+
 struct HiProblem {
   int n = 0;        // free variables
   int nz = 0;       // variables in the PMP file (n + 1)
@@ -116,6 +143,7 @@ struct HiProblem {
   long ptot = 0;
   std::vector<int> d, r;
   std::vector<long> offR, offS, offB;
+  std::vector<BlockPrint> print;   // per block, the print of its text (empty without keep_prints)
   std::vector<Mp> Q;    // m x n, column-major.  Abar before precondition(), Q after
   // yt = Rp y with Abar = Q Rp.  precondition() keeps Rp (Basis::R, Gram-Schmidt) or Tp = Rp^-1 (Basis::T, the exact
   // products), never both, and never inverts one to get the other (slow at this precision, and it loses digits).
@@ -125,6 +153,8 @@ struct HiProblem {
   std::vector<Mp> Tp;   // n x n upper triangular, row-major
   struct Ortho {
     bool fast = false;         // the exact modular products ran and certified their result
+    int groups = 0;            // ... for this many groups of unknowns that no row links, one after the other (0: not looked for)
+    std::vector<int> group_sizes;   // the unknowns of each, in the order of their first ones (more than one group)
     double seconds = 0;        // wall-clock, a failed attempt of the fast routine included
     double fast_seconds = 0;   // of which in the fast routine
     std::string why_gs;        // if !fast: why Gram-Schmidt ran; empty if it was asked for (--ortho gs)
@@ -176,6 +206,8 @@ struct HiProblem {
   long weight_lo = 0, weight_hi = 0;
   std::vector<char> raised;   // per row, 1: it entered at a size below that of the constants of its block, or its block has none
   long lone_rows = 0;         // set by precondition(): raised rows that carry more than LONE_ROW of a direction alone
+  long lone_undone = 0;       // the same count where precondition() took the weights back itself (pmp::by_groups)
+  std::vector<long> weight_exp;   // per row the exponent e of weigh_rows(), which divided it by 2^e
   long nblk_bounding = 0, m_bounding = 0;
   // Two feasible points are at most `radius` apart in the solver's variables: 2 sqrt(sum d^2) over the bounding blocks,
   // each PSD with trace d in its metric frame.  Only for an inner product over bounding rows alone; 0 if unknown.
@@ -260,9 +292,12 @@ inline Mag err_mag(int32_t e) { return e == HiProblem::ERR_EXACT ? Mag() : mag_2
 namespace pmp {
 
 struct Span { const char* p; int len; };
-struct Cur { const char* p; const char* e; const char* base; };
+// quiet: an error is thrown (ParseStop) and not printed; the text is then parsed again by a cursor that prints it
+struct Cur { const char* p; const char* e; const char* base; bool quiet = false; };
+struct ParseStop {};
 
 [[noreturn]] inline void fail(const Cur& c, const char* msg) {
+  if (c.quiet) throw ParseStop();
   fprintf(stderr, "PMP parse error at byte %ld: %s\n", (long)(c.p - c.base), msg);
   end_now(1);
 }
@@ -280,7 +315,12 @@ inline bool peek(Cur& c, char ch) { ws(c); return c.p < c.e && *c.p == ch; }
 inline Span str(Cur& c) {
   expect(c, '"');
   const char* s = c.p;
-  while (c.p < c.e && *c.p != '"') { if (*c.p == '\\') ++c.p; ++c.p; }
+  for (;;) {
+    c.p = decimal::digits_end(c.p, c.e);
+    if (c.p >= c.e || *c.p == '"') break;
+    if (*c.p == '\\') ++c.p;
+    ++c.p;
+  }
   if (c.p >= c.e) fail(c, "unterminated string");
   Span r{s, (int)(c.p - s)};
   ++c.p;
@@ -319,6 +359,8 @@ inline void skip(Cur& c) {
 inline bool key_is(Span s, const char* k) { return (int)strlen(k) == s.len && memcmp(s.p, k, s.len) == 0; }
 // A number of the file into x, rounded to nearest; returns whether that rounding changed it.
 inline bool set_span(Mp& x, Span s, std::string& buf) {
+  const int quick = decimal::read(x.v, s.p, s.p + s.len);
+  if (quick >= 0) return quick != 0;
   buf.assign(s.p, s.len);
   char* end;
   const int inexact = mpfr_strtofr(x.v, buf.c_str(), &end, 10, MPFR_RNDN);
@@ -339,6 +381,14 @@ inline bool span_is_zero(Span s) {
   std::string buf;
   const bool rounded = set_span(x, s, buf);
   return mpfr_zero_p(x.v) && !rounded;   // (a zero that was rounded is a number too small to hold: not zero)
+}
+// The same for a quiet cursor: a text that decimal::read does not decide, which may be no number, stops the parse.
+inline bool span_is_zero(const Cur& c, Span s) {
+  if (!c.quiet) return span_is_zero(s);
+  Mp x;
+  const int read = decimal::read(x.v, s.p, s.p + s.len);
+  if (read < 0) throw ParseStop();
+  return mpfr_zero_p(x.v) && read == 0;
 }
 
 // Is a symmetric d x d matrix (M, packed, destroyed) PSD?  +1 yes, -1 no, 0 the precision does not decide.  By
@@ -407,6 +457,7 @@ inline Mag mag_sqrt(const Mag& a) {
 struct RawBlock {
   int d = 0;
   const char* begin = nullptr;
+  BlockPrint print;              // of the text of the block, from begin on (with keep_prints)
   std::vector<Span> ent;         // lower triangle, packed order, nz spans per entry
   // the keys of the block other than "polynomials", with the text of their values
   std::vector<std::pair<Span, Span>> keys;
@@ -415,6 +466,7 @@ struct RedBlock {
   int d = 0, r = 0;
   bool bounding = false;   // has a constant-trace frame (reduce_block): its rows are metric rows
   long orig = -1;          // index of the block in the input file
+  BlockPrint print;        // RawBlock::print
   std::vector<Mp> Ginv;    // r x r: (block rows) = Ginv (metric rows), bounding blocks only
   std::vector<Mp> Abar;    // r x n
   std::vector<Mp> B;       // p x r
@@ -475,7 +527,7 @@ inline void parse_matrix(Cur& c, RawBlock& rb, int nz) {
             while (peek(c, ',')) {
               ++c.p;
               Span hi = num(c);
-              if (!span_is_zero(hi)) fail(c, "polynomial of degree > 0: only degree-0 (sampled) programs are supported");
+              if (!span_is_zero(c, hi)) fail(c, "polynomial of degree > 0: only degree-0 (sampled) programs are supported");
             }
           }
           expect(c, ']');
@@ -526,7 +578,133 @@ inline void parse_block(Cur& c, RawBlock& rb, int nz) {
     break;
   }
   if (!got) fail(c, "block without \"polynomials\"");
+  if (keep_prints) rb.print = print_of_text(rb.begin, (size_t)(c.p - rb.begin));
 }
+
+// Where the blocks of the array begin, found by all threads in one pass over its text.  The text is cut in pieces; of a
+// piece one learns without knowing what stands before it: the number of its quotes, and for both states in which it may begin
+// (outside a string, inside one) by how much it changes the depth of the brackets, the lowest depth that a closing bracket
+// leaves, and where a { stands at which depth.  Then
+// the pieces are put together in order.  ok false: a backslash, or an array that does not end; skip() goes over it then.
+#ifndef SCONE_PMP_PIECE
+#define SCONE_PMP_PIECE (1L << 22)   // bytes; a small value is for the tests of this code
+#endif
+struct BlockIndex {
+  bool ok = false;
+  std::vector<const char*> start;   // the { of every object that stands in the array itself, in order
+  const char* close = nullptr;      // the ] of the array
+
+  // c stands at the array; if ok, on return it stands behind it, where skip(c) would leave it
+  void find(Cur& c) {
+    ok = false;
+    start.clear();
+    ws(c);
+    if (c.p >= c.e || *c.p != '[') return;
+    const char* const open = c.p;
+    const long PIECE = SCONE_PMP_PIECE, total = (long)(c.e - open), np = (total + PIECE - 1) / PIECE;
+    struct Brace { const char* at; long depth; };
+    struct Piece { bool odd = false, backslash = false; long change[2] = {0, 0}, lowest[2] = {LONG_MAX / 2, LONG_MAX / 2}; std::vector<Brace> brace[2]; };
+    std::vector<Piece> piece((size_t)np);
+#pragma omp parallel for schedule(dynamic, 1)
+    for (long i = 0; i < np; ++i) {
+      Piece local;                  // (written once at the end: no two threads in one cache line)
+      const char* p = open + i * PIECE;
+      const char* const e = open + std::min(total, (i + 1) * PIECE);
+      int in = 0;                   // which of the two states applies here, if the piece begins outside a string
+      while (p < e) {
+        const char ch = *p;
+        if (decimal::digit(ch)) { p = decimal::digits_end(p, e); continue; }
+        if (ch == '"') in ^= 1;
+        else if (ch == '\\') { local.backslash = true; break; }
+        else if (ch == '{' || ch == '[') {
+          if (ch == '{') local.brace[in].push_back(Brace{p, local.change[in]});
+          ++local.change[in];
+        } else if (ch == '}' || ch == ']') local.lowest[in] = std::min(local.lowest[in], --local.change[in]);
+        ++p;
+      }
+      local.odd = in != 0;
+      piece[(size_t)i] = std::move(local);
+    }
+    long depth = 0;
+    int state = 0;
+    for (long i = 0; i < np; ++i) {
+      const Piece& q = piece[(size_t)i];
+      if (depth + q.lowest[state] <= 0) {   // (the lowest depth behind a closing bracket) the array ends in this piece
+        const char* p = open + i * PIECE;
+        const char* const e = open + std::min(total, (i + 1) * PIECE);
+        for (; p < e; ++p) {
+          if (*p == '\\') return;
+          if (*p == '"') { state ^= 1; continue; }
+          if (state) continue;
+          if (*p == '{' && depth == 1) start.push_back(p);
+          if (*p == '{' || *p == '[') ++depth;
+          else if ((*p == '}' || *p == ']') && --depth == 0) { close = p; break; }
+        }
+        if (p >= e || *p != ']') return;
+        c.p = close + 1;
+        ok = true;
+        return;
+      }
+      if (q.backslash) return;
+      for (const Brace& b : q.brace[state])
+        if (depth + b.depth == 1) start.push_back(b.at);
+      depth += q.change[state];
+      state ^= q.odd ? 1 : 0;
+    }
+  }
+};
+
+// The next blocks of the array into batch[0], batch[1], ...: at most `most`; returns their number.  With an index of the
+// array they are parsed by all threads, quietly; the first block that does not parse, or behind which there is no comma and
+// next block, is parsed again from its first byte in the order of the file, as every block is without an index: what is
+// printed then is what is printed without the threads.
+struct BlockReader {
+  BlockIndex index;
+  Cur c{nullptr, nullptr, nullptr};
+  bool done = false;
+  size_t next = 0;                  // the block to come, in index.start
+
+  void open(const char* array, const char* end, const char* base) {
+    c = Cur{array, end, base};
+    expect(c, '[');
+    done = peek(c, ']');
+    next = 0;
+    if (done || index.start.empty() || c.p != index.start[0]) index.ok = false;
+  }
+  int read(std::vector<RawBlock>& batch, int most, int nz) {
+    int nb = 0;
+    if (done) return 0;
+    if (index.ok) {
+      const std::vector<const char*>& start = index.start;
+      const int want = (int)std::min<size_t>((size_t)most, start.size() - next);
+      std::vector<char> good((size_t)want, 0);
+#pragma omp parallel for schedule(dynamic, 4)
+      for (int i = 0; i < want; ++i) {
+        Cur q{start[next + i], c.e, c.base, true};
+        try {
+          parse_block(q, batch[i], nz);
+          ws(q);
+          if (next + i + 1 == start.size()) good[i] = q.p == index.close;
+          else if (peek(q, ',')) { ++q.p; ws(q); good[i] = q.p == start[next + i + 1]; }
+        } catch (const ParseStop&) {}
+      }
+      while (nb < want && good[nb]) ++nb;
+      next += (size_t)nb;
+      if (nb == want) {
+        if (next == start.size()) done = true;
+        return nb;
+      }
+      index.ok = false;             // block nb of the batch, and what follows it, in the order of the file
+      c.p = start[next];
+    }
+    while (nb < most && !done) {
+      parse_block(c, batch[nb++], nz);
+      if (peek(c, ',')) ++c.p;
+      else { expect(c, ']'); done = true; }
+    }
+    return nb;
+  }
+};
 
 inline void parse_num_array(Cur& c, std::vector<Span>& out) {
   expect(c, '[');
@@ -663,12 +841,31 @@ inline void reduce_block(const RawBlock& rb, int nz, int inorm, const std::vecto
     hook->substitute(number, rb, nz, inorm, out.c, A, n, out, cerr, Aerr);
     if (out.settled || !out.refused.empty()) { out.r = 0; return; }
   }
-  Mp maxn(0);
+  // Where the numbers of an entry are, columns from[a] to to[a] - 1 (zeros before and after: an entry that depends on some of the
+  // variables only); and the entries that repeat an earlier one, or its opposite, number for number (`as` and `flip`: a complex matrix
+  // in real form holds most of its entries more than once).  What follows does the same operations on them, whose results are the same
+  // up to that sign, to the last bit: they are done once.
+  std::vector<int> from(p, n), to(p, 0), as(p);
+  std::vector<char> flip(p, 0);
   for (int a = 0; a < p; ++a) {
-    Mp v = dot_k(&A[(size_t)a * n], &A[(size_t)a * n], n);
-    if (v > maxn) maxn = v;
+    const Mp* const row = &A[(size_t)a * n];
+    for (int k = 0; k < n; ++k) if (!mpfr_zero_p(row[k].v)) { from[a] = k; break; }
+    for (int k = n; k > from[a]; --k) if (!mpfr_zero_p(row[k - 1].v)) { to[a] = k; break; }
+    as[a] = a;
+    for (int b = 0; b < a && from[a] < to[a]; ++b) {
+      if (as[b] != b || from[b] != from[a] || to[b] != to[a]) continue;
+      const Mp* const other = &A[(size_t)b * n];
+      const bool turned = mpfr_signbit(row[from[a]].v) != mpfr_signbit(other[from[a]].v);
+      bool equal = true;
+      for (int k = from[a]; k < to[a] && equal; ++k)
+        equal = mpfr_zero_p(row[k].v) ? mpfr_zero_p(other[k].v) != 0
+                                      : mpfr_cmpabs(row[k].v, other[k].v) == 0 && (mpfr_signbit(row[k].v) != mpfr_signbit(other[k].v)) == turned;
+      if (equal) { as[a] = b; flip[a] = turned; break; }
+    }
   }
-  if (mpfr_zero_p(maxn.v)) { out.r = 0; return; }
+  bool nothing = true;
+  for (int a = 0; a < p; ++a) if (from[a] < to[a]) nothing = false;
+  if (nothing) { out.r = 0; return; }
   out.cerr = cerr;
   if (p == 1) {
     out.r = 1;
@@ -679,20 +876,33 @@ inline void reduce_block(const RawBlock& rb, int nz, int inorm, const std::vecto
     return;
   }
   // (a copy: the reduction below works in place, and is measured against these at the end)
-  const std::vector<Mp> A0 = A;
+  std::vector<Mp> A0;
+  A0.reserve((size_t)p * n);
+  for (int a = 0; a < p; ++a)
+    for (int k = 0; k < n; ++k) {
+      if (as[a] == a && k >= from[a] && k < to[a]) A0.push_back(A[(size_t)a * n + k]);
+      else A0.push_back(Mp::none());
+    }
   // Rows of one block can differ in size by hundreds of orders of magnitude: dependence is judged on their directions,
   // so each row is normalised first.
   std::vector<Mp> sig(p);
   for (int a = 0; a < p; ++a) {
-    Mp v = dot_k(&A[(size_t)a * n], &A[(size_t)a * n], n);
+    if (as[a] != a) { sig[a] = sig[as[a]]; continue; }
+    if (from[a] >= to[a]) continue;
+    Mp* const row = &A[(size_t)a * n + from[a]];
+    const int len = to[a] - from[a];
+    Mp v = dot_k(row, row, len);
     if (mpfr_zero_p(v.v)) continue;
     sig[a] = sqrt(v);
     Mp inv = Mp(1) / sig[a];
-    for (int k = 0; k < n; ++k) mpfr_mul(A[(size_t)a * n + k].v, A[(size_t)a * n + k].v, inv.v, MPFR_RNDN);
+    for (int k = 0; k < len; ++k) mpfr_mul(row[k].v, row[k].v, inv.v, MPFR_RNDN);
   }
   Mp thr(1);
   mpfr_mul_2si(thr.v, thr.v, -2 * tolbits, MPFR_RNDN);
-  std::vector<Mp> Qr((size_t)p * n), coef((size_t)p * p);
+  std::vector<Mp> Qr, coef((size_t)p * p), size2(p);
+  Qr.reserve((size_t)std::min(p, 8) * n);
+  std::vector<int> qfrom, qto;       // where the numbers of a row of Qr are
+  std::vector<char> moved(p, 1);     // the row has changed since size2, its squared length, was taken
   int r = 0;
   for (int step = 0; step < p; ++step) {
     // Among the rows whose normalised residual passes, the pivot is the largest in original size: each column of coef
@@ -700,18 +910,41 @@ inline void reduce_block(const RawBlock& rb, int nz, int inorm, const std::vecto
     int best = -1;
     Mp bn(0), bsize(0);
     for (int a = 0; a < p; ++a) {
-      Mp v = dot_k(&A[(size_t)a * n], &A[(size_t)a * n], n);
+      if (as[a] != a || from[a] >= to[a]) continue;
+      if (moved[a]) {
+        const Mp* const row = &A[(size_t)a * n + from[a]];
+        size2[a] = dot_k(row, row, to[a] - from[a]);
+        moved[a] = 0;
+      }
+      const Mp& v = size2[a];
       if (!(v > thr)) continue;
       Mp sz = v * sig[a] * sig[a];
       if (best < 0 || sz > bsize) { bsize = sz; bn = v; best = a; }
     }
     if (best < 0) break;
     Mp inv = Mp(1) / sqrt(bn);
-    for (int k = 0; k < n; ++k) Qr[(size_t)r * n + k] = A[(size_t)best * n + k] * inv;
+    qfrom.push_back(from[best]);
+    qto.push_back(to[best]);
+    for (int k = 0; k < n; ++k) {
+      if (k >= from[best] && k < to[best]) Qr.push_back(A[(size_t)best * n + k] * inv);
+      else Qr.push_back(Mp());
+    }
     for (int a = 0; a < p; ++a) {
-      Mp cf = dot_k(&A[(size_t)a * n], &Qr[(size_t)r * n], n);
+      if (as[a] != a) {
+        Mp& cf = coef[(size_t)a * p + r];
+        cf = coef[(size_t)as[a] * p + r];
+        if (flip[a]) mpfr_neg(cf.v, cf.v, MPFR_RNDN);
+        continue;
+      }
+      const int f = std::max(from[a], qfrom[r]), e = std::min(to[a], qto[r]);
+      if (f >= e) continue;   // (no column in common: their product is zero)
+      Mp cf = dot_k(&A[(size_t)a * n + f], &Qr[(size_t)r * n + f], e - f);
       coef[(size_t)a * p + r] = cf;
-      axpy_k(-cf, &Qr[(size_t)r * n], &A[(size_t)a * n], n);
+      if (mpfr_zero_p(cf.v)) continue;
+      axpy_k(-cf, &Qr[(size_t)r * n + qfrom[r]], &A[(size_t)a * n + qfrom[r]], qto[r] - qfrom[r]);
+      from[a] = std::min(from[a], qfrom[r]);
+      to[a] = std::max(to[a], qto[r]);
+      moved[a] = 1;
     }
     ++r;
   }
@@ -794,12 +1027,21 @@ inline void reduce_block(const RawBlock& rb, int nz, int inorm, const std::vecto
   // U Qr otherwise (the block's own rows)
   const std::vector<Mp>& Lr = out.bounding ? Lm : L;
   out.Abar.resize((size_t)r * n);
-  for (int q = 0; q < r; ++q)
-    for (int k = 0; k < n; ++k) {
-      Mp acc(0);
-      for (int q2 = q; q2 < r; ++q2) acc += Lr[(size_t)q2 * r + q] * Qr[(size_t)q2 * n + k];
-      out.Abar[(size_t)q * n + k] = acc;
+  std::vector<int> afrom(r, n), ato(r, 0);   // where the numbers of a row of Abar are
+  for (int q = 0; q < r; ++q) {
+    Mp t;
+    for (int q2 = q; q2 < r; ++q2) {
+      const Mp& l = Lr[(size_t)q2 * r + q];
+      if (mpfr_zero_p(l.v)) continue;
+      afrom[q] = std::min(afrom[q], qfrom[q2]);
+      ato[q] = std::max(ato[q], qto[q2]);
+      for (int k = qfrom[q2]; k < qto[q2]; ++k) {
+        Mp& acc = out.Abar[(size_t)q * n + k];
+        mpfr_mul(t.v, l.v, Qr[(size_t)q2 * n + k].v, MPFR_RNDN);
+        mpfr_add(acc.v, acc.v, t.v, MPFR_RNDN);
+      }
     }
+  }
   if (out.bounding) {
     // Ginv = U U_m^{-1}  (upper triangular): block rows = Ginv * metric rows
     out.Ginv.assign((size_t)r * r, Mp());
@@ -819,16 +1061,19 @@ inline void reduce_block(const RawBlock& rb, int nz, int inorm, const std::vecto
     std::vector<Mag> aGA((size_t)r * n);
     if (out.bounding) {
       GA.assign((size_t)r * n, Mp());
+      Mp t;
       for (int a = 0; a < r; ++a)
-        for (int k = 0; k < n; ++k) {
-          Mp acc(0);
-          Mag ma;
-          for (int q = a; q < r; ++q) {
-            acc += out.Ginv[(size_t)a * r + q] * out.Abar[(size_t)q * n + k];
-            ma = ma + mag_top(out.Ginv[(size_t)a * r + q]) * mag_top(out.Abar[(size_t)q * n + k]);
+        for (int q = a; q < r; ++q) {
+          const Mp& g = out.Ginv[(size_t)a * r + q];
+          if (mpfr_zero_p(g.v)) continue;
+          const Mag gtop = mag_top(g);
+          for (int k = afrom[q]; k < ato[q]; ++k) {
+            const Mp& v = out.Abar[(size_t)q * n + k];
+            Mp& acc = GA[(size_t)a * n + k];
+            mpfr_mul(t.v, g.v, v.v, MPFR_RNDN);
+            mpfr_add(acc.v, acc.v, t.v, MPFR_RNDN);
+            aGA[(size_t)a * n + k] = aGA[(size_t)a * n + k] + gtop * mag_top(v);
           }
-          GA[(size_t)a * n + k] = acc;
-          aGA[(size_t)a * n + k] = ma;
         }
       rows = &GA;
     } else
@@ -837,22 +1082,33 @@ inline void reduce_block(const RawBlock& rb, int nz, int inorm, const std::vecto
     for (size_t i = 0; i < (size_t)p * r; ++i) aB[i] = mag_top(out.B[i]);
     out.err.assign((size_t)p * n, HiProblem::ERR_EXACT);
     const double ops = 2.0 * r + 4.0;
-    Mp acc;
+    Mp acc, t;
+    std::vector<Mag> known((size_t)p * n);   // what is left of a number, and its rounding
     for (int a = 0; a < p; ++a) {
       long top_left = LONG_MIN, top_row = LONG_MIN;   // exponents of the largest part that is left, and of the largest number of the entry
+      if (as[a] != a) {   // (the sizes are those of the entry that this one repeats)
+        for (int k = 0; k < n; ++k) out.err[(size_t)a * n + k] = err_exp(known[(size_t)as[a] * n + k] + Aerr[(size_t)a * n + k]);
+        continue;
+      }
       for (int k = 0; k < n; ++k) {
-        acc = A0[(size_t)a * n + k];
+        const Mp& was = A0[(size_t)a * n + k];
+        if (was.v[0]._mpfr_d) mpfr_set(acc.v, was.v, MPFR_RNDN);
+        else mpfr_set_zero(acc.v, 1);
         Mag terms = mag_top(acc);
         if (mpfr_regular_p(acc.v)) top_row = std::max(top_row, (long)mpfr_get_exp(acc.v));
         for (int q = 0; q < r; ++q) {
           const Mp& bq = out.B[(size_t)a * r + q];
           if (mpfr_zero_p(bq.v)) continue;
-          acc -= bq * (*rows)[(size_t)q * n + k];
+          const Mp& v = (*rows)[(size_t)q * n + k];
+          if (!mpfr_zero_p(v.v)) {
+            mpfr_mul(t.v, bq.v, v.v, MPFR_RNDN);
+            mpfr_sub(acc.v, acc.v, t.v, MPFR_RNDN);
+          }
           terms = terms + aB[(size_t)a * r + q] * aGA[(size_t)q * n + k];
         }
         if (mpfr_regular_p(acc.v)) top_left = std::max(top_left, (long)mpfr_get_exp(acc.v));
-        const Mag left = mag_top(acc);
-        out.err[(size_t)a * n + k] = err_exp(left + terms * u * ops + Aerr[(size_t)a * n + k]);
+        known[(size_t)a * n + k] = mag_top(acc) + terms * u * ops;
+        out.err[(size_t)a * n + k] = err_exp(known[(size_t)a * n + k] + Aerr[(size_t)a * n + k]);
       }
       if (top_left != LONG_MIN && top_row != LONG_MIN) out.red_bits = std::max(out.red_bits, top_left - top_row);
     }
@@ -876,6 +1132,7 @@ inline void read_blocks(const std::string& path, HiProblem& P, long tolbits, boo
 
   std::vector<Span> objS, nrmS;
   const char* blocks_begin = nullptr;
+  BlockReader blocks;
   Cur c{data, data + size, data};
   expect(c, '{');
   while (true) {
@@ -883,7 +1140,12 @@ inline void read_blocks(const std::string& path, HiProblem& P, long tolbits, boo
     expect(c, ':');
     if (key_is(k, "objective")) parse_num_array(c, objS);
     else if (key_is(k, "normalization")) parse_num_array(c, nrmS);
-    else if (key_is(k, "PositiveMatrixWithPrefactorArray")) { ws(c); blocks_begin = c.p; skip(c); }
+    else if (key_is(k, "PositiveMatrixWithPrefactorArray")) {
+      ws(c);
+      blocks_begin = c.p;
+      blocks.index.find(c);
+      if (!blocks.index.ok) skip(c);
+    }
     else skip(c);
     if (peek(c, ',')) { ++c.p; continue; }
     expect(c, '}');
@@ -937,23 +1199,17 @@ inline void read_blocks(const std::string& path, HiProblem& P, long tolbits, boo
   std::string refused_msg;
   const int BATCH = 512;
   std::vector<RawBlock> batch(BATCH);
-  Cur bc{blocks_begin, data + size, data};
-  expect(bc, '[');
-  bool done = peek(bc, ']');
+  blocks.open(blocks_begin, data + size, data);
   long nraw = 0;
-  while (!done) {
-    int nb = 0;
-    while (nb < BATCH && !done) {
-      parse_block(bc, batch[nb++], nz);
-      if (peek(bc, ',')) ++bc.p;
-      else { expect(bc, ']'); done = true; }
-    }
+  while (!blocks.done) {
+    const int nb = blocks.read(batch, BATCH, nz);
     std::vector<RedBlock> red(nb);
 #pragma omp parallel for schedule(dynamic, 4)
     for (int i = 0; i < nb; ++i) reduce_block(batch[i], nz, inorm, nrm, P.unit_norm, tolbits, red[i], hook, nraw + i, &nrmS, may_bound);
     for (int i = 0; i < nb; ++i) {
       RedBlock& rb = red[i];
       rb.orig = nraw;
+      rb.print = batch[i].print;
       ++nraw;
       if (singles && rb.side) singles->push_back(Single{rb.orig, (size_t)(batch[i].begin - data), rb.sig, rb.side});
       if (!rb.refused.empty()) {   // (the first such block of the file: the same at every run)
@@ -1016,6 +1272,7 @@ inline void read_blocks(const std::string& path, HiProblem& P, long tolbits, boo
     RedBlock& rb = kept[order[oi]];
     P.d.push_back(rb.d);
     P.orig.push_back(rb.orig);
+    if (keep_prints) P.print.push_back(rb.print);
     P.r.push_back(rb.r);
     P.offR.push_back(P.m);
     P.offS.push_back(P.ptot);
@@ -1032,7 +1289,9 @@ inline void read_blocks(const std::string& path, HiProblem& P, long tolbits, boo
     if (oi + 1 == P.nblk_metric) P.m_metric = P.m;
   }
   const long m = P.m;
-  P.Q.resize((size_t)m * n);
+  P.Q.clear();
+  P.Q.reserve((size_t)m * n);
+  for (size_t i = 0; i < (size_t)m * n; ++i) P.Q.push_back(Mp::none());   // (every one is moved to below)
   P.err_row.clear();
   P.err_ent.assign((size_t)P.ptot * n, HiProblem::ERR_EXACT);
   P.c_err.assign((size_t)P.ptot, Mag());
@@ -1070,6 +1329,13 @@ inline void metric_over_all_rows(HiProblem& P) {
   P.nblk_metric = P.nblk;
   P.m_metric = P.m;
 }
+
+// Set by the driver for a run with a direct start: the exact products are made group by group where no row links the unknowns of
+// one group with those of another (src/groups.hpp), and nothing is written before all of it is known to be good, so that weights of
+// the rows that turn out to do harm (lone_rows) are taken back without reading the file again.  Off: one product for all, as
+// before 1.0, whose rounding fills the zeros between the groups.
+inline bool by_groups = false;
+enum { GROUPS_MIN_N = 32 };   // fewer unknowns: groups are not looked for
 
 // ---- weights of the rows --------------------------------------------------------------------------------------------
 // The start of the centring gives every block a slack of one in the units that the inner product over all rows sets.  A row
@@ -1260,6 +1526,7 @@ inline void weigh_rows(HiProblem& P) {
   P.weight_lo = lo;
   P.weight_hi = hi;
   P.raised.swap(raised);
+  P.weight_exp = ex;
 #pragma omp parallel for schedule(dynamic, 16)
   for (long i = 0; i < m; ++i) {
     const long j = block_of[i], e = ex[i];
@@ -1278,6 +1545,42 @@ inline void weigh_rows(HiProblem& P) {
       mpfr_mul_2si(g.v, g.v, e, MPFR_RNDN);
     }
   }
+}
+
+// Takes back what weigh_rows() did, exactly: the rows and the maps are again those of a reading without weights.
+inline void unweigh_rows(HiProblem& P) {
+  const int n = P.n;
+#pragma omp parallel for schedule(dynamic, 16)
+  for (long j = 0; j < P.nblk; ++j) {
+    const int r = P.r[j];
+    for (int q = 0; q < r; ++q) {
+      const long i = P.offR[j] + q, e = P.weight_exp[i];
+      if (e == 0) continue;
+      for (int k = 0; k < n; ++k) {
+        Mp& v = P.Q[(size_t)k * P.m + i];
+        mpfr_mul_2si(v.v, v.v, e, MPFR_RNDN);
+        if (!P.err_row.empty()) {
+          // (weigh_rows() took er to err_exp(2^er 2^-e) = er - e + 1)
+          int32_t& er = P.err_row[(size_t)k * P.m + i];
+          if (er != HiProblem::ERR_EXACT) er = (int32_t)std::max<long>(INT32_MIN + 1, std::min<long>(INT32_MAX, (long)er + e - 1));
+        }
+      }
+      for (int a = 0; a < r; ++a) {
+        Mp& g = P.Ginv[P.offG[j] + (size_t)a * r + q];
+        mpfr_mul_2si(g.v, g.v, -e, MPFR_RNDN);
+      }
+    }
+  }
+  if (P.unframed) {
+    P.offG.clear();
+    P.Ginv.clear();
+    P.nblk_metric = P.m_metric = 0;
+    P.unframed = false;
+  }
+  P.weighted = false;
+  P.weight_lo = P.weight_hi = 0;
+  P.raised.clear();
+  P.weight_exp.clear();
 }
 
 // The change of variables as the rest of the program sees it: each map is a product with Rp or Tp, or a triangular
@@ -1582,6 +1885,79 @@ enum class Preconditioned {
   // (returned only to a caller that set OrthoChoice::keep)
   , rows_again_wider   // 72 bits do not reach the scales of the file, 120 would: read P again for OrthoChoice::wide
 };
+// orthonormalise() for each group alone (count 1: for the whole).  Nothing is written if one of them fails.  With weights of the rows
+// (P.raised) the rows that carry more than LONE_ROW of a direction alone are counted before anything is written: *lone; if there is
+// one, nothing is written either, and the result is false with an empty res.why.
+inline bool orthonormalise_groups(HiProblem& P, const Groups& G, const ortho_modular::Call& call, ortho_modular::Result& res, long* lone) {
+  const long m = P.m;
+  const int n = P.n, count = std::max(1, G.count);
+  *lone = 0;
+  res = ortho_modular::Result();
+  res.depth = -1e300;
+  std::vector<std::vector<long>> rows(count);
+  std::vector<ortho_modular::Pending> part(count);
+  if (count > 1)
+    for (long i = 0; i < m; ++i) if (G.row[i] >= 0) rows[G.row[i]].push_back(i);
+  // the numbers of group g, out of P.Q into an array of their own or back
+  auto move = [&](const int g, std::vector<Mp>& Q, const bool out) {
+    const std::vector<int>& cols = G.cols[g];
+    const long mg = (long)rows[g].size();
+    if (out) {
+      Q.clear();
+      Q.reserve((size_t)mg * cols.size());
+      for (size_t i = 0; i < (size_t)mg * cols.size(); ++i) Q.push_back(Mp::none());
+    }
+#pragma omp parallel for schedule(static)
+    for (size_t a = 0; a < cols.size(); ++a)
+      for (long i = 0; i < mg; ++i) {
+        Mp& here = P.Q[(size_t)cols[a] * m + rows[g][i]];
+        Mp& there = Q[a * mg + i];
+        if (out) there = std::move(here);
+        else here = std::move(there);
+      }
+  };
+  std::vector<Mp> Q;
+  std::vector<double> square;
+  for (int g = 0; g < count; ++g) {
+    const long mg = count > 1 ? (long)rows[g].size() : m;
+    const int ng = count > 1 ? (int)G.cols[g].size() : n;
+    ortho_modular::Result one;
+    if (count > 1) move(g, Q, true);
+    const bool ok = ortho_modular::compute(count > 1 ? Q : P.Q, mg, ng, (size_t)ng * ng, call, one, part[g]);
+    if (count > 1) move(g, Q, false);
+    res.seconds += one.seconds;
+    res.depth = std::max(res.depth, one.depth);
+    res.rows_per_block = one.rows_per_block;
+    res.t_digits = one.t_digits;
+    if (one.zeros_must < 0 || res.zeros_must < 0) res.zeros_must = res.zeros_lost = -1;
+    else { res.zeros_must += one.zeros_must; res.zeros_lost += one.zeros_lost; }
+    res.zeros_seconds += one.zeros_seconds;
+    if (!ok) { res.why = one.why; return false; }
+    if (P.weighted) {   // |row of Q|^2 is the part of a direction that the row carries: at most 1
+      ortho_modular::row_squares(part[g], mg, ng, square);
+      for (long i = 0; i < mg; ++i) if (P.raised[count > 1 ? rows[g][i] : i] && square[i] > LONE_ROW) ++*lone;
+    }
+  }
+  if (*lone) return false;
+  const double t0 = omp_get_wtime();
+  for (int g = 0; g < count; ++g) {
+    if (count == 1) { ortho_modular::write_result(part[g], P.Q, m, n, P.Tp); continue; }
+    const std::vector<int>& cols = G.cols[g];
+    const int ng = (int)cols.size();
+    std::vector<Mp> T((size_t)ng * ng, Mp());
+    move(g, Q, true);
+    ortho_modular::write_result(part[g], Q, (long)rows[g].size(), ng, T);
+    move(g, Q, false);
+    part[g] = ortho_modular::Pending();
+    for (int a = 0; a < ng; ++a)
+      for (int b = a; b < ng; ++b) P.Tp[(size_t)cols[a] * n + cols[b]] = std::move(T[(size_t)a * ng + b]);
+  }
+  part.clear();
+  modmat::pool_clear();   // (the digits of the triangular matrices came from the pool, and have just gone back to it)
+  res.seconds += omp_get_wtime() - t0;
+  res.ok = true;
+  return true;
+}
 struct OrthoChoice {
   enum Mode { automatic, fast, gs };
   Mode mode = automatic;
@@ -1872,17 +2248,20 @@ inline Preconditioned precondition(HiProblem& P, bool verbose, const OrthoChoice
   // The squared norms of the columns of Abar, taken before Q replaces them, for kappa on the route without Rp:
   // column k of Rp is at most |column k of Abar| / sqrt(1 - dev) long.
   std::vector<Mag> acol2(n);
+  auto column_squares = [&]() {
 #pragma omp parallel for schedule(static)
-  for (int k = 0; k < n; ++k) {
-    const Mp* col = &P.Q[(size_t)k * m];
-    Mag acc;
-    for (long i = 0; i < m; ++i) {
-      if (mpfr_zero_p(col[i].v)) continue;
-      const Mag a = mag_top(col[i]);
-      acc = acc + a * a;
+    for (int k = 0; k < n; ++k) {
+      const Mp* col = &P.Q[(size_t)k * m];
+      Mag acc;
+      for (long i = 0; i < m; ++i) {
+        if (mpfr_zero_p(col[i].v)) continue;
+        const Mag a = mag_top(col[i]);
+        acc = acc + a * a;
+      }
+      acol2[k] = acc;
     }
-    acol2[k] = acc;
-  }
+  };
+  column_squares();
   const double t_begin = omp_get_wtime();
   if (oc.mode != OrthoChoice::gs) {
     char buf[400];
@@ -1909,7 +2288,26 @@ inline Preconditioned precondition(HiProblem& P, bool verbose, const OrthoChoice
       tried = true;
       P.ortho.developer = ortho_developer_note();
       if (!P.ortho.developer.empty()) fprintf(stderr, "  NOTE: %s\n", P.ortho.developer.c_str());
-      P.ortho.fast = ortho_modular::orthonormalise(P.Q, m, n, P.Tp, call, res);
+      if (by_groups) {
+        Groups groups;
+        if (n >= GROUPS_MIN_N) {
+          groups = find_groups(m, n, [&](long i, int k) { return mpfr_zero_p(P.Q[(size_t)k * m + i].v) != 0; });
+          for (int g = 0; g < groups.count && groups.count > 1; ++g)
+            if (groups.rows[g] < (long)groups.cols[g].size()) groups.count = 1;   // (dependent columns: the whole says why)
+        }
+        long lone = 0;
+        P.ortho.fast = orthonormalise_groups(P, groups, call, res, &lone);
+        if (lone) {   // the weights do harm: without them, from the rows that are still there
+          const double first = res.seconds;
+          unweigh_rows(P);
+          P.lone_undone = lone;
+          column_squares();
+          P.ortho.fast = orthonormalise_groups(P, groups, call, res, &lone);
+          res.seconds += first;
+        }
+        P.ortho.groups = P.ortho.fast ? std::max(1, groups.count) : 0;
+        if (P.ortho.groups > 1) for (const std::vector<int>& c : groups.cols) P.ortho.group_sizes.push_back((int)c.size());
+      } else P.ortho.fast = ortho_modular::orthonormalise(P.Q, m, n, P.Tp, call, res);
       if (oc.keep && oc.wide && oc.fault == OrthoChoice::fault_giveup2 && P.ortho.fast) {
         P.ortho.fast = false;
         res.why = "SCONE_KEEP_FAULT=giveup2 is set (a test)";
@@ -2674,6 +3072,7 @@ inline FileVerdict verify(const std::string& path, const std::vector<Mp>& y, int
   if (data == MAP_FAILED) { perror("mmap"); exit(1); }
   std::vector<Span> objS, nrmS;
   const char* blocks_begin = nullptr;
+  BlockReader blocks;
   Cur c{data, data + size, data};
   expect(c, '{');
   while (true) {
@@ -2681,7 +3080,12 @@ inline FileVerdict verify(const std::string& path, const std::vector<Mp>& y, int
     expect(c, ':');
     if (key_is(k, "objective")) parse_num_array(c, objS);
     else if (key_is(k, "normalization")) parse_num_array(c, nrmS);
-    else if (key_is(k, "PositiveMatrixWithPrefactorArray")) { ws(c); blocks_begin = c.p; skip(c); }
+    else if (key_is(k, "PositiveMatrixWithPrefactorArray")) {
+      ws(c);
+      blocks_begin = c.p;
+      blocks.index.find(c);
+      if (!blocks.index.ok) skip(c);
+    }
     else skip(c);
     if (peek(c, ',')) { ++c.p; continue; }
     expect(c, '}');
@@ -2722,18 +3126,11 @@ inline FileVerdict verify(const std::string& path, const std::vector<Mp>& y, int
   for (int k = 0; k < nz; ++k) { set_span(t, objS[k], buf); V.objective += t * z[k].v; }
   const int BATCH = 512;
   std::vector<RawBlock> batch(BATCH);
-  Cur bc{blocks_begin, data + size, data};
-  expect(bc, '[');
-  bool done = peek(bc, ']');
+  blocks.open(blocks_begin, data + size, data);
   long base = 0;
   Mp worst_all;
-  while (!done) {
-    int nb = 0;
-    while (nb < BATCH && !done) {
-      parse_block(bc, batch[nb++], nz);
-      if (peek(bc, ',')) ++bc.p;
-      else { expect(bc, ']'); done = true; }
-    }
+  while (!blocks.done) {
+    const int nb = blocks.read(batch, BATCH, nz);
     if (keep) keep->blocks.resize(base + nb);
 #pragma omp parallel
     {

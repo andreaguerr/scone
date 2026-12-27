@@ -21,3 +21,7 @@ bound.
 
 `expected_output.txt` and `expected_out.txt` are the report and the file `out/out.txt`
 of one run, with every time replaced by the letter T.
+
+`README.md` of the top folder, "A sequence of similar problems", uses this file for a hot
+start: it takes the three unitarity conditions at the energy s = 29.9 out of the file,
+solves what is left, and solves the whole file from there.

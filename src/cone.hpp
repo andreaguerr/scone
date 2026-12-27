@@ -83,6 +83,11 @@ inline long decimal_exponent(const char* p, const char* q) {
 inline bool set_number(Mp& x, const char* p, const char* q, char* rounded = nullptr, bool* range = nullptr) {
   bool nonzero;
   if (!decimal_p(p, q, &nonzero)) return false;
+  const int quick = decimal::read(x.v, p, q);   // (it decides on exponents up to 2000 only: far inside DECIMAL_RANGE)
+  if (quick >= 0) {
+    if (rounded) *rounded = quick != 0;
+    return true;
+  }
   char small[512];
   std::string big;
   const size_t len = (size_t)(q - p);
@@ -2208,6 +2213,16 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
       }
     }
   }
+  std::vector<BlockPrint> prints;   // (keep_prints) of the text of every record, its lines from the first to the last
+  if (keep_prints) {
+    prints.resize((size_t)nblk);
+#pragma omp parallel for schedule(dynamic, 16)
+    for (long j = 0; j < nblk; ++j) {
+      const Rec& rec = F.recs[order[j]];
+      const char* p = lines[rec.line].p;
+      prints[j] = print_of_text(p, (size_t)(lines[rec.line + entry_lines(rec)].e - p));
+    }
+  }
   // ---- pairs of opposite records (see "two opposite records: an equality") ----
   // paired[j]: block j is one of the two records of a pair.  tied[j]: a multiple of a pair's equality, constant included
   // (2), or in its row alone (1).  tie_pair[j]: the block of the first record of that pair.
@@ -2805,6 +2820,7 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
   if (n_dropped || n_thinned) {
     std::vector<int> nd, nr;
     std::vector<long> noffR, noffS, noffB, norig, from;   // from: the old place of each new row
+    std::vector<BlockPrint> nprints;
     std::vector<double> ndiam2;
     std::vector<Mp> nB, nc, neta;
     std::vector<Mag> ncerr;
@@ -2824,6 +2840,7 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
       nd.push_back(d2); nr.push_back(r2);
       noffR.push_back(nm); noffS.push_back(nptot); noffB.push_back((long)nB.size());
       norig.push_back(P.orig[j]);
+      if (keep_prints) nprints.push_back(prints[j]);
       ndiam2.push_back(diam2[j]);
       neta.push_back(eta[j]);
       for (int a = 0; a < d2; ++a)
@@ -2852,11 +2869,13 @@ inline bool read_once(const std::string& path, HiProblem& P, bool metric_all, bo
     cerr.swap(ncerr);
     P.B.swap(nB); P.c.swap(nc);
     P.d.swap(nd); P.r.swap(nr); P.offR.swap(noffR); P.offS.swap(noffS); P.offB.swap(noffB); P.orig.swap(norig);
+    prints.swap(nprints);
     diam2.swap(ndiam2);
     eta.swap(neta);
     P.nblk = kept; P.m = nm; P.ptot = nptot;
     nbound = nb; mbound = nmb;
   }
+  P.print.swap(prints);
   if (P.nblk == 0 && P.n > 0) {
     fprintf(stderr, "%s: no inequality constraint depends on y%s: nothing bounds the objective\n", path.c_str(),
             P.n_full ? " once the equalities are imposed" : "");

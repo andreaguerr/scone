@@ -44,6 +44,10 @@ inline Mp to_mp(double x) { return Mp(x); }
 inline Mp to_mp(const dd& x) { Mp r(x.hi); mpfr_add_d(r.v, r.v, x.lo, MPFR_RNDN); return r; }
 inline Mp to_mp(const Mp& x) { return Mp::rounded(x); }
 
+inline bool is_zero(double x) { return x == 0.0; }
+inline bool is_zero(const dd& x) { return x.hi == 0.0 && x.lo == 0.0; }
+inline bool is_zero(const Mp& x) { return mpfr_zero_p(x.v) != 0; }
+
 inline void set_zero(double& x) { x = 0.0; }
 inline void set_zero(dd& x) { x.hi = 0.0; x.lo = 0.0; }
 inline void set_zero(Mp& x) { mpfr_set_zero(x.v, 1); }

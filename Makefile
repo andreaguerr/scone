@@ -28,8 +28,8 @@ CXXFLAGS = -std=c++17 -O3 $(ARCH) -Wall -Wno-unknown-pragmas $(OMP)
 VERSION := $(shell head -n 1 VERSION 2>/dev/null | tr -cd '0-9A-Za-z.+-')
 VERSION_FLAG = $(if $(VERSION),-DSCONE_VERSION='"$(VERSION)"')
 
-HDR = src/mp.hpp src/dd.hpp src/real.hpp src/smallmat.hpp src/syrk_tiles.hpp src/modmat.hpp src/ortho_modular.hpp src/pmp.hpp src/cone.hpp src/ipm.hpp src/sdpb_out.hpp
-HDR += src/qr_precond.hpp src/qr_check.hpp
+HDR = src/decimal.hpp src/mp.hpp src/dd.hpp src/real.hpp src/smallmat.hpp src/syrk_tiles.hpp src/modmat.hpp src/ortho_modular.hpp src/pmp.hpp src/cone.hpp src/ipm.hpp src/sdpb_out.hpp
+HDR += src/qr_precond.hpp src/qr_check.hpp src/path_file.hpp src/groups.hpp src/chol_tiles.hpp src/doubles.hpp
 
 # (The compiler and the processor flag of the build are written to build/built_with, for "make check".)
 build/scone: src/main.cpp $(HDR) $(wildcard VERSION)
@@ -46,8 +46,11 @@ build/scone: src/main.cpp $(HDR) $(wildcard VERSION)
 # A third part follows: the self-test of the QR route (tests/qr_selftest.sh), which does for the fast
 # routine of the triangular factor, and for the check that the solver puts behind it, what the second
 # does for the product: every entry of the factor against a factor computed at 640 bits, one hash per
-# test matrix, and no wrong factor past the check.  The target fails if any of the three fails.
-# The two self-tests are built with the compiler and the processor flag with which build/scone was
+# test matrix, and no wrong factor past the check.
+# The fourth part is the self-test of the conversion of decimal text (tests/decimal_selftest.sh): src/decimal.hpp against
+# mpfr_strtofr on 200000 texts.  The fifth (tests/factor_selftest.sh) does for the Cholesky factors in double-double and in
+# machine numbers what the second does for the product.  The target fails if any of the five fails.
+# The self-tests are built with the compiler and the processor flag with which build/scone was
 # built (build/built_with), also when "make check" is given neither: a plain "make check" after
 # "make ARCH=..." or "make CXX=..." tests that build, and not another one.
 # (python3 -u: every line of the tests is written when it is known, also when the output goes to a file.)
@@ -57,6 +60,8 @@ check: build/scone
 	BUILT_CXX="$(CXX)"; BUILT_ARCH="$(ARCH)"; [ -f build/built_with ] && . ./build/built_with; \
 	CXX="$$BUILT_CXX" ARCH="$$BUILT_ARCH" tests/syrk_selftest.sh || status=1; \
 	CXX="$$BUILT_CXX" ARCH="$$BUILT_ARCH" tests/qr_selftest.sh || status=1; \
+	CXX="$$BUILT_CXX" ARCH="$$BUILT_ARCH" tests/decimal_selftest.sh || status=1; \
+	CXX="$$BUILT_CXX" ARCH="$$BUILT_ARCH" tests/factor_selftest.sh || status=1; \
 	exit $$status
 
 clean:

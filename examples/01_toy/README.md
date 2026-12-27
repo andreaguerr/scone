@@ -17,6 +17,6 @@ a bound just below 2.6 and an upper bound just above it, the last line `verdict:
 optimal, certified`, and exit status 0. `expected_output.txt` is the
 report of one run and `expected_out.txt` its file `out/out.txt`, both with every time
 replaced by the letter T. On another machine the numbers at the level of rounding
-differ: the residual columns of the two tables, `eta`, `|e|`, the last number of the
+differ: the residual columns of the table, `eta`, `|e|`, the last number of the
 line `relative gap`, and the digits of the two bounds beyond the gap. `docs/OUTPUT.md`
 explains the report line by line.

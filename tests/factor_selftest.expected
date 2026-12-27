@@ -1,0 +1,50 @@
+3052d06504e02032  machine numbers: S += A^T A, 1 x 1
+f7774342b0e9a654  machine numbers: S -= A^T A, 1 x 1
+8987030fb8bbdf90  machine numbers: S += A^T A, 1 x 9
+3251c2fa615a4247  machine numbers: S -= A^T A, 1 x 9
+3a07e0c7dae62262  machine numbers: S += A^T A, 3 x 40
+bd2063b75de04fc2  machine numbers: S -= A^T A, 3 x 40
+f113989aeb9a0fdc  machine numbers: S += A^T A, 191 x 7
+657b5df212876c2f  machine numbers: S -= A^T A, 191 x 7
+ac48d7ae1d46fa65  machine numbers: S += A^T A, 192 x 8
+bac76d208210c247  machine numbers: S -= A^T A, 192 x 8
+3d6bb6fb1ba5a878  machine numbers: S += A^T A, 193 x 24
+e8a12fd0d2b9561b  machine numbers: S -= A^T A, 193 x 24
+e50e35f0a39c2125  machine numbers: S += A^T A, 193 x 25
+f16c8ad34ddeb54b  machine numbers: S -= A^T A, 193 x 25
+acbdf3d15b6e832a  machine numbers: S += A^T A, 500 x 23
+da3a1fe0d0b754bb  machine numbers: S -= A^T A, 500 x 23
+ada2d69193bac14c  machine numbers: S += A^T A, 385 x 97
+6c7b7ad46f65bb99  machine numbers: S -= A^T A, 385 x 97
+14a4889854d08c20  machine numbers: S += A^T A, 64 x 200
+a84ff55b138c51b1  machine numbers: S -= A^T A, 64 x 200
+85e89573083febd6  machine numbers: S += A^T A, 1000 x 131
+58d80664ded6fd0f  machine numbers: S -= A^T A, 1000 x 131
+5e6c061dc2e8dea9  machine numbers: S += A^T A, 2000 x 48
+c96c6f60408b2089  machine numbers: S -= A^T A, 2000 x 48
+8312c0c18187d71c  machine numbers: S += A^T A, 130 x 33
+effa4c7e29731bb2  machine numbers: S -= A^T A, 130 x 33
+898ab1d5aca8e258  machine numbers: S = L L^T, n = 1
+2391fe870fc47705  machine numbers: the solve, n = 1
+7d75b17d5e8ab275  machine numbers: S = L L^T, n = 2
+6df94df3e8645a2f  machine numbers: the solve, n = 2
+592c6f270969ce69  machine numbers: S = L L^T, n = 31
+e94eda1b379b728d  machine numbers: the solve, n = 31
+3e32976366b93c6a  machine numbers: S = L L^T, n = 63
+58fdad95df7ed28f  machine numbers: the solve, n = 63
+9a523ad4cfc37e93  machine numbers: S = L L^T, n = 64
+3c5aad26fba8b959  machine numbers: the solve, n = 64
+2b4f02ace889f155  machine numbers: S = L L^T, n = 65
+711c8e9fa6cdd0ea  machine numbers: the solve, n = 65
+45746310e42dd145  machine numbers: S = L L^T, n = 100
+f458e173d439caf7  machine numbers: the solve, n = 100
+d8e5390636c763b7  machine numbers: S = L L^T, n = 128
+296fced07038359f  machine numbers: the solve, n = 128
+29d24c229a8adbd9  machine numbers: S = L L^T, n = 129
+67863d2fc3b87efe  machine numbers: the solve, n = 129
+e6f25d726ef1a64a  machine numbers: S = L L^T, n = 200
+4de19240f98c1714  machine numbers: the solve, n = 200
+9ba2b3aa9fac688e  machine numbers: S = L L^T, n = 333
+fec8fc0016996dc1  machine numbers: the solve, n = 333
+cdca5f0ff64532fb  machine numbers: S = L L^T, n = 520
+eda2dd675f793854  machine numbers: the solve, n = 520
