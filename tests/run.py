@@ -14,8 +14,9 @@ before the options of the case itself (so a case that names an option keeps it):
 
     SCONE_TEST_ARGS="--ortho gs" python3 tests/run.py     the whole suite on Gram-Schmidt
     SCONE_TEST_ARGS="--schur dot" python3 tests/run.py    the whole suite with one dot product per entry
+    SCONE_TEST_ARGS="--schur tiles" python3 tests/run.py  the whole suite without factors in machine numbers
 
-The whole suite is meant to pass without SCONE_TEST_ARGS, with each of these two values, with the two together,
+The whole suite is meant to pass without SCONE_TEST_ARGS, with each of these values, with the first and the second together,
 and with "--threads N" added; and with every build (Apple clang, and g++ or clang with -ffp-contract=off, which
 do not fuse a*b + c in the old double-double arithmetic and take other paths to the same answers).  It is NOT
 meant to pass with "--ortho fast": two cases of "refused", unused_variable and unused_variable_after_equality,
@@ -73,10 +74,20 @@ Then comes "metric all" (the default reading of a matrix file whose reader takes
 and not all: the inner product over all rows, the bounding blocks in the frame in which they bound the unknowns; and
 behind a run on such a file that does not end with a certificate, the net: the same command line as --metric unitarity
 runs it, with the second attempt of the group "second attempt" where that run makes one).
-The last group is "weights" (--row-weights: the inner product over all rows in which each row has a weight of its own, the
+Then "matrix text" (how the text of a matrix file is cut into blocks by several threads: layouts, and the message for a
+damaged text).
+Then "weights" (--row-weights: the inner product over all rows in which each row has a weight of its own, the
 default; the files on which it matters, those on which it must change nothing, and the run without weights behind one that
 ends without a certificate).  The cases of the other groups about routes and refusals that this default avoids name
 --row-weights off (WEIGHTS_OFF below).
+Then "centred point" (--hot-start with a folder of the test versions before 1.0: the centring begins at the centred point of an
+earlier run).
+Then "hot start" (--save-start and --hot-start: the path goes on from an iterate of an earlier run's path, with the multipliers
+and slacks it had there; the file of these iterates is read and written in this program too, without a line of the solver).
+Then "direct" (--direct: the path from a generic start without a centring, the default, and the run of --direct off behind
+it).  The cases of the other groups about that run name --direct off (DIRECT_OFF below).
+The last group is "no solution" (exit status 3: multipliers that prove that no y satisfies the constraints; the claim checked in
+exact arithmetic, and problems that have a solution by a hair, which must never end so).
 
 A run on a matrix file can print more than one report, and its result is the last one ("the reports of one run",
 below).
@@ -99,6 +110,7 @@ import os
 import random
 import re
 import shlex
+import struct
 import subprocess
 import sys
 from decimal import Decimal
@@ -114,6 +126,9 @@ TEST_ARGS = shlex.split(os.environ.get("SCONE_TEST_ARGS", ""))
 # about those parts, written for the versions before it, run without the weights: a case names WEIGHTS_OFF, or its whole
 # group stands in without_weights().  The group "weights" has the default on the same files.
 WEIGHTS_OFF = ["--row-weights", "off"]
+# --direct (scone 1.0): with the default, on, a run from scratch begins with the direct start, and the run that this option's
+# off names follows only where that fails.  A group that tests that second run (the centring, its path, the larger starts) names it.
+DIRECT_OFF = ["--direct", "off"]
 
 
 class without_weights:
@@ -123,6 +138,15 @@ class without_weights:
 
     def __exit__(self, *_):
         del TEST_ARGS[:len(WEIGHTS_OFF)]
+
+
+class centring_first:
+    """the same with DIRECT_OFF"""
+    def __enter__(self):
+        TEST_ARGS[:0] = DIRECT_OFF
+
+    def __exit__(self, *_):
+        del TEST_ARGS[:len(DIRECT_OFF)]
 
 
 S2 = math.sqrt(2.0)
@@ -426,7 +450,7 @@ TOYS = [
      "scone-cone-problem 3\nn 2\nobjective 0 1 1\nD 1 0 0 1 0 0 1\n", ["--gap-rule", "distance", "--feas", "1e-25"], "within --feas 1.0e-25"),
     # a centring that fails is tried at the next entry of --work before the generic start
     ("centring_at_the_next_precision", 1.5,
-     "scone-cone-problem 3\nn 2\nobjective 0 0 1\nU 1 0 0 1\nL 1.5e40 0 -1e40\n", WEIGHTS_OFF, "[mp192/dd] centred on the path"),
+     "scone-cone-problem 3\nn 2\nobjective 0 0 1\nU 1 0 0 1\nL 1.5e40 0 -1e40\n", WEIGHTS_OFF + DIRECT_OFF, "[mp192/dd] centred on the path"),
     # One row at 1e30 among rows of order one: the feasible set is 1e30 long in the solver's variables
     ("one_row_at_1e30", 3.0,
      "scone-cone-problem 3\nn 2\nobjective 0 1 1\nL 2e30 -1e30 0\nL 1 0 -1\nL 0 1 0\nL 0 0 1\n"),
@@ -2978,9 +3002,10 @@ def numbers_of_the_file():
     # two matrix blocks of size 3, the optimum 295 at a point where both are singular
     plain = ("scone-cone-problem 3\nn 2\nobjective 0 -315 2e1\nP 3\n197 2 -1\n0 1 -1\n3 4 -1\n111 -1 0\n-1 -1 0\n69 2 3\nH 3\n1 0 2 0 -3 0\n6 0 0 -1 2 1\n"
              "13 0 5 0 0 0\n0 -3 -1 0 1 -1\n-1 -5 1 0 -2 -1\n7 0 6 0 -1 0\n")
-    case("two matrix blocks from the generic start (--no-center)", ["--cone", write("file_numbers_x0097.cone", plain), "--no-center"], [Decimal(295)], [R],
+    case("two matrix blocks from the generic start (--direct off --no-center)", ["--cone", write("file_numbers_x0097.cone", plain), "--direct", "off", "--no-center"], [Decimal(295)], [R],
          texts=("towards the deepest feasible point of the path",))
-    case("the same with the centring", ["--cone", write("file_numbers_x0097.cone", plain)], [Decimal(295)], [R])
+    case("the same with the direct start", ["--cone", write("file_numbers_x0097.cone", plain)], [Decimal(295)], [R])
+    case("the same with the centring", ["--cone", write("file_numbers_x0097.cone", plain), "--direct", "off"], [Decimal(295)], [R])
 
     # ---- one more entry on the default ladder; a ladder that was given is the user's ----
     # |y| <= 1 and |y - (2 - 1e-57)| <= 1 as two blocks of size 2: y between 1 - 1e-57 and 1, maximum 1.  A ladder
@@ -3135,9 +3160,10 @@ def command_line(py):
     verdict(solved(code, out, S2) and certified in out, "the value as the next word, --gap 1e-15", f"exit {code}   expected 0 and sqrt 2", out)
 
     # ---- a run that ends NOT converged at a y that violates constraints names the two readings ----
-    # Two unit discs that do not meet: the paragraph "why no certificate" says that the problem may have no solution, and
+    # Two unit discs that do not meet, under --direct off (the default proves that there is no solution: group no_solution): the
+    # paragraph "why no certificate" says that the problem may have no solution, and
     # that multipliers which pass the certificate show nothing without a y that satisfies the constraints.
-    code, out = solve(write("command_line_two_discs.cone", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nD 1 0 0 1 0 0 1\nD 1 -3 0 1 0 0 1\n"), [])
+    code, out = solve(write("command_line_two_discs.cone", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nD 1 0 0 1 0 0 1\nD 1 -3 0 1 0 0 1\n"), DIRECT_OFF)
     readings = ("statement about a y that does.  Either the problem has no solution, or the iteration stopped before it reached one: the lines\n"
                 "    above say where it stopped.\n")
     passing = "    (The multipliers of this point do pass the certificate; nothing follows from that without a y that satisfies the constraints.)\n"
@@ -3255,7 +3281,7 @@ def command_line(py):
             ("a disc, an equality and a row", "scone-cone-problem 3\nn 3\nobjective 0 1 0 0\nD 1 0 0 1 0 0 1 0 0\nE 0 1 0 -1\nL -2 0 0 1\n",
              "Lines 4 and 6 of the file cannot hold together with the equalities of the file (line 5)")):
         path = write("command_line_infeasible_%s.cone" % name.replace(" ", "_").replace(",", "").replace(">=", "ge").replace("+", "plus"), text)
-        code, out = solve(path, [])
+        code, out = solve(path, DIRECT_OFF)   # (with the direct start the multipliers can prove it first: the group "no solution")
         ok = (code == 3 and ("%s, line 4: %s" % (path, lines)) in out and "No y satisfies these constraints: the problem is infeasible" in out
               and "result:" not in out and "Write these constraints as equalities" not in out)
         verdict(ok, "infeasible, " + name, f"exit {code}   expected 3 and '{lines}'", out)
@@ -5128,15 +5154,23 @@ def kept_beyond():
          + f"; y.txt {'that' if same else 'NOT that'} of --ortho gs   expected 0, 0, the optimum 4, the words of the weakest column with the constraint and the exponent of the debug line, the same y.txt", a[1] + a[2])
 
     # ---- files that lose zeros go to Gram-Schmidt, and say why ----
+    # (the second has 40 unknowns that no row links with the last one: under --direct on the exact products are made group by group and
+    # lose nothing, which is the last case of this block)
     for name, text, exact, lost in (("three discs, the third at 1e16", SCALES_THREE_DISCS % (16, 16), SCALES_THREE_DISCS_OPTIMUM, ("2", "2")),
                                     ("many rows and one more variable at 1e16", scales_many_rows_plus_one_variable(16), 20.0 * S2 + 1.0, ("16", "40"))):
         path = write("keep_zeros_" + name.split(",")[0].replace(" ", "_") + ".cone", text)
-        a, g, same = as_gs("zeros_" + name.split(",")[0].replace(" ", "_"), path)
+        a, g, same = as_gs("zeros_" + name.split(",")[0].replace(" ", "_"), path, DIRECT_OFF if name.startswith("many rows") else None)
         m = KEEP_ZEROS.search(a[1])
         ok = (solved(a[0], a[1] + a[2], exact) and g[0] == 0 and reports(a[1]) == 1 and same and GS_LINE in a[1] and m is not None and m.groups() == lost
               and "exact products kept" not in a[1] and "was discarded and the file read a second time" in a[1])
         case(ok, "lost zeros: " + name, f"exits {a[0]}, {g[0]}; " + (f"{m.group(1)} of the {m.group(2)} entries that must be zero are not" if m else "no such parenthesis")
              + f"; y.txt {'that' if same else 'NOT that'} of --ortho gs   expected 0, 0, Gram-Schmidt, {lost[0]} of {lost[1]}, the same y.txt", a[1] + a[2])
+
+    path = write("keep_zeros_many_rows_and_one_more_variable_at_1e16.cone", scales_many_rows_plus_one_variable(16))
+    a, g, same = as_gs("zeros_by_groups", path)
+    ok = (solved(a[0], a[1] + a[2], 20.0 * S2 + 1.0) and g[0] == 0 and reports(a[1]) == 1 and FAST_LINE in a[1] and KEEP_ZEROS.search(a[1]) is None and meets(a[1], g[1])
+          and "  the unknowns fall into 2 groups that no row links (40 + 1 of the 41)" in a[1])
+    case(ok, "the same file by groups of unknowns: no zero is lost, and the exact products are kept", f"exits {a[0]}, {g[0]}   expected 0, 0, two groups, an interval that meets that of --ortho gs", a[1] + a[2])
 
     # ---- entries that must be zero: the count with 72 bits and with 120 ----
     pair, long = write("keep_pair.cone", KEEP_PAIR), write("keep_long.cone", KEEP_LONG)
@@ -5172,9 +5206,9 @@ def kept_beyond():
         case(a[0] == 0 and got == [want] and ok, "where the first limit keeps, " + name + ": the stored hashes, and the run without the change", f"hashes {got}; {what}"
              f"   expected {want}, exit 0 twice and the same report and y.txt", a[1] + a[2] + shown)
     path = write("keep_many_rows_plus_one_variable.cone", scales_many_rows_plus_one_variable(0))
-    dbg = start(path, auto, env={"SCONE_DEBUG": "1"})
+    dbg = start(path, auto + DIRECT_OFF, env={"SCONE_DEBUG": "1"})
     lost = re.search(r"exact products of an eligible run, 72 bits after the binary point of their triangular matrix: (\d+) of its entries above the diagonal must be zero, (\d+) of them are not", dbg[2])
-    ok, what, shown = same_as_one_attempt("many_rows_plus_one_variable", path, auto, 0)
+    ok, what, shown = same_as_one_attempt("many_rows_plus_one_variable", path, auto + DIRECT_OFF, 0)
     case(ok and lost is not None and int(lost.group(2)) > 0 and FAST_LINE in dbg[1], "where the first limit keeps and zeros are lost: the run without the change",
          (f"{lost.group(2)} of the {lost.group(1)} entries that must be zero are not; " if lost else "no count; ") + what + "   expected a count that is not zero, the exact products, the same report and y.txt", dbg[1] + dbg[2] + shown)
 
@@ -5332,8 +5366,8 @@ def kept_beyond():
     # exact products are kept, and the run ends with exit status 3, as under the variable set by hand, with nothing after it.
     infeasible = write("keep_kept_then_infeasible.cone", "scone-cone-problem 3\nn 3\nobjective 0 1 0 0\nD 1 0 0 1 0 0 1 0 0\nL -2 1 0 0\nL 0 0 0 5\nL %d 0 0 %d\n" % (6 * 2 ** 50, -3 * 2 ** 50))
     said = "line 4: Lines 4 and 5 of the file cannot hold together"
-    code, out, err = start(infeasible, auto)
-    code1, out1, err1 = start(infeasible, auto, env={KEEP_VARIABLE: "1"})
+    code, out, err = start(infeasible, auto + DIRECT_OFF)
+    code1, out1, err1 = start(infeasible, auto + DIRECT_OFF, env={KEEP_VARIABLE: "1"})
     ok = (code == 3 and reports(out) == 1 and KEEP_KEPT72.search(out) is not None and "A second attempt follows" not in out and said in err and "result:" not in out
           and code1 == 3 and reports(out1) == 1 and because in out1 and "exact products kept" not in out1 and said in err1 and "result:" not in out1)
     case(ok, "kept with 72 bits, and then the centring shows that no y satisfies the constraints: exit status 3, and no second attempt",
@@ -5981,6 +6015,31 @@ def several_threads():
     return failed, total
 
 
+def left_over_registration():
+    """macOS: LLVM's OpenMP library notes each process that uses it in the file /tmp/__KMP_REGISTERED_LIB_<process number>.  What a
+    process that was killed at its start has left there, empty or cut, does not end a later process of the same number"""
+    failed = total = 0
+    if sys.platform != "darwin":
+        NOT_RUN.append("(4 cases of the group \"left-over registration\" were not run: they are about macOS)")
+        return failed, total
+    path = write("left_over_registration.cone", DISC)
+    become = ("import os, sys\nwith open('/tmp/__KMP_REGISTERED_LIB_%d' % os.getpid(), 'wb') as f:\n    f.write(bytes.fromhex(sys.argv[1]))\n"
+              "os.execv(sys.argv[2], sys.argv[2:])\n")   # (the process that writes the file becomes scone, with the same number)
+    for name, content in (("empty", b""), ("of zeros", bytes(1024)), ("cut", b"0x104f3".ljust(1024, b"\0")),
+                          ("whole", b"0x104f3c0a8-cafe1234-libomp.dylib".ljust(1024, b"\0"))):
+        child = subprocess.Popen([sys.executable, "-c", become, content.hex(), SCONE, "--cone", path, "--quiet", "--threads", "2"] + TEST_ARGS,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        out = child.communicate()[0].decode("utf-8", "replace")
+        left = "/tmp/__KMP_REGISTERED_LIB_%d" % child.pid
+        still = os.path.exists(left)
+        if still:
+            os.remove(left)
+        failed += report(child.returncode == 0 and "verdict: optimal, certified" in out and not still, "left-over registration: " + name,
+                         f"exit {child.returncode}{', the file is still there' if still else ''}   expected 0 and no file", out)
+        total += 1
+    return failed, total
+
+
 # ---- the default reading of a matrix file, --metric all, and the net behind it ----
 # The NOTE between the report of a first attempt over all rows and the output of the net, as net_note builds it: what
 # the reader took for bounding, all rows, the unknowns, the other blocks, and how the run above ended.
@@ -6305,9 +6364,10 @@ def metric_all():
          f"exit {code}, {count_reports(out)} reports; the NOTE {'as it is written' if note == seen else 'NOT as it is written'}" + ("; " + "; ".join(wrong) if wrong else "")
          + "   expected 1, three reports, no result above the NOTE, and below it the run under --metric unitarity", out + err)
     # tests/data/repro/norm0013_K80_J100.json: over all rows the first attempt ends with the high-precision checks failed,
-    # and the net certifies the file, with the report and the files of the run under --metric unitarity.
+    # and the net certifies the file, with the report and the files of the run under --metric unitarity.  (Under --direct off:
+    # the direct start certifies it at once.)
     norm0013 = os.path.join(REPRO, "norm0013_K80_J100.json")
-    runs, (before, note, after), wrong = against_unitarity("norm0013", norm0013, auto, places)
+    runs, (before, note, after), wrong = against_unitarity("norm0013", norm0013, auto + DIRECT_OFF, places)
     code, out, err, dirs = runs["default"]
     seen = net_note(1, 1, 4, 2, 3, NET_ENDED)
     if note is not None or bare:
@@ -6419,7 +6479,7 @@ def metric_all():
     # --gap-rule distance on a file without a feasible point: no net (and without that rule the net follows)
     infeasible = os.path.join(SDPB_REF, "tiny_infeasible.json")
     code, out, err = pmp(infeasible, ["--gap-rule", "distance"])
-    code2, out2, err2 = pmp(infeasible)
+    code2, out2, err2 = pmp(infeasible, DIRECT_OFF)
     ok = (code == 1 and count_reports(out) == 1 and NET_START not in out and NET_NOT_STARTED not in err
           and code2 == 1 and out2.count(NET_START) == 1 and count_reports(out2) >= 2)
     case(ok, "no net under --gap-rule distance (tiny_infeasible.json)", f"exits {code}, {code2} (the second without that rule); reports {count_reports(out)}, {count_reports(out2)}"
@@ -6435,8 +6495,8 @@ def metric_all():
           and 'the key "bilinearBasis" changes the matrices X and Y of SDPB' in out + err)
     case(ok, "no net after the status of the writer of the folder (a bilinear basis with X asked)", f"exit {code}, {count_reports(out)} report(s)   expected 1 after a certified "
          "report, one report", out + err)
-    code, out, err = pmp(norm0013, auto)
-    code_h, out_h, err_h = pmp(norm0013, auto, env={NET_VARIABLE: "1:e:1:1:4:2:3:1:1"})
+    code, out, err = pmp(norm0013, auto + DIRECT_OFF)
+    code_h, out_h, err_h = pmp(norm0013, auto + DIRECT_OFF, env={NET_VARIABLE: "1:e:1:1:4:2:3:1:1"})
     ok = (code_h == code and mask(out_h) == mask(out) and mask(err_h) == mask(err)
           and (not bare or (code == 0 and out.count(NET_START) == 1 and count_reports(out) == 2)))
     case(ok, "SCONE_METRIC_NET written by hand with the number of another process is not read: the run is the run without it",
@@ -6548,6 +6608,114 @@ WEIGHTS_NOTE = ("NOTE: in the run above each row of the constraints entered the 
                 "run, is the output that the same command line with --row-weights off gives, its own second attempt included where it makes one.")
 WEIGHTS_ENDED, WEIGHTS_STOPPED = "ended without a certificate within the gap asked", "stopped in its change of variables"
 WEIGHTS_NO_EFFECT = "  NOTE: --row-weights on has no effect in this run: "
+
+
+def text_of_a_matrix_file():
+    """How the reader and the final check cut the text of a matrix file: by all threads, in batches of 512 blocks, and block by
+    block in the order of the file as soon as anything is unusual.
+
+    The file: maximise y1 + y2 under 1500 blocks, y1 <= 1 + 1/k and y2 <= 2 + 1/k in turn (and one 2 x 2 block in ten), so that
+    every block has to be read, the last ones decide, and there are three batches.  The same problem in other layouts has the same
+    optimum on one thread and on four.  A damaged text gets the message of the first damage that the reader meets: a batch is parsed
+    before its numbers are read, so that a bad number in block 100 comes before a missing bracket in block 600 and after
+    one in block 300; the byte is counted here, from the text."""
+    failed = total = 0
+
+    def case(ok, name, what, out=""):
+        nonlocal failed, total
+        failed += report(ok, "matrix text: " + name, what, out)
+        total += 1
+
+    N = 1500
+    exact = 3 + 1 / N + 1 / (N - 1)
+
+    def blocks():
+        out = []
+        for k in range(1, N + 1):
+            mine, other = (["-1"], ["0"]) if k % 2 == 0 else (["0"], ["-1"])
+            top = f"{(1 if k % 2 == 0 else 2) * k + 1}"
+            row = [[top], [str(k * int(mine[0]))], [str(k * int(other[0]))]]
+            one = [["1"], ["0"], ["0"]]
+            nil = [["0"], ["0"], ["0"]]
+            out.append({"polynomials": [[row, nil], [nil, one]] if k % 10 == 5 else [[row]]})
+        return out
+
+    def text(bl, head=True, tail=False, indent=None, separators=(",", ":"), extra=()):
+        keys = [("objective", ["0", "1", "1"]), ("normalization", ["1", "0", "0"])]
+        arr = ("PositiveMatrixWithPrefactorArray", bl)
+        items = (keys if head else []) + [arr] + ([] if head else keys) + list(extra if tail else ())
+        return json.dumps(dict(items), indent=indent, separators=separators)
+
+    def start(name, t, threads):
+        path = write("text_" + name + ".json", t)
+        return run([SCONE, "--pmp", path, "--quiet", "--threads", str(threads)] + TEST_ARGS)
+
+    plain = text(blocks())
+    noted = blocks()
+    for k, b in enumerate(noted):
+        if k % 7 == 3:
+            b["note"] = ["]}", "{[", "[[{", "}, {", ""][k % 5]
+        if k % 11 == 4:
+            b["remark"] = {"base": "1", "list": [[], ["{"]]}
+    long_text = blocks()
+    for k, b in enumerate(long_text):   # 12 MB: three pieces and more, with quotes and brackets wherever they are cut
+        b["note"] = "{[]}, " * 1300 if k % 3 else ["1." + "0" * 3900, "]" * 3900]
+    slash = blocks()
+    slash[700]["note"] = 'a "quoted" word and a \\ and ]}'
+    for name, t in (("in one line", plain), ("one item per line", text(blocks(), indent=1, separators=(" ,", " : "))),
+                    ("the array before the objective", text(blocks(), head=False)), ("keys and brackets in strings beside the blocks", text(noted)),
+                    ("12 MB", text(long_text)), ("a backslash in a string", text(slash)),
+                    ("a key with brackets behind the array", text(blocks(), tail=True, extra=(("comment", "]}{"), ("more", [{"a": ["{"]}]))))):
+        outs = [start(name.replace(" ", "_"), t, th) for th in (1, 4)]
+        found = [re.search(r"bound: b\.y\s+=\s+(\S+)", o) for _, o in outs]
+        ok = all(c == 0 and m and abs(float(m.group(1)) - exact) <= 1e-10 * exact and f" 0 of {N} blocks violated" in o for (c, o), m in zip(outs, found))
+        ok = ok and found[0].group(1) == found[1].group(1)
+        case(ok, name, f"exits {outs[0][0]}, {outs[1][0]}; {[m.group(1) if m else None for m in found]}   expected {exact:.12f}, the same digits on 1 and 4 threads", outs[1][1])
+
+    # the places of the blocks in the text in one line: at[k] the first byte of block k (from 0), end[k] the byte behind it
+    at, end, p = [], [], plain.index('Array":[') + len('Array":[')
+    for b in json.loads(plain)["PositiveMatrixWithPrefactorArray"]:
+        size = len(json.dumps(b, separators=(",", ":")))
+        at.append(p)
+        end.append(p + size)
+        p += size + 1
+
+    def cut(k, n=1):          # without the last n characters of block k
+        return end[k] - n, end[k], ""
+
+    def bad(k):               # the first number of block k is none (what follows moves by one byte)
+        q = plain.index('"', plain.index("[[[[", at[k])) + 1
+        return q, q, "x"
+
+    def damaged(*changes):
+        t = plain
+        for a, b, new in sorted(changes, reverse=True):
+            t = t[:a] + new + t[b:]
+        return t
+
+    q = "PMP parse error at byte %d: %s"
+    for name, t, want in (
+            ("no comma behind block 700", damaged((end[700], end[700] + 1, "")), q % (end[700], "expected ']'")),
+            ("two commas behind block 700", damaged((end[700], end[700], ",")), q % (end[700] + 1, "expected '{'")),
+            ("a comma behind the last block", damaged((end[-1], end[-1], ",")), q % (end[-1] + 1, "expected '{'")),
+            ("a number in the place of a block", damaged((end[700], end[700], ",5")), q % (end[700] + 1, "expected '{'")),
+            ("block 700 has no polynomials", damaged((at[700], end[700], '{"a":1}')), q % (at[700] + 7, 'block without "polynomials"')),
+            ("the array closes behind block 700", damaged((end[700], end[700] + 1, "]")), q % (end[700] + 1, "expected '}'")),
+            ("the text ends in block 700", plain[:at[700] + 9], q % (at[700] + 9, "unterminated string")),
+            ("the text ends behind block 700", plain[:end[700]], q % (end[700], "unterminated array/object")),
+            ("a bad number in block 100", damaged(bad(100)), "PMP parse error: bad number 'x"),
+            ("a bad number in block 100, an empty entry in block 300", damaged(bad(100), (at[300], end[300], '{"polynomials":[[[]]]}')), q % (at[300] + 19, "expected a number")),
+            ("a bad number in block 100, an empty entry in block 600", damaged(bad(100), (at[600], end[600], '{"polynomials":[[[]]]}')), "PMP parse error: bad number 'x"),
+            ("two damages in one batch, in the order of the file", damaged((at[610], end[610], '{"a":1}'), (at[600], end[600], '{"b":2}')), q % (at[600] + 7, 'block without "polynomials"')),
+            ("a polynomial of degree 1", damaged((at[700], end[700], '{"polynomials":[[[["1"],["1","2"],["0"]]]]}')), "polynomial of degree > 0: only degree-0 (sampled) programs are supported"),
+            ("a second coefficient that is no number", damaged((at[700], end[700], '{"polynomials":[[[["1"],["1","z"],["0"]]]]}')), "PMP parse error: bad number 'z'"),
+            ("an entry with two variables", damaged((at[700], end[700], '{"polynomials":[[[["1"],["1"]]]]}')), "matrix entry with the wrong number of variables")):
+        outs = [start("damaged", t, th) for th in (1, 4, 4)]
+        case(all(c == 1 and want in o for c, o in outs), name, f"exits {[c for c, _ in outs]}   expected 1 and '{want}'", outs[1][1])
+    t = damaged((at[700], end[700], '{"polynomials":[[[["1"],["-1","0.0e-5"],["0", "-0"]]]]}'))
+    outs = [start("degree_zero", t, th) for th in (1, 4)]
+    case(all(c == 0 for c, _ in outs), "second coefficients that are zero", f"exits {[c for c, _ in outs]}   expected 0", outs[1][1])
+    return failed, total
 
 
 def weights_of_the_rows():
@@ -6801,6 +6969,1354 @@ def weights_of_the_rows():
     return failed, total
 
 
+# ---- the hot start (--save-start DIR, --hot-start DIR) ----------------------------------------------------------------
+def centred_point():
+    """--save-start writes the centred point of the first objective, a point strictly inside every constraint in the
+    variables of the file, and changes nothing else of the run.  --hot-start with a folder that holds this point alone, as the
+    test versions before 1.0 wrote it, centres the first objective from it: the same optimum, certified, in fewer iterations
+    of the centring.  (The other file of --save-start is taken out of the folder after every run here: the group "hot start" has it.)
+
+    The cases.  The point of the file itself, and the run on one thread and on four.  Points that cannot be used (no folder, a
+    damaged file, a word, nan): one line, and then the run without --hot-start, bit for bit; a point so far outside that
+    the centring from it fails: the same, after the centring from scratch.  A folder that cannot be written: status 5
+    before any work.  The file of a point with one constraint more, which the point violates.  Rows of very different
+    sizes, with the point of a run with --row-weights on in one with off and the reverse.  Equalities, in a cone file and in a
+    matrix file: the point holds every unknown of the file.  Several objectives.  One folder for both options.  Runs that
+    are followed by a second one (--metric unitarity; the run without weights): the point is written by the one whose first
+    objective is certified, and both start from the point that the command was given, also where it is in the folder that is
+    written.  A run that is not certified says that it wrote nothing.
+
+    The group runs with --direct off, so that a run from scratch centres; the group "direct" has the folder of a run without a
+    centring.  (--hot-start does the same with either value of --direct while its own path arrives.)"""
+    failed = total = 0
+
+    def case(ok, name, what, out=""):
+        nonlocal failed, total
+        failed += report(ok, "centred point: " + name, what, out)
+        total += 1
+
+    work = os.path.join(OUT, "centred_point")
+    shutil.rmtree(work, ignore_errors=True)
+    os.makedirs(work)
+    d = lambda *names: os.path.join(work, *names)
+
+    def start(path, opts=(), threads="2", env=None):
+        """exit status, everything that was printed"""
+        cmd = [SCONE, "--pmp" if path.endswith(".json") else "--cone", path, "--quiet", "--threads", threads] + TEST_ARGS + list(opts)
+        res = subprocess.run(cmd, capture_output=True, env=dict(os.environ, **env) if env else None)
+        if "--save-start" in opts:
+            iterates = os.path.join(opts[list(opts).index("--save-start") + 1], "path_points.bin")
+            if os.path.isfile(iterates):
+                os.remove(iterates)
+        return res.returncode, (res.stdout + res.stderr).decode("utf-8", "replace")
+
+    mask = lambda text: re.sub(r"\d+\.\d+(?=s\b)", "T", sdpb_mask(text))
+    centred = lambda out: [int(v) for v in re.findall(r"centred on the path at mu = \S+ in (\d+) Newton iterations", out)]
+    outside = lambda out: [int(v) for v in re.findall(r"\(from the point of --hot-start: (\d+) of \d+ blocks outside", out)]
+    y_of = lambda *names: read_file(d(*names, "y.txt")) if os.path.isfile(d(*names, "y.txt")) else None
+    wrote = lambda folder: "  --save-start: wrote " + os.path.join(folder, "centred_y.txt") + " (the centred point of the first objective)"
+    began = lambda folder: "  --hot-start: the centring of the first objective starts from " + os.path.join(folder, "centred_y.txt")
+    without_path = lambda out: re.sub(r"  --save-start: wrote \S+/path_points\.bin \(\d+ iterates of the path of the first objective\)\n", "", out)
+    NOTHING = "  --save-start: nothing is written, since not every objective is certified: "
+
+    def bounds(out):
+        """the two printed bounds of every objective, in their order"""
+        value = lambda text: [Decimal(v) for v in re.findall(re.escape(text) + r"\s+=\s+(-?\d\S*)", out)]
+        return list(zip(value("bound: b.y"), value("upper bound on the optimum")))
+
+    def around(out, exact, i=0):
+        """bounds that hold the optimum between them, to the double it is given in"""
+        b, tol = bounds(out), Decimal(1e-12) * max(Decimal(1), abs(Decimal(exact)))
+        return len(b) > i and b[i][0] <= Decimal(exact) + tol and b[i][1] >= Decimal(exact) - tol and b[i][1] - b[i][0] <= Decimal(1e-9) * max(Decimal(1), abs(b[i][0]))
+
+    certified = lambda code, out: code == 0 and out.rstrip().endswith("verdict: optimal, certified")
+
+    def point(folder):
+        """the numbers of a centred_y.txt, if its layout is that of y.txt"""
+        path = os.path.join(folder, "centred_y.txt")
+        lines = read_file(path).decode().split("\n") if os.path.isfile(path) else []
+        m = re.fullmatch(r"([1-9]\d*) 1", lines[0]) if lines else None
+        values = [ln for ln in lines[1:] if ln]
+        return [Fraction(v) for v in values] if m and len(values) == int(m.group(1)) else None
+
+    # ---- the point of the file itself ----
+    problem = write("hot_benchmark_like.cone", scales_benchmark_like())
+    code0, out0 = start(problem, ["--out", d("plain")])
+    y0, b0 = y_of("plain"), bounds(out0)
+    code, out = start(problem, ["--out", d("save"), "--save-start", d("saved")])
+    p = point(d("saved"))
+    here = lambda text, name: mask(text).replace(d(name), "PLACE")
+    same = here(without_path(out).replace(wrote(d("saved")) + "\n", "", 1), "save") == here(out0, "plain")
+    ok = certified(code0, out0) and code == 0 and p is not None and len(p) == 12 and out.count(wrote(d("saved"))) == 1 and same and y0 is not None and y_of("save") == y0
+    case(ok, "--save-start writes the centred point, and the run is the run without it",
+         f"exit {code}; centred_y.txt {'with %d numbers' % len(p) if p else 'missing or damaged'}; the report without its line {'the same' if same else 'NOT the same'}, "
+         f"y.txt {'the same' if y0 and y_of('save') == y0 else 'NOT the same'}   expected 0, 12 numbers, the same report and y.txt", out)
+    code, out = start(problem, ["--eval-y", d("saved", "centred_y.txt"), "--save-start", d("not_made")])
+    ok = code == 0 and "0 of 70 constraints violated" in out and not os.path.exists(d("not_made")) and "--save-start" not in out
+    case(ok, "the point is inside every constraint (--eval-y), and --eval-y writes none", f"exit {code}   expected 0, and no folder", out)
+
+    code, out = start(problem, ["--out", d("hot"), "--hot-start", d("saved")])
+    b1 = bounds(out)
+    ok = (certified(code, out) and len(b0) == len(b1) == 1 and b1[0][0] <= b0[0][1] and b0[0][0] <= b1[0][1] and began(d("saved")) in out and outside(out) == [0]
+          and len(centred(out)) == len(centred(out0)) == 1 and centred(out)[0] <= 2 < centred(out0)[0])
+    case(ok, "--hot-start from it: the same optimum, certified, in fewer iterations",
+         f"exit {code}; centring {centred(out)} against {centred(out0)}, {outside(out)} blocks outside; b.y {b1[0][0] if b1 else None}   expected 0, at most 2 iterations, none outside, bounds that overlap", out)
+    a, b = (start(problem, ["--out", d("threads_" + t), "--hot-start", d("saved"), "--save-start", d("saved_" + t)], threads=t) for t in ("1", "4"))
+    same = a[0] == b[0] == 0 and y_of("threads_1") is not None and y_of("threads_1") == y_of("threads_4") and point(d("saved_1")) is not None and point(d("saved_1")) == point(d("saved_4"))
+    case(same, "one thread and four: the same y.txt and the same point", f"exits {a[0]}, {b[0]}; {'the same' if same else 'NOT the same'}", a[1] + b[1])
+
+    # ---- points that cannot be used ----
+    text = read_file(d("saved", "centred_y.txt")).decode().rstrip("\n").split("\n") if p else ["12 1"] + ["0"] * 12
+    for name, lines, why in (("a named pipe", "pipe", "it is not a regular file"),
+                             ("too few numbers", text[:3], "it holds 2 numbers after line 1, which announces 12"),
+                             ("a number too many", text + ["0"], "line 14 holds a number after the 12 that line 1 announces"),
+                             ("another count of variables", ["11 1"] + text[1:12], "it holds 11 numbers, and this problem has 12 variables"),
+                             ("a line 1 of another kind", ["12"] + text[1:], 'its line 1 is not "<n> 1"'),
+                             ("an empty file", [], 'its line 1 is not "<n> 1"'),
+                             ("a word that is not a number", text[:12] + ["abc"], "line 13: 'abc' is not a number"),
+                             ("nan", text[:12] + ["nan"], "line 13: 'nan' is not a number"),
+                             ("inf", text[:1] + ["inf"] + text[2:], "line 2: 'inf' is not a number")):
+        folder = d("bad_" + re.sub(r"\W+", "_", name))
+        if lines == "pipe":
+            os.makedirs(folder)
+            os.mkfifo(os.path.join(folder, "centred_y.txt"))
+        else:
+            os.makedirs(folder)
+            with open(os.path.join(folder, "centred_y.txt"), "w") as f:
+                f.write("".join(ln + "\n" for ln in lines))
+        code, out = start(problem, ["--hot-start", folder, "--out", d("fallback")])
+        said = f"  --hot-start: {os.path.join(folder, 'centred_y.txt')} is not used ({why}): the run starts from scratch\n"
+        same = here(out.replace(said, "", 1), "fallback") == here(out0, "plain") and y_of("fallback") == y0
+        case(code == 0 and out.count(said) == 1 and same, "a point that cannot be used: " + name,
+             f"exit {code}; {out.count(said)} line that says why; the rest {'the same' if same else 'NOT the same'}   expected 0, one line, and the run without --hot-start", out)
+    for size in ("1e100", "-1e300", "1e100000"):
+        folder = d("far_" + size)
+        os.makedirs(folder)
+        with open(os.path.join(folder, "centred_y.txt"), "w") as f:
+            f.write("12 1\n" + (size + "\n") * 12)
+        code, out = start(problem, ["--hot-start", folder, "--out", d("fallback")])
+        again = len(re.findall(r"the centring from the point of --hot-start failed \(\S+ s\)\n(?:.*\n)??  --hot-start: no centring from that point: the run goes on from scratch\n", out))
+        same = y_of("fallback") == y0 and centred(out) == centred(out0)
+        case(certified(code, out) and again == 1 and same, f"a point with every number {size}: the centring starts again, from scratch",
+             f"exit {code}; {again} line that says so; y.txt {'the same' if same else 'NOT the same'}   expected 0, one line, and the y.txt of the run without --hot-start", out)
+
+    # ---- a folder that cannot be written ----
+    with open(d("a_file"), "w") as f:
+        f.write("x\n")
+    places = [("below a regular file", d("a_file", "sub"), "--save-start: cannot make "), ("a regular file", d("a_file"), "is not a directory")]
+    if os.geteuid() != 0:   # (the super-user writes in any folder)
+        os.makedirs(d("closed"))
+        os.chmod(d("closed"), 0o555)
+        places.append(("closed", d("closed"), "--save-start: cannot write a new file in "))
+    for name, folder, words in places:
+        res = subprocess.run([SCONE, "--cone", problem, "--quiet", "--threads", "2", "--out", d("refused"), "--save-start", folder] + TEST_ARGS, capture_output=True)
+        err, std = res.stderr.decode("utf-8", "replace"), res.stdout.decode("utf-8", "replace")
+        ok = res.returncode == 5 and std == "" and err.count("\n") == 1 and err.startswith("--save-start: ") and words in err
+        case(ok, "a folder of --save-start that cannot be written: " + name, f"exit {res.returncode}; standard error {err.strip()!r}; "
+             f"{len(std)} characters on the standard output   expected 5, one line, nothing read", err + std)
+    if os.path.isdir(d("closed")):
+        os.chmod(d("closed"), 0o755)
+    os.makedirs(d("taken", "centred_y.txt"))   # (a folder in the place of the file: the point cannot be moved there)
+    code, out = start(problem, ["--save-start", d("taken"), "--out", d("not_written")])
+    ok = certified(code, out) and f"  --save-start: {d('taken', 'centred_y.txt')} could not be written\n" in out and "--save-start: wrote" not in without_path(out) and os.listdir(d("taken")) == ["centred_y.txt"] and y_of("not_written") == y0
+    case(ok, "a point that cannot be written at its place: one line, the run goes on, nothing is left behind", f"exit {code}; in the folder {os.listdir(d('taken'))}   expected 0, the line, and the y.txt of the run without it", out)
+
+    # ---- the point of another problem ----
+    # y1 + y2 on the unit disc, sqrt 2 at y1 = y2 = 0.707; then with a row more, which the centred point near zero violates
+    head2 = "scone-cone-problem 3\nn 2\nobjective 0 "
+    disc = head2 + "1 1\nD 1 0 0 1 0 0 1\n"
+    code, out = start(write("hot_disc.cone", disc), ["--save-start", d("disc")])
+    case(certified(code, out) and point(d("disc")) is not None, "the unit disc, its centred point", f"exit {code}", out)
+    for name, rows, exact, count in (("y1 >= 1/2, which leaves the optimum", "L -0.5 1 0\n", S2, 1),
+                                     ("y1 >= 0.9, which moves it", "L -0.9 1 0\n", 0.9 + math.sqrt(0.19), 1),
+                                     ("0.7 <= y1 <= 0.71, a thin slab", "L -0.7 1 0\nL 0.71 -1 0\n", S2, 1),
+                                     ("y1 >= 1/2 with every number at 1e50", "L -0.5e50 1e50 0\n", S2, 1),
+                                     ("y1 >= 0.9 and y2 >= 0.9, which leave no point", "L -0.9 1 0\nL -0.9 0 1\n", None, 2)):
+        path = write("hot_disc_and_%s.cone" % re.sub(r"\W+", "_", name), disc + rows)
+        cold, (code, out) = start(path), start(path, ["--hot-start", d("disc")])
+        ok = (certified(code, out) and around(out, exact) and outside(out) == [count]) if exact is not None else (code == cold[0] != 0 and "optimal, certified" not in out and began(d("disc")) in out)
+        case(ok, "the point of the unit disc, then " + name, f"exit {code}; centring {centred(out)} (from scratch {centred(cold[1])}); {outside(out)} outside   "
+             f"expected {'%d block outside, and the optimum %.14g' % (count, exact) if exact is not None else 'no solution, as from scratch (exit %d)' % cold[0]}", out)
+
+    # ---- rows of very different sizes, with and without their weights ----
+    for name, body, exact in (("a unitarity record and y2 <= 1/2 at 1e100", head2 + "1 0\nU 1 0 0 1\nL 0.5e100 0 -1e100\n", math.sqrt(0.75)),
+                              ("three discs, the third at 1e40", SCALES_THREE_DISCS % (40, 40), SCALES_THREE_DISCS_OPTIMUM)):
+        path, tag = write("hot_%s.cone" % re.sub(r"\W+", "_", name), body), re.sub(r"\W+", "_", name)
+        on, off = d(tag + "_on"), d(tag + "_off")
+        runs = [start(path, ["--save-start", on]), start(path, ["--hot-start", on]), start(path, WEIGHTS_OFF + ["--hot-start", on, "--save-start", off]), start(path, ["--hot-start", off])]
+        ok = all(certified(*r) and around(r[1], exact) for r in runs) and all(outside(r[1])[:1] == [0] and centred(r[1])[-1] <= 2 for r in (runs[1], runs[3]))
+        case(ok, name + ": the point with the weights on, then off, then on",
+             f"exits {[r[0] for r in runs]}; centring {[centred(r[1]) for r in runs]}   expected the optimum {exact:.14g} four times, and at most 2 iterations with the weights", runs[1][1] + runs[2][1] + runs[3][1])
+
+    # ---- equalities ----
+    # y1 + y3 on the unit disc of (y1, y2) with y3 = y2 and y2 = 0.6; the point has the three unknowns and satisfies them
+    path = write("hot_equalities.cone", "scone-cone-problem 3\nn 3\nobjective 0 1 0 1\nD 1 0 0 1 0 0 1 0 0\nE 0 0 1 -1\nE -0.6 0 1 0\n")
+    a = start(path, ["--save-start", d("equalities")])
+    p = point(d("equalities"))
+    b = start(path, ["--hot-start", d("equalities")])
+    tiny = Fraction(1, 10 ** 60)
+    ok = (certified(*a) and certified(*b) and p is not None and len(p) == 3 and abs(p[1] - p[2]) <= tiny and abs(p[1] - Fraction(3, 5)) <= tiny and p[0] ** 2 + p[1] ** 2 < 1
+          and around(b[1], 1.4) and outside(b[1]) == [0] and centred(b[1])[0] <= 2)
+    case(ok, "a cone file with equalities: the point holds the unknowns that they fix", f"exits {a[0]}, {b[0]}; the point {[float(v) for v in p] if p else None}; centring {centred(a[1])}, then {centred(b[1])}   "
+         "expected (y1, 0.6, 0.6), and the optimum 1.4 from it", a[1] + b[1])
+    # y1 + y2 on the unit disc of a matrix file with y2 = 0.6 as two opposite blocks
+    path = write("hot_equalities.json", matrix_file(["1", "1", "0"], [DISC_BLOCK, [[("0", "1", "-0.6")]], [[("0", "-1", "0.6")]]]))
+    a = start(path, ["--save-start", d("opposite")])
+    p = point(d("opposite"))
+    b = start(path, ["--hot-start", d("opposite")])
+    ok = certified(*a) and certified(*b) and p is not None and len(p) == 2 and abs(p[1] - Fraction(3, 5)) <= tiny and p[0] ** 2 + p[1] ** 2 < 1 and around(b[1], 1.4) and outside(b[1]) == [0] and centred(b[1])[0] <= 2
+    case(ok, "a matrix file with two opposite blocks: the point holds the unknown that they fix",
+         f"exits {a[0]}, {b[0]}; the point {[float(v) for v in p] if p else None}; centring {centred(a[1])}, then {centred(b[1])}   expected (y1, 0.6), and the optimum 1.4 from it", a[1] + b[1])
+
+    # ---- several objectives, and one folder for both options ----
+    path = os.path.join(OUT, "hot_disc.cone")
+    objs = ["--objectives", write("hot_objectives.txt", CONE_LIST + "a: 0 1 1\nb: 0 0 1\nc: 0 -1 0\n")]
+    first, second = start(path, objs + ["--hot-start", d("three"), "--save-start", d("three")]), start(path, objs + ["--hot-start", d("three"), "--save-start", d("three")])
+    ok = (first[0] == second[0] == 0 and "path_points.bin is not used (it cannot be opened): the run starts from scratch" in first[1] and began(d("three")) in second[1] and "is not used" not in second[1]
+          and all(r[1].count(wrote(d("three"))) == 1 for r in (first, second)) and outside(second[1]) == [0]
+          and all(around(r[1], exact, i) for r in (first, second) for i, exact in enumerate((S2, 1.0, 1.0))))
+    case(ok, "three objectives, twice, with one folder for both options", f"exits {first[0]}, {second[0]}; {len(bounds(second[1]))} bounds   "
+         "expected the first run from scratch, the second from the point of the first, and sqrt 2, 1, 1 in both", first[1] + second[1])
+
+    # a list whose first objective is constant: there is nothing to centre on, and the point is that of the second
+    code, out = start(path, ["--objectives", write("hot_objectives_constant_first.txt", CONE_LIST + "a: 3 0 0\nb: 0 1 1\n"), "--save-start", d("later")])
+    said = "  --save-start: wrote " + d("later", "centred_y.txt") + " (the centred point of objective 2, the first that depends on y)\n"
+    case(code == 0 and out.count(said) == 1 and "--save-start: nothing" not in out and point(d("later")) == point(d("disc")), "a first objective without a centred point: the line names the one whose point it is",
+         f"exit {code}; {out.count(said)} line   expected 0, one line that names objective 2, and the point of that objective alone", out)
+
+    # ---- runs that are followed by a second one ----
+    # a matrix file whose run is followed by a second (the group "second attempt", with --metric unitarity), and one whose
+    # run with the weights is centred, ends without a certificate and is made again without them, again without one
+    for name, file, opts, want in (("--metric unitarity, solved by the second", "bounding_seed1_K6.json", UNITARITY, 0), ("the run without weights behind one with them", "norm_dropped_K240_S245.json", [], 1)):
+        path, folder, given = os.path.join(REPRO, file), d("second_%d" % want), d("second_given_%d" % want)
+        plain = start(path, opts + ["--out", d("second_plain")])
+        a = start(path, opts + ["--save-start", folder, "--out", d("second_save")])
+        same = y_of("second_save") == y_of("second_plain")
+        parts = reports_of(a[1])
+        if want:
+            ok = [plain[0], a[0]] == [1, 1] and same and len(parts) == 2 and all(NOTHING + folder + " stays as it is\n" in q and "--save-start: wrote" not in q for q in parts) and not os.listdir(folder)
+            case(ok, "a second run: " + name + ", neither certified", f"exits {plain[0]}, {a[0]}; {len(parts)} reports; in the folder {os.listdir(folder)}   expected 1, 1, two reports that say that nothing was written, and an empty folder", a[1])
+            continue
+        # b starts from the point of a; c from the same point, in the folder that it writes as well: both its runs start there
+        b = start(path, opts + ["--hot-start", folder])
+        shutil.copytree(folder, given)
+        c = start(path, opts + ["--hot-start", given, "--save-start", given])
+        qb, qc = reports_of(b[1]), reports_of(c[1])
+        ok = ([r[0] for r in (plain, a, b, c)] == [0] * 4 and same and len(parts) == len(qb) == len(qc) == 2 and wrote(folder) not in parts[0] and wrote(folder) in parts[1]
+              and all(began(folder) in q for q in qb) and all(began(given) in q for q in qc) and wrote(given) not in qc[0] and wrote(given) in qc[1]
+              and centred(b[1]) == centred(c[1]) != [] and all(certified(0, q[-1]) for q in (parts, qb, qc)))
+        case(ok, "a second run: " + name, f"exits {[r[0] for r in (plain, a, b, c)]}; {[len(q) for q in (parts, qb, qc)]} reports; centring {[centred(r[1]) for r in (plain, a, b, c)]}   "
+             "expected 0 each time, two reports, the point written by the second alone, and with one folder both runs from the point that was there before", a[1] + b[1] + c[1])
+
+    # ---- a run that is not certified ----
+    # (the feasible set is one point: the centring stops, whatever the arithmetic, since there is no interior)
+    path = write("hot_no_centred_point.cone", head2 + "1 1\nL 0 1 0\nL 0 0 1\nL 0 -1 -1\n")
+    plain = start(path)
+    a = start(path, ["--save-start", d("none")])
+    said = NOTHING + d("none") + " stays as it is\n"
+    ok = plain[0] == a[0] == 1 and not centred(a[1]) and a[1].count(said) == len(re.findall(r"(?m)^scone \S+: ", a[1])) >= 1 and os.listdir(d("none")) == []
+    case(ok, "a run that is not certified: --save-start says that nothing is written", f"exits {plain[0]}, {a[0]}; {a[1].count(said)} lines   expected the exit status of the run without it, and the line in every report", a[1])
+    with open(d("none", "centred_y.txt"), "w") as f:
+        f.write("2 1\n0.25\n0.5\n")
+    b = start(path, ["--save-start", d("none")])
+    ok = b[0] == a[0] and point(d("none")) == [Fraction(1, 4), Fraction(1, 2)] and said in b[1]
+    case(ok, "the same with a point already there: it stays", f"exit {b[0]}", b[1])
+    # --no-center: the point given is not used; what is written is a point of the path, and it is inside every constraint
+    c = start(problem, ["--no-center", "--hot-start", d("saved"), "--save-start", d("none_2"), "--out", d("no_center")])
+    e = start(problem, ["--no-center", "--out", d("no_center_plain")])
+    f = start(problem, ["--eval-y", d("none_2", "centred_y.txt")])
+    ok = (c[0] == e[0] == 0 and "  --hot-start: not used under --no-center\n" in c[1]
+          and " (a point of the path, inside every constraint: this run needed no centring)\n" in c[1] and y_of("no_center") == y_of("no_center_plain")
+          and f[0] == 0 and "0 of 70 constraints violated" in f[1])
+    case(ok, "--no-center: the point that is given has no effect, and a point of the path is written", f"exits {c[0]}, {e[0]}, {f[0]}", c[1] + f[1])
+    return failed, total
+
+
+# ---- the hot start: the file path_points.bin of --save-start, and --hot-start ---------------------------------------
+def block_print(data):
+    """BlockPrint of src/pmp.hpp, two numbers of 64 bits, written here from its description: the body of MurmurHash3 x64 128
+    with two seeds"""
+    M = (1 << 64) - 1
+    rot = lambda v, k: ((v << k) | (v >> (64 - k))) & M
+    c1, c2 = 0x87c37b91114253d5, 0x4cf5ad432745937f
+    h1, h2, n = 0x9e3779b97f4a7c15, 0xd1b54a32d192ed03, len(data)
+    data += b"\0" * (-n % 16)
+    for a, b in struct.iter_unpack("<QQ", data):
+        h1 = (rot(h1 ^ (rot(a * c1 & M, 31) * c2 & M), 27) + h2) * 5 + 0x52dce729 & M
+        h2 = (rot(h2 ^ (rot(b * c2 & M, 33) * c1 & M), 31) + h1) * 5 + 0x38495ab5 & M
+
+    def mix(k):
+        k = (k ^ k >> 33) * 0xff51afd7ed558ccd & M
+        k = (k ^ k >> 33) * 0xc4ceb9fe1a85ec53 & M
+        return k ^ k >> 33
+    h1, h2 = h1 ^ n, h2 ^ n
+    h1 = h1 + h2 & M
+    h2 = h2 + h1 & M
+    h1, h2 = mix(h1), mix(h2)
+    h1 = h1 + h2 & M
+    return h1, h2 + h1 & M
+
+
+class PathFile:
+    """path_points.bin (src/path_file.hpp) read and written without a line of the solver"""
+    def __init__(self, path):
+        data = read_file(path)
+        cut = data.index(b"\nbinary\n") + 8
+        lines = data[:cut].decode().split("\n")
+        self.first = lines[0]
+        a = lines[1].split()
+        self.nvars, self.nblk, self.nnum, count, self.gap = int(a[0]), int(a[1]), int(a[2]), int(a[3]), a[4]
+        self.work, self.steps = lines[2].split()[::2], [int(v) for v in lines[2].split()[1::2]]
+        self.points, at = [], 3   # each: [mu, step, y as text, x as doubles, s as doubles or None]
+        for _ in range(count):
+            mu, step, own = lines[at].split()
+            self.points.append([mu, int(step), lines[at + 1:at + 1 + self.nvars], None, [] if own == "1" else None])
+            at += 1 + self.nvars
+        self.words = lines[at]
+        self.mark = data[cut:cut + 8]
+        cut += 8
+        self.prints = [struct.unpack_from("<QQ", data, cut + 16 * j) for j in range(self.nblk)]
+        cut += 16 * self.nblk
+        self.sizes = list(struct.unpack_from("<%di" % self.nblk, data, cut))
+        cut += 4 * self.nblk
+        for q in self.points:
+            q[3] = list(struct.unpack_from("<%dd" % (2 * self.nnum), data, cut))
+            cut += 16 * self.nnum
+            if q[4] is not None:
+                q[4] = list(struct.unpack_from("<%dd" % (2 * self.nnum), data, cut))
+                cut += 16 * self.nnum
+        self.sum = struct.unpack_from("<QQ", data, cut)
+        self.whole = cut + 16 == len(data)
+        self.right = self.sum == block_print(self.parts()[1])
+
+    def parts(self):
+        head = "%s\n%d %d %d %d %s\n%s\n" % (self.first, self.nvars, self.nblk, self.nnum, len(self.points), self.gap, " ".join("%s %d" % v for v in zip(self.work, self.steps)))
+        head += "".join("%s %d %d\n%s\n" % (q[0], q[1], q[4] is not None, "\n".join(q[2])) for q in self.points) + "binary\n"
+        parts = [head.encode(), self.mark, b"".join(struct.pack("<QQ", *v) for v in self.prints), struct.pack("<%di" % self.nblk, *self.sizes)]
+        parts += [struct.pack("<%dd" % (2 * self.nnum), *v) for q in self.points for v in q[3:5] if v is not None]
+        return parts, b"".join(struct.pack("<QQ", *block_print(v)) for v in parts)
+
+    def write(self, path):
+        parts, sums = self.parts()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(b"".join(parts) + struct.pack("<QQ", *block_print(sums)))
+
+
+def hot_start():
+    """--save-start writes iterates of the path of the first objective, once it is certified; --hot-start follows the path of a
+    similar file from a late one of them, with the multipliers and slacks that it had; constraints that are new to the file may
+    be violated there.
+
+    What must hold: the optimum is that of a run from scratch, certified; and where the run finds no start, or leaves the
+    path from it, everything that it writes is what the same command line without --hot-start writes."""
+    failed = total = 0
+
+    def case(ok, name, what, out=""):
+        nonlocal failed, total
+        failed += report(ok, "hot start: " + name, what, out)
+        total += 1
+
+    work = os.path.join(OUT, "hot_start")
+    shutil.rmtree(work, ignore_errors=True)
+    os.makedirs(work)
+    d = lambda *names: os.path.join(work, *names)
+
+    def start(path, *opts, threads="2"):
+        """exit status, everything that was printed"""
+        cmd = [SCONE, "--pmp" if path.endswith(".json") else "--cone", path, "--quiet", "--threads", threads] + TEST_ARGS + list(opts)
+        res = subprocess.run(cmd, capture_output=True)
+        return res.returncode, (res.stdout + res.stderr).decode("utf-8", "replace")
+
+    centred = lambda out: [int(v) for v in re.findall(r"centred on the path at mu = \S+ in (\d+) Newton iterations", out)]
+    steps = lambda out: [int(v) for v in re.findall(r"after (\d+) iterations; stage time", out)]
+    taken = lambda out: [int(v) for v in re.findall(r"--hot-start: the path is taken up at iterate (\d+) of", out)]
+    LEFT = "the run goes on from scratch"
+    UNUSED = "the run starts from scratch"
+    certified = lambda code, out: code == 0 and out.rstrip().endswith("verdict: optimal, certified")
+    # what a run writes, without its times
+    TIMED = {"out.txt": rb"(?m)^Solver runtime .*$", "iterations.json": rb'"(?:total_time|iter_time)": ?"?[^,"}]*'}
+
+    def written(folder):
+        got = {}
+        for base, _, names in os.walk(folder):
+            for name in names:
+                got[os.path.relpath(os.path.join(base, name), folder)] = re.sub(TIMED.get(name, rb"(?!)"), b"T", read_file(os.path.join(base, name)))
+        return got
+
+    def bounds(out):
+        value = lambda text: [Decimal(v) for v in re.findall(re.escape(text) + r"\s+=\s+(-?\d\S*)", out)]
+        return list(zip(value("bound: b.y"), value("upper bound on the optimum")))
+
+    def meet(a, b):
+        """the certified intervals of two runs, objective by objective, have a point in common"""
+        p, q = bounds(a), bounds(b)
+        return len(p) == len(q) > 0 and all(u[0] <= v[1] and v[0] <= u[1] for u, v in zip(p, q))
+
+    def and_without(name, path, folder, *opts, threads="2"):
+        """the run with --hot-start, that without it, and whether the first left the path and they write the same"""
+        for kind in ("h", "w"):
+            shutil.rmtree(d(name + "_" + kind), ignore_errors=True)
+        place = "--outDir" if path.endswith(".json") else "--out"
+        a = start(path, place, d(name + "_h"), "--hot-start", folder, *opts, threads=threads)
+        b = start(path, place, d(name + "_w"), *opts, threads=threads)
+        return a, b, a[0] == b[0] and written(d(name + "_h")) == written(d(name + "_w")) != {} and a[1].count(LEFT) + a[1].count(UNUSED) >= 1
+
+    # ---- the file ----
+    problem = write("hot_path_benchmark_like.cone", scales_benchmark_like())
+    points_file = lambda folder: os.path.join(folder, "path_points.bin")
+    plain = start(problem, "--out", d("plain"))
+    saved = start(problem, "--out", d("save"), "--save-start", d("saved"))
+    p = PathFile(points_file(d("saved"))) if os.path.isfile(points_file(d("saved"))) else None
+    mus = [float(q[0]) for q in p.points] if p else []
+    ok = (certified(*plain) and certified(*saved) and p is not None and p.whole and p.right and p.first == "scone path 1" and p.words == "binary" and p.mark == struct.pack("<d", 1.0)
+          and (p.nvars, p.nblk, len(p.steps), float(p.gap)) == (12, 70, len(steps(saved[1])), 1e-12) and p.steps == steps(saved[1]) and p.work == ["dd", "mp192/dd"][:len(p.steps)] and sum(s * (s + 1) // 2 for s in p.sizes) == p.nnum
+          and len(mus) >= 5 and all(a >= 2 * b * 0.999999 for a, b in zip(mus, mus[1:])) and p.points[0][1] == 0 and all(a[1] < b[1] for a, b in zip(p.points, p.points[1:]))
+          and p.points[-1][1] <= p.steps[0] and saved[1].count("  --save-start: wrote %s (%d iterates of the path of the first objective)\n" % (points_file(d("saved")), len(mus))) == 1)
+    case(ok, "--save-start writes iterates of the path, each with half the x.s of the one before it or less",
+         f"exit {saved[0]}; {len(mus)} iterates, x.s/D from {mus[0] if mus else None} to {mus[-1] if mus else None}, steps {p.steps if p else None}", saved[1])
+    # its blocks are named by their text: the records of the file, whose prints are computed here, each once
+    texts = [ln + "\n" for ln in scales_benchmark_like().split("\n")[3:] if ln]
+    ours = {block_print(v.encode()) for v in texts} | {block_print(v.rstrip("\n").encode()) for v in texts}
+    case(p is not None and set(p.prints) <= ours and len(set(p.prints)) == 70, "the blocks are named by the print of their lines", f"{len(set(p.prints) & ours) if p else 0} of 70 known   expected all")
+    if p is None:
+        return failed, total
+
+    # ---- the same file again ----
+    def inside(name, out):
+        """the run named its centred_y.txt for what it is, a point of its path or its solution, and no constraint is violated there"""
+        path = d(name, "centred_y.txt")
+        said = re.findall(r"(?m)^  --save-start: wrote %s \((a point of the path, inside every constraint|the solution of this run, which satisfies every constraint)\)$" % re.escape(path), out)
+        value = start(problem, "--eval-y", path)
+        return len(said) == 1 and value[0] == 0 and "0 of 70 constraints violated" in value[1]
+    code, out = start(problem, "--out", d("again"), "--hot-start", d("saved"), "--save-start", d("again_saved"))
+    q = PathFile(points_file(d("again_saved"))) if os.path.isfile(points_file(d("again_saved"))) else None
+    ok = (certified(code, out) and meet(out, plain[1]) and not centred(out) and taken(out) == [len(p.points)] and len(steps(out)) == 1 and steps(out)[0] <= 3 and LEFT not in out
+          and q is not None and q.whole and q.right and q.prints == p.prints and q.points[:len(p.points)] == p.points
+          and q.steps[0] == p.points[-1][1] + steps(out)[0] and inside("again_saved", out))
+    case(ok, "the same file: from the last iterate, no centring, and the path is handed on, with a point of this run",
+         f"exit {code}; from iterate {taken(out)} of {len(p.points)}, {steps(out)} steps (from scratch {centred(plain[1])} + {steps(plain[1])})", out)
+    code, out = start(problem, "--hot-start", d("again_saved"), "--save-start", d("again_saved"))
+    case(certified(code, out) and meet(out, plain[1]) and out.count("--save-start: wrote") == 2 and not centred(out) and inside("again_saved", out), "the same with one folder for both options",
+         f"exit {code}; {out.count('--save-start: wrote')} lines that something was written   expected that of the path and that of a point inside every constraint", out)
+
+    # a strip thinner than what the arithmetic of the path resolves of the slacks: the point that is written is inside all the same
+    seen = []
+    for k in (13, 15, 20):
+        thin = write("hot_path_thin%d.cone" % k, "scone-cone-problem 3\nn 2\nobjective 0 0 1\nD 1 0 0 1 0 0 1\nL -0.9 1 0\nL 0.9%s1 -1 0\n" % ("0" * (k - 2)))
+        a = start(thin, "--save-start", d("thin%d" % k))
+        b = start(thin, "--eval-y", d("thin%d" % k, "centred_y.txt"))
+        seen.append((certified(*a), b[0], "0 of 3 constraints violated" in b[1]))
+    case(all(v == (True, 0, True) for v in seen), "strips of 1e-13, 1e-15 and 1e-20: the point of the folder is inside every constraint", f"{seen}")
+
+    # ---- one thread and four ----
+    lines = scales_benchmark_like().rstrip("\n").split("\n")
+    y_last = [Decimal(v) for v in p.points[-1][2]]
+    y_mid = [Decimal(v) for v in p.points[len(p.points) // 2][2]]
+    # a row that holds at the iterate in the middle of the path with a tenth of its change to the end left, and not at the end
+    a = [v - w for v, w in zip(y_mid, y_last)]
+    dot = lambda u, v: sum(x * y for x, y in zip(u, v))
+    cut = Decimal("0.9") * dot(a, y_mid) + Decimal("0.1") * dot(a, y_last)
+    row = "L %s %s" % (-cut, " ".join(map(str, a)))
+    more = write("hot_path_one_row_more.cone", "\n".join(lines[:3] + [row] + lines[3:]) + "\n")
+    cold = start(more)
+    runs = [start(more, "--out", d("t" + k), "--hot-start", d("saved"), "--save-start", d("saved_t" + k), threads=k) for k in ("1", "4")]
+    # (the last digits of the upper bound, some 230 digits in, depend on the number of threads in every run: they are rounded outwards)
+    upper = lambda files: {k: re.sub(rb"(?m)^(?:primalObjective|dualityGap) .*$", b"", v) for k, v in files.items()}
+    same = upper(written(d("t1"))) == upper(written(d("t4"))) != {} and written(d("saved_t1")) == written(d("saved_t4")) != {}
+    out = runs[0][1]
+    ok = (all(certified(*r) and meet(r[1], cold[1]) and LEFT not in r[1] and not centred(r[1]) for r in runs) and same and 1 < taken(out)[0] < len(p.points)
+          and "; 70 of the 71 blocks of this\n    file are among them\n" in out)
+    case(ok, "a row more, in front, which the end of the path violates: an iterate before it; one thread and four, bit for bit",
+         f"exits {[r[0] for r in runs]}; from iterate {taken(out)} of {len(p.points)}, {steps(out)} steps (from scratch {centred(cold[1])} + {steps(cold[1])}); {'the same' if same else 'NOT the same'}", out)
+
+    # ---- files that cannot be used ----
+    data = read_file(points_file(d("saved")))
+    at = data.index(b"\nbinary\n") + 8
+    changed = lambda i, c: data[:i] + bytes([data[i] ^ c]) + data[i + 1:]
+    kinds = [("no file", None, "it cannot be opened"), ("a named pipe", "pipe", "it is not a regular file"), ("empty", b"", "it is not a file of --save-start that this version reads"),
+             ("another first line", b"scone path 2" + data[12:], "it is not a file of --save-start that this version reads"),
+             ("a point in its place", read_file(d("saved", "centred_y.txt")), "it is not a file of --save-start that this version reads")]
+    kinds += [("cut after %d bytes of %d" % (k, len(data)), data[:k], "it is not") for k in (5, 14, 40, at // 2, at - 3, at, at + 9, at + 8 + 16 * 70 + 100, len(data) - 1)]
+    kinds += [("a byte more", data + b"\0", "it is not complete")]
+    kinds += [("a byte changed at %d of %d" % (k, len(data)), changed(k, 1), "it was written by a machine with another order of bytes" if k < at + 8 else "it is") for k in (at + 3, at + 8 + 5, at + 8 + 16 * 70 + 1, at + 5000, len(data) - 3)]
+    k = data.index(b"\n", data.index(b"\n", data.index(b"\n") + 1) + 1) + 30   # a digit of the first iterate
+    kinds += [("a digit of an iterate changed", changed(data.index(b"5", k), 1), "it is damaged")]
+    # numbers that no run writes, under a right print of the whole
+    def forged(change):
+        q = PathFile(points_file(d("saved")))
+        change(q)
+        parts, sums = q.parts()
+        return b"".join(parts) + struct.pack("<QQ", *block_print(sums))
+
+    def first_block(size):
+        def change(q):
+            q.sizes[0] = size
+        return change
+
+    def counts(steps, step):
+        def change(q):
+            q.steps = [steps] * len(q.steps)
+            q.points[-1][1] = step
+        return change
+    old = "it is not a file of --save-start that this version reads"
+    kinds += [("a block of size %d" % k, forged(first_block(k)), "it is damaged") for k in (0, -1, 46341, 100000, 2 ** 31 - 1)]
+    second_line = b"%s %d 0\n" % (p.points[-1][0].encode(), p.points[-1][1])
+    kinds += [("a 2 where 0 or 1 says whether slacks are kept", data.replace(second_line, second_line[:-2] + b"2\n", 1), "it is damaged"),
+              ("a 1 there, without the slacks", data.replace(second_line, second_line[:-2] + b"1\n", 1), "it is not complete")]
+    kinds += [("2^63 - 1 iterations in every entry", forged(counts(2 ** 63 - 1, 3)), old), ("an iterate after 2^63 - 1 iterations", forged(counts(48, 2 ** 63 - 1)), "it is damaged"),
+              ("an entry of --work without its iterations", data.replace(b" %d\n" % p.steps[-1], b"\n", 1), old)]
+    for name, content, why in kinds:
+        folder = d("bad_" + re.sub(r"\W+", "_", name))
+        os.makedirs(folder)
+        if content is not None:   # (the point beside it is not looked at)
+            shutil.copy(d("saved", "centred_y.txt"), folder)
+        if content == "pipe":
+            os.mkfifo(points_file(folder))   # (opening it as a file is opened would wait for ever)
+        elif content is not None:
+            with open(points_file(folder), "wb") as f:
+                f.write(content)
+        shutil.rmtree(d("fallback"), ignore_errors=True)
+        code, out = start(problem, "--out", d("fallback"), "--hot-start", folder)
+        said = re.findall(r"  --hot-start: %s is not used \((.*)\): the run starts from scratch\n" % re.escape(points_file(folder)), out)
+        same = written(d("fallback")) == written(d("plain")) and steps(out) == steps(plain[1])
+        case(code == 0 and len(said) == 1 and said[0].startswith(why) and same, "a file that cannot be used: " + name,
+             f"exit {code}; {said}; the result {'the same' if same else 'NOT the same'} as without the option", out)
+    os.makedirs(d("taken", "path_points.bin"))
+    code, out = start(problem, "--save-start", d("taken"), "--out", d("not_written"))
+    ok = certified(code, out) and f"  --save-start: {points_file(d('taken'))} could not be written\n" in out and sorted(os.listdir(d("taken"))) == ["centred_y.txt", "path_points.bin"]
+    case(ok, "a file that cannot be written at its place: one line, the run is the same, nothing is left behind", f"exit {code}; in the folder {os.listdir(d('taken'))}", out)
+
+    # ---- paths of other problems ----
+    disc = "scone-cone-problem 3\nn 2\nobjective 0 1 1\nD 1 0 0 1 0 0 1\n"
+    code, out = start(write("hot_path_disc.cone", disc), "--save-start", d("disc"))
+    case(certified(code, out) and os.path.isfile(points_file(d("disc"))), "the unit disc, its path", f"exit {code}", out)
+    for name, path, folder, why in (("another count of variables", problem, d("disc"), "it is a path in 2 variables, and this problem has 12"),
+                                    ("no block in common", write("hot_path_other_disc.cone", disc.replace("D 1 ", "D 2 ")), d("disc"), "no block of this file was in the file of that run")):
+        a, b, same = and_without("other", path, folder)
+        case(certified(*a) and same and f"is not used ({why}): {UNUSED}\n" in a[1], "the path of another problem: " + name, f"exit {a[0]}; {'the same' if same else 'NOT the same'} as without the option", a[1])
+    # y1 + y2 on the unit disc, sqrt 2 at y1 = y2; rows are added to it, and taken away again.  A row that the end of the path
+    # violates: the start is an iterate before the end, at which the row may be violated all the same
+    for name, rows, exact, whence in (("y1 >= 1/2, which leaves the optimum", "L -0.5 1 0\n", S2, "last"), ("y1 >= 0.70, close to it", "L -0.7 1 0\n", S2, "last"),
+                                      ("y1 <= 0.707, which cuts off the end", "L 0.707 -1 0\n", 0.707 + math.sqrt(1 - 0.707 ** 2), "before"),
+                                      ("y1 <= 0.6, which moves the optimum", "L 0.6 -1 0\n", 1.4, "before"),
+                                      ("y1 <= -1/2, which no iterate satisfies", "L -0.5 -1 0\n", -0.5 + math.sqrt(0.75), "any"),
+                                      ("y1 >= 1/2 with every number at 1e50", "L -0.5e50 1e50 0\n", S2, "last"),
+                                      ("y1 >= 0.9 and y2 >= 0.9, which leave no point", "L -0.9 1 0\nL -0.9 0 1\n", None, "any")):
+        path = write("hot_path_disc_and_%s.cone" % re.sub(r"\W+", "_", name), disc + rows)
+        a, b, same = and_without("rows", path, d("disc"))
+        count = len(PathFile(points_file(d("disc"))).points)
+        good = whence == "any" or (taken(a[1]) == [count] and LEFT not in a[1] if whence == "last" else taken(a[1])[:1] < [count] and taken(a[1]) and LEFT not in a[1] if whence == "before" else same)
+        value = bounds(a[1])
+        tol = Decimal(1e-12)
+        ok = good and (a[0] == b[0] == 3 if exact is None else certified(*a) and value[0][0] <= Decimal(exact) + tol and value[0][1] >= Decimal(exact) - tol and value[0][1] - value[0][0] < Decimal(1e-9))
+        case(ok, "the unit disc, then " + name, f"exit {a[0]}; from iterate {taken(a[1])} of {count}, {centred(a[1])} + {steps(a[1])} steps (with --hot-start {centred(b[1])} + {steps(b[1])}); "
+             f"b.y {value[0][0] if value else None}, expected {exact}", a[1])
+    path = write("hot_path_two_rows.cone", disc + "L 0.6 -1 0\nL 5 -1 0\n")
+    start(path, "--save-start", d("two_rows"))
+    for name, text, exact in (("a row that did not matter", disc + "L 0.6 -1 0\n", 1.4), ("the row on which the optimum was", disc + "L 5 -1 0\n", S2),
+                              ("both, and the records in another order", disc, S2)):
+        code, out = start(write("hot_path_rows_gone.cone", text), "--hot-start", d("two_rows"))
+        value = bounds(out)
+        case(certified(code, out) and abs(value[0][0] - Decimal(exact)) < Decimal(1e-11), "taken away again: " + name, f"exit {code}; tried from {taken(out)}, {centred(out)} + {steps(out)} steps; b.y {value[0][0]}", out)
+    # equal records: the first goes with the first, and one that is there more often is new
+    twice = disc + "L 0.6 -1 0\n" * 2
+    start(write("hot_path_twice.cone", twice), "--save-start", d("twice"))
+    code, out = start(write("hot_path_four_times.cone", twice + "L 0.6 -1 0\n" * 2), "--hot-start", d("twice"))
+    known = re.search(r"whose file had (\d+) blocks; (\d+) of the (\d+) blocks of this\n    file", out)
+    case(certified(code, out) and abs(bounds(out)[0][0] - Decimal("1.4")) < Decimal(1e-11) and known is not None and known.group(1) == known.group(2) and LEFT not in out,
+         "a record that stands twice, then four times", f"exit {code}; {known.groups() if known else None}; {steps(out)} steps", out)
+
+    # ---- another objective ----
+    same_rows = lambda objective: "\n".join(lines[:2] + ["objective 0 " + " ".join(objective)] + lines[3:]) + "\n"
+    v = lines[2].split()[2:]
+    for name, w, whence in (("twice as large", [str(2 * Decimal(x)) for x in v], "shorter"), ("the constant alone", None, "last"),
+                            ("changed by 1e-10 in one number", [str(Decimal(v[0]) + Decimal("1e-10"))] + v[1:], "shorter"), ("changed by 1e-4 in one number", [str(Decimal(v[0]) + Decimal("1e-4"))] + v[1:], "any"),
+                            ("another one", [str(-Decimal(x)) for x in v], "any")):
+        text = same_rows(w) if w else "\n".join(lines[:2] + ["objective 7.25 " + " ".join(v)] + lines[3:]) + "\n"
+        path = write("hot_path_objective.cone", text)
+        cold = start(path)
+        a, b, same = and_without("objective", path, d("saved"))
+        ok = certified(*cold) and certified(*a) and meet(a[1], cold[1]) and (same and whence == "any" if LEFT in a[1] else whence == "any" or not centred(a[1]) and 2 * sum(steps(a[1])) < steps(cold[1])[0])
+        ok = ok and (whence != "last" or taken(a[1]) == [len(p.points)] and steps(a[1]) == [0])
+        case(ok, "another objective: " + name, f"exits {cold[0]}, {a[0]}; tried from {taken(a[1])} of {len(p.points)}, {centred(a[1])} + {steps(a[1])} steps (from scratch {centred(cold[1])} + {steps(cold[1])})"
+             f"{', then as without the option' if LEFT in a[1] else ''}", a[1])
+
+    # ---- a start that is refused, a path that is left: the run is that with --hot-start ----
+    def altered(name, change):
+        q = PathFile(points_file(d("saved")))
+        change(q)
+        q.write(points_file(d(name)))
+        shutil.copy(d("saved", "centred_y.txt"), d(name))
+        return d(name)
+
+    def scaled(f):
+        def change(q):
+            for u in q.points:
+                u[3] = [f(i // 2) * v for i, v in enumerate(u[3])]
+        return change
+
+    def both(f):
+        """multipliers f times as large, and x.s/D with them: the two agree, and the equation of the multipliers does not hold"""
+        def change(q):
+            scaled(lambda i: f)(q)
+            for u in q.points:
+                u[0] = repr(f * float(u[0]))
+        return change
+
+    def one_entry_less(q):
+        q.points, q.steps = q.points[:1], q.steps[:1]
+    for name, change, options, words in (
+            ("every multiplier ten times too large", scaled(lambda i: 10.0), (), "no iterate of the earlier run is taken for a start"),
+            ("multipliers of the wrong blocks", scaled(lambda i: 1.0 + (i % 7)), (), "no iterate of the earlier run is taken for a start"),
+            ("multipliers and x.s/D a hundred times too small", both(0.01), (), "no iterate of the earlier run is taken for a start"),
+            ("negative multipliers", scaled(lambda i: -1.0), (), "no iterate of the earlier run is taken for a start"),
+            ("multipliers that are no numbers", scaled(lambda i: float("nan")), (), "no iterate of the earlier run is taken for a start"),
+            ("a gap that one entry of --work does not reach", one_entry_less, ("--gap", "1e-40"), "the path from that iterate")):
+        folder = altered("altered_" + re.sub(r"\W+", "_", name), change)
+        a, b, same = and_without("altered", problem, folder, *options)
+        ok = certified(*a) and certified(*b) and same and a[1].count(LEFT) == 1 and words in a[1]
+        case(ok, "left: " + name, f"exits {a[0]}, {b[0]}; tried from {taken(a[1])}, then {centred(a[1])} + {steps(a[1])} steps, with --hot-start {centred(b[1])} + {steps(b[1])}; "
+             f"what they write is {'the same' if same else 'NOT the same'}", a[1])
+    # iterates that hold slacks of their own (those before the path had brought them to c + A y), and slacks that are none: the
+    # bound is that of a run from scratch, from a start or without one
+    def early(change):
+        def kept(q):
+            q.points = [u for u in q.points if u[4] is not None]
+            for u in q.points:
+                u[4] = [change(i // 2) if change(i // 2) != change(i // 2) else change(i // 2) * v for i, v in enumerate(u[4])]
+        return kept
+    held = [u for u in p.points if u[4] is not None]
+    for name, change in (("as they are", lambda i: 1.0), ("ten times too large", lambda i: 10.0), ("negative", lambda i: -1.0), ("zero", lambda i: 0.0),
+                         ("some of them 1e300 times too large", lambda i: 1e300 if i % 5 == 0 else 1.0), ("no numbers", lambda i: float("nan"))):
+        a, b, same = and_without("altered", problem, altered("slacks_" + re.sub(r"\W+", "_", name), early(change)))
+        ok = len(held) >= 1 and certified(*a) and meet(a[1], plain[1]) and (same or LEFT not in a[1]) and (name in ("as they are", "ten times too large") or LEFT in a[1])
+        case(ok, "%d iterates with slacks of their own, " % len(held) + name, f"exit {a[0]}; tried from {taken(a[1])}, {steps(a[1])} steps (from scratch {steps(plain[1])})", a[1])
+    # (multipliers that are too large are no obstacle: with x = f x' and mu = f mu', rho stays below the square root of the size)
+    a, b, same = and_without("altered", problem, altered("altered_large", both(100.0)))
+    case(certified(*a) and meet(a[1], plain[1]) and (same or LEFT not in a[1]), "multipliers and x.s/D a hundred times too large: a start, or none, and the bound of a run from scratch",
+         f"exit {a[0]}; tried from {taken(a[1])}, {centred(a[1])} + {steps(a[1])} steps", a[1])
+    # the first iterate alone, in a path that is said to have ended there: the path from it is given sixteen steps, and needs more
+    def least_steps(folder, new):
+        q = PathFile(points_file(folder))
+        q.points, q.steps, q.work = q.points[:1], [q.points[0][1] + 1], q.work[:1]
+        q.write(points_file(new))
+        return new
+    path = write("hot_path_far_disc.cone", certificate_offset(1, 20))
+    start(path, "--save-start", d("far_disc"))
+    a, b, same = and_without("far", path, least_steps(d("far_disc"), d("far_disc_left")))
+    case(certified(*a) and same and "the path from that iterate has not arrived in the iterations that it may take in this entry" in a[1], "left: a path that is given sixteen steps",
+         f"exits {a[0]}, {b[0]}; tried from {taken(a[1])}, {steps(a[1])} steps, without the option {steps(b[1])}; what they write is {'the same' if same else 'NOT the same'}", a[1])
+    # the same with the folder of SDPB's layout, whose iterations.json holds the iterations of the path that is reported alone
+    json = write("hot_path_disc.json", matrix_file(["1", "1", "0"], [DISC_BLOCK, [[("1", "0", "0.5")]]]))
+    code, out = start(json, "--save-start", d("json"))
+    longer = os.path.join(SDPB_REF, "tiny_padded.json")
+    start(longer, "--save-start", d("longer"))
+    a, b, same = and_without("json", longer, least_steps(d("longer"), d("longer_left")), "--writeSolution", "x,y,X,Y")
+    ok = certified(*a) and same and a[1].count(LEFT) == 1 and len(taken(a[1])) >= 1 and "iterations.json" in written(d("json_h")) and any("x_0" in k for k in written(d("json_h")))
+    case(ok, "left, on a matrix file: every file of --outDir as without the option", f"exits {a[0]}, {b[0]}; {len(written(d('json_h')))} files, {'the same' if same else 'NOT the same'}", a[1])
+    code, out = start(json, "--hot-start", d("json"), "--outDir", d("json_out"))
+    ok = certified(code, out) and abs(bounds(out)[0][0] - Decimal(S2)) < Decimal(1e-11) and not centred(out) and LEFT not in out
+    case(ok, "a matrix file: the path goes on from its last iterate", f"exit {code}; {steps(out)} steps", out)
+
+    # ---- a chain, with one folder: tangents of the unit disc join a polygon round by round ----
+    rng = random.Random(20261225)
+    direction = lambda: (lambda t: (math.cos(t), math.sin(t)))(rng.uniform(0, 2 * math.pi))
+    rows = ["L 1 %.6f %.6f" % (-u, -w) for u, w in [direction() for _ in range(8)] + [(1, 0), (0, 1), (-1, 0), (0, -1)]]
+    head = "scone-cone-problem 3\nn 2\nobjective 0 0.6 0.8\n"
+    told, good, saves = [], True, 0
+    for k in range(7):
+        path = write("hot_path_chain.cone", head + "\n".join(rows) + "\n")
+        cold = start(path, "--out", d("chain"))
+        a = start(path, "--hot-start", d("chain_path"), "--save-start", d("chain_path"))
+        q = PathFile(points_file(d("chain_path")))
+        good = good and certified(*cold) and certified(*a) and meet(a[1], cold[1]) and q.whole and q.right and q.nblk == len(rows) and q.points[0][1] == 0 and all(float(u[0]) > float(w[0]) for u, w in zip(q.points, q.points[1:]))
+        saves += not centred(a[1])
+        told.append((taken(a[1]), centred(a[1]), steps(a[1]), len(q.points)))
+        y = [float(v) for v in read_file(d("chain", "y.txt")).split()[2:]]
+        norm = math.hypot(*y)
+        rows.append("L 1 %.17g %.17g" % (-y[0] / norm, -y[1] / norm))   # the tangent that cuts off this optimum
+        if k % 3 == 2:
+            rows.pop(rng.randrange(len(rows) - 1))
+    case(good and saves >= 2, "a chain of seven polygons with one folder, a tangent more in each and a row less in some",
+         f"iterate taken up, centring, steps, iterates kept: {told}   expected every bound that of a run from scratch, and at least two rounds without a centring", a[1])
+
+    # ---- an objective that does not depend on y: there is no path, and nothing is written ----
+    path = write("hot_path_zero_objective.cone", disc.replace("objective 0 1 1", "objective 3 0 0"))
+    a = start(path, "--save-start", d("zero"))
+    b = start(path, "--hot-start", d("disc"), "--save-start", d("zero"))
+    ok = (certified(*a) and certified(*b) and os.listdir(d("zero")) == [] and all(r[1].count("  --save-start: nothing is written: the objective does not depend on y\n") == 1 for r in (a, b))
+          and not taken(b[1]) and all(v == (Decimal(3), Decimal(3)) or abs(v[0] - 3) < Decimal(1e-11) for v in bounds(b[1])))
+    case(ok, "an objective that does not depend on y: no path is written and none is followed", f"exits {a[0]}, {b[0]}; steps {steps(a[1])}, then {steps(b[1])}", b[1])
+
+    # ---- the other options ----
+    objs = ("--objectives", write("hot_path_objectives.txt", CONE_LIST + "a: 0 1 1\nb: 0 0 1\nc: 0 -1 0\n"))
+    path = os.path.join(OUT, "hot_path_disc.cone")
+    a, b = (start(path, *objs, "--hot-start", d("three"), "--save-start", d("three")) for _ in range(2))
+    near = lambda out: len(bounds(out)) == 3 and all(abs(v[0] - Decimal(x)) < Decimal(1e-11) for v, x in zip(bounds(out), (S2, 1.0, 1.0)))
+    ok = a[0] == b[0] == 0 and near(a[1]) and near(b[1]) and "is not used (it cannot be opened)" in a[1] and len(taken(b[1])) == 1 and len(centred(a[1])) == 3 and len(centred(b[1])) == 2
+    case(ok, "three objectives, twice, with one folder: the first goes on from the path, the others are centred", f"exits {a[0]}, {b[0]}; centrings {centred(a[1])}, then {centred(b[1])}", b[1])
+    a, b = start(problem, "--no-center", "--hot-start", d("saved"), "--save-start", d("no_center"), "--out", d("nc_h")), start(problem, "--no-center", "--out", d("nc"))
+    case(a[0] == b[0] and written(d("nc_h")) == written(d("nc")) and "  --hot-start: not used under --no-center\n" in a[1], "--no-center: the option has no effect", f"exits {a[0]}, {b[0]}", a[1])
+    code, out = start(problem, "--eval-y", d("saved", "centred_y.txt"), "--save-start", d("not_made"), "--hot-start", d("saved"))
+    case(code == 0 and not os.path.exists(d("not_made")) and "path is taken up" not in out, "--eval-y: nothing is solved and nothing written", f"exit {code}", out)
+    # a run that ends without a certificate leaves the path that is there
+    before = read_file(points_file(d("saved_t1")))
+    code, out = start(problem, "--save-start", d("saved_t1"), "--maxit", "4")
+    case(code == 1 and read_file(points_file(d("saved_t1"))) == before and "path_points.bin" not in out, "a run without a certificate writes no path, and the one that is there stays", f"exit {code}", out)
+    # an earlier run in another arithmetic: the line that names it
+    first = start(problem, "--work", "mp192/dd", "--save-start", d("other_work"))
+    code, out = start(problem, "--hot-start", d("other_work"))
+    q = PathFile(points_file(d("other_work")))
+    ok = certified(*first) and certified(code, out) and q.work == ["mp192/dd"] and not centred(out) and out.count(" iterations of the earlier run in mp192/dd (x.s/D = ") == 1
+    case(ok, "an earlier run with --work mp192/dd, named as such", f"exits {first[0]}, {code}; the path file says {q.work} {q.steps}, then {steps(out)} steps", out)
+    # an objective so small that x.s is no double: no path is written, and a line says so
+    path = write("hot_path_tiny_objective.cone", disc.replace("objective 0 1 1", "objective 0 1e-330 1e-330"))
+    code, out = start(path, "--save-start", d("tiny"))
+    case(certified(code, out) and os.listdir(d("tiny")) == ["centred_y.txt"] and "or its numbers are too small or too large for doubles)" in out, "an objective of size 1e-330: no path is written", f"exit {code}; {os.listdir(d('tiny'))}", out)
+    # a list whose first objective is certified and whose second has no bound, with one folder for both options: the folder stays
+    # as it was given, and the second attempt (the run without the weights of the rows) begins from it as the first did
+    path = write("hot_path_strip.cone", "scone-cone-problem 3\nn 2\nobjective 0 1 1\nL 1e20 -1e20 0\nL 1 0 -1\nL 1 0 1\n")
+    one = start(path, "--save-start", d("strip"))
+    kept = written(d("strip"))
+    two = start(path, "--objectives", write("hot_path_strip.txt", CONE_LIST + "a: 0 1 1\nb: 0 -1 0\n"), "--hot-start", d("strip"), "--save-start", d("strip"))
+    parts = reports_of(two[1])
+    ok = certified(*one) and two[0] == 1 and len(parts) >= 2 and written(d("strip")) == kept != {} and all(" iterates of the path of an earlier run" in q and "nothing is written, since not every objective is certified" in q for q in parts)
+    case(ok, "a list whose second objective has no bound: the folder stays as it is, and every run begins from it", f"exits {one[0]}, {two[0]}; {len(parts)} reports; the folder {'as it was' if written(d('strip')) == kept else 'CHANGED'}", two[1])
+    # a smaller gap than that of the earlier run: the path has the steps for it
+    coarse = start(problem, "--gap", "1e-5", "--save-start", d("coarse"))
+    code, out = start(problem, "--gap", "1e-24", "--hot-start", d("coarse"))
+    case(certified(*coarse) and certified(code, out) and LEFT not in out and not centred(out), "--gap 1e-5, then 1e-24 from its path", f"exits {coarse[0]}, {code}; {steps(coarse[1])}, then {steps(out)} steps", out)
+    # the path of a run with the weights of the rows in one without them, and the reverse
+    path = write("hot_path_three_discs.cone", SCALES_THREE_DISCS % (40, 40))
+    on, off = start(path, "--save-start", d("on")), start(path, *WEIGHTS_OFF, "--hot-start", d("on"), "--save-start", d("off"))
+    back = start(path, "--hot-start", d("off"))
+    ok = all(certified(*r) and abs(bounds(r[1])[0][0] - Decimal(SCALES_THREE_DISCS_OPTIMUM)) < Decimal(1e-10) for r in (on, off, back)) and not centred(off[1]) and not centred(back[1])
+    case(ok, "three discs, the third at 1e40: the path with the weights on, then off, then on", f"exits {on[0]}, {off[0]}, {back[0]}; steps {steps(on[1])}, {steps(off[1])}, {steps(back[1])}", off[1] + back[1])
+    # equalities: the iterates hold every unknown of the file
+    path = write("hot_path_equalities.cone", "scone-cone-problem 3\nn 3\nobjective 0 1 0 1\nD 1 0 0 1 0 0 1 0 0\nE 0 0 1 -1\nE -0.6 0 1 0\n")
+    a, b = start(path, "--save-start", d("equalities")), start(path, "--hot-start", d("equalities"))
+    q = PathFile(points_file(d("equalities")))
+    ok = certified(*a) and certified(*b) and q.nvars == 3 and not centred(b[1]) and abs(bounds(b[1])[0][0] - Decimal("1.4")) < Decimal(1e-11) and all(abs(Decimal(u[2][2]) - Decimal("0.6")) < Decimal(1e-60) for u in q.points)
+    case(ok, "a file with equalities", f"exits {a[0]}, {b[0]}; steps {steps(a[1])}, then {steps(b[1])}", b[1])
+
+    # ---- runs that are followed by a second one: both begin from the folder that was given ----
+    for name, file, opts, want in (("--metric unitarity, solved by the second", "bounding_seed1_K6.json", UNITARITY, 0), ("the run without weights behind one with them", "norm_dropped_K240_S245.json", [], 1)):
+        path, folder = os.path.join(REPRO, file), d("second_" + file[:4])   # (the second file is not solved: its run writes no path)
+        first = start(path, *opts, "--save-start", folder)
+        both_runs = start(path, *opts, "--hot-start", folder, "--save-start", folder)
+        parts = reports_of(both_runs[1])
+        said = [("holds" if " iterates of the path of an earlier run" in q else "not used" if "is not used (it cannot be opened)" in q else None) for q in parts]
+        ok = first[0] == both_runs[0] == want and len(parts) >= 1 and said == ["not used" if want else "holds"] * len(parts) and (want or certified(0, both_runs[1]) and meet(reports_of(first[1])[-1], parts[-1]))
+        case(ok, "a second run: " + name, f"exits {first[0]}, {both_runs[0]}; {len(reports_of(first[1]))} and {len(parts)} reports; the folder {said}; from iterate {taken(both_runs[1])}", both_runs[1])
+    return failed, total
+
+
+# ---- the direct start (--direct on, the default) ---------------------------------------------------------------------
+def direct():
+    """--direct on, the default: a run from scratch begins with the direct start, a path without a centring.  Where that path
+    gives no result that the run can report as solved, everything that it changed is put back, a NOTE says so, and the run of
+    --direct off follows.
+
+    What must hold.  Where the direct start arrives: the optimum of --direct off, certified, without a line of a centring.
+    Where it does not: below the NOTE every line, and every file, is what --direct off prints and writes.  It is not made under
+    --gap-rule distance, nor for the objectives of a list after one for which it failed; before it, a list has a path from one
+    centring for all objectives.  Files of several kinds, on one thread
+    and on four; problems without a solution, without a bound, without an interior; a feasible set 1e43 from the origin, which
+    only the centring reaches."""
+    failed = total = 0
+
+    def case(ok, name, what, out=""):
+        nonlocal failed, total
+        failed += report(ok, "direct: " + name, what, out)
+        total += 1
+
+    work = os.path.join(OUT, "direct")
+    shutil.rmtree(work, ignore_errors=True)
+    os.makedirs(work)
+    d = lambda *names: os.path.join(work, *names)
+
+    def start(path, *opts, threads="2", env=None):
+        """exit status, everything that was printed"""
+        cmd = [SCONE, "--pmp" if path.endswith(".json") else "--cone", path, "--threads", threads] + TEST_ARGS + list(opts)
+        res = subprocess.run(cmd, capture_output=True, env=dict(os.environ, **env) if env else None)
+        return res.returncode, (res.stdout + res.stderr).decode("utf-8", "replace")
+
+    NOTE = "  NOTE: the direct start gives no result that the run can report as solved: "
+    SECOND = "    Nothing of its path is used: the run goes on as with --direct off, with the centring first."
+    arrived = lambda out: len(re.findall(r"(?m)^\[\S+\] direct start: target reached after \d+ iterations; stage time", out))
+    begun = lambda out: len(re.findall(r"(?m)^\[\S+\] direct start: ", out))
+    centring = lambda out: len(re.findall(r"(?m)^\[\S+\] centring: ", out))
+    certified = lambda code, out: code == 0 and out.count("\nverdict: optimal, certified\n") == 1   # (standard error comes after it)
+    TIMED = {"out.txt": rb"(?m)^Solver runtime .*$", "iterations.json": rb'"(?:total_time|iter_time)": ?"?[^,"}]*'}
+    mask = lambda text: re.sub(r"\d+\.\d+(?=s\b)", "T", sdpb_mask(text)).split("\n")
+
+    def written(folder):
+        got = {}
+        for base, _, names in os.walk(folder):
+            for name in names:
+                got[os.path.relpath(os.path.join(base, name), folder)] = re.sub(TIMED.get(name, rb"(?!)"), b"T", read_file(os.path.join(base, name)))
+        return got
+
+    def bounds(out):
+        value = lambda text: [Decimal(v) for v in re.findall(re.escape(text) + r"\s+=\s+(-?\d\S*)", out)]
+        return list(zip(value("bound: b.y"), value("upper bound on the optimum")))
+
+    def meet(a, b):
+        p, q = bounds(a), bounds(b)
+        return len(p) == len(q) > 0 and all(u[0] <= v[1] and v[0] <= u[1] for u, v in zip(p, q))
+
+    def without_direct(out, off, name):
+        """the lines of a run less those of its direct starts, which end with the two lines of their NOTE: are they those of
+        --direct off?  The lines of a direct start begin where the two outputs part."""
+        a, b = mask(out.replace(d(name + "_on"), "PLACE")), mask(off.replace(d(name + "_off"), "PLACE"))
+        while SECOND in a:
+            note = a.index(SECOND)
+            first = next((i for i, (u, v) in enumerate(zip(a, b)) if u != v), len(b))
+            if not (first < note and a[note - 1].startswith(NOTE)):
+                return False
+            del a[first:note + 1]
+        return a == b
+
+    def pair(name, path, *opts, threads="2"):
+        place = "--outDir" if path.endswith(".json") else "--out"
+        for kind in ("_on", "_off"):
+            shutil.rmtree(d(name + kind), ignore_errors=True)
+        a = start(path, place, d(name + "_on"), *opts, threads=threads)
+        b = start(path, place, d(name + "_off"), "--direct", "off", *opts, threads=threads)
+        return a, b
+
+    # ---- where it arrives ----
+    disc = "scone-cone-problem 3\nn 2\nobjective 0 1 1\nD 1 0 0 1 0 0 1\n"
+    for name, path, opts in (("seventy constraints of several sizes", write("direct_benchmark_like.cone", scales_benchmark_like()), ()),
+                             ("the unit disc", write("direct_disc.cone", disc), ()),
+                             ("three discs, the third at 1e40", write("direct_three_discs.cone", SCALES_THREE_DISCS % (40, 40)), ()),
+                             ("a record of size 1e50", write("direct_one_row.cone", ONE_ROW_1E50), ()),
+                             ("a matrix file", os.path.join(SDPB_REF, "medium.json"), ()),
+                             ("the same without the weights of the rows", os.path.join(SDPB_REF, "medium.json"), WEIGHTS_OFF),
+                             ("a feasible set 1e20 from the origin", write("direct_far_disc.cone", certificate_offset(1, 20)), ()),
+                             ("a gap of 1e-26, through two entries of --work", os.path.join(SDPB_REF, "medium.json"), ("--gap", "1e-26"))):
+        a, b = pair("arrives", path, *opts)
+        ok = certified(*a) and certified(*b) and meet(a[1], b[1]) and begun(a[1]) == 1 and centring(a[1]) == 0 and NOTE not in a[1] and begun(b[1]) == 0 and centring(b[1]) >= 1
+        case(ok, "arrives: " + name, f"exits {a[0]}, {b[0]}; {begun(a[1])} direct start and {centring(a[1])} lines of a centring, with --direct off {begun(b[1])} and {centring(b[1])}; bounds {'meet' if meet(a[1], b[1]) else 'APART'}", a[1])
+    problem = os.path.join(OUT, "direct_benchmark_like.cone")
+    runs = [start(problem, "--out", d("threads_" + t), threads=t) for t in ("1", "4")]
+    same = read_file(d("threads_1", "y.txt")) == read_file(d("threads_4", "y.txt"))
+    case(all(certified(*r) and arrived(r[1]) == 1 for r in runs) and same, "one thread and four: the same y.txt", f"exits {[r[0] for r in runs]}; {'the same' if same else 'NOT the same'}", runs[1][1])
+
+    # ---- the steps far from the path (tests/data/repro/README.txt) ----
+    for name, file, opts, most in (("a long feasible set: short steps are those of all constraints together", "path_long_feasible_set.cone", (), 30),
+                                   ("y that is still on its way into the constraints is waited for", "path_y_on_its_way.cone", ("--work", "mp192/dd"), 20),
+                                   ("an objective of zeros: nothing is waited for", "path_constant_objective.cone", (), 30),
+                                   ("rho that rounding alone keeps high: the path goes on", "path_rho_from_rounding.cone", ("--work", "double", "--gap", "1e-9"), 15),
+                                   ("the same, constraints at scales far apart", "path_scales_far_apart.cone", ("--work", "double", "--row-weights", "off"), 25)):
+        r = start(os.path.join(REPRO, file), *opts)
+        taken = [int(v) for v in re.findall(r"(?m)^\[\S+\] direct start: .* after (\d+) iterations; stage time", r[1])]
+        case(certified(*r) and NOTE not in r[1] and len(taken) == 1 and taken[0] <= most, name, f"exit {r[0]}; {taken} iterations of the direct start   expected 0, in {most} at most and no other attempt", r[1])
+
+    r = start(os.path.join(REPRO, "path_scales_far_apart.cone"), "--work", "double")
+    case(certified(*r), "the same with the weights of the rows: certified, by whichever attempt", f"exit {r[0]}", r[1])
+
+    # ---- where it does not: the run of --direct off, line for line ----
+    for name, path, want in (("a feasible set 1e43 from the origin, which the centring reaches", write("direct_farther_disc.cone", certificate_offset(1, 43)), 0),
+                             ("a slab 1e-20 wide", write("direct_slab.cone", "scone-cone-problem 3\nn 2\nobjective 0 1 0\nD 1 0 0 1 0 0 1\nL 1e-20 0 1\nL 0 0 -1\n"), None),
+                             ("no bound: -y1 where y1 <= 1 and |y2| <= 1", write("direct_unbounded.cone", "scone-cone-problem 3\nn 2\nobjective 0 -1 0\nL 1 -1 0\nL 1 0 -1\nL 1 0 1\n"), 1),
+                             ("no interior: three rows that leave one point", write("direct_one_point.cone", "scone-cone-problem 3\nn 2\nobjective 0 1 1\nL 0 1 0\nL 0 0 1\nL 0 -1 -1\n"), None)):
+        a, b = pair("fails", path, "--row-weights", "off")   # (without the weights: one report, and no second attempt behind it)
+        lines, files = without_direct(a[1], b[1], "fails"), written(d("fails_on")) == written(d("fails_off"))
+        good = lines and files if NOTE in a[1] else want is None and certified(*a) and certified(*b) and meet(a[1], b[1])
+        case(a[0] == b[0] and (want is None or a[0] == want) and good, "does not: " + name,
+             f"exits {a[0]}, {b[0]}   expected {want if want is not None else 'the same'}; {a[1].count(NOTE)} NOTE; without its direct start the output is {'the same' if lines else 'NOT the same'}, the files {'the same' if files else 'NOT the same'}", a[1])
+
+    # ---- where it is not made ----
+    a, b = pair("distance", problem, "--gap-rule", "distance")
+    same = mask(a[1].replace(d("distance_on"), "PLACE")) == mask(b[1].replace(d("distance_off"), "PLACE"))
+    case(a[0] == b[0] == 0 and same and begun(a[1]) == 0, "--gap-rule distance: no direct start", f"exits {a[0]}, {b[0]}; the reports are {'the same' if same else 'NOT the same'}", a[1])
+    a, b = pair("no_center", problem, "--no-center")
+    case(certified(*a) and certified(*b) and begun(a[1]) == 1 and begun(b[1]) == 0 and centring(b[1]) == 0 and meet(a[1], b[1]), "--no-center is about the run of --direct off: a direct start before it", f"exits {a[0]}, {b[0]}", a[1])
+    # (the setting of the tests that keeps a run from being followed by another: the run of --direct off is part of the same run)
+    one = start(os.path.join(OUT, "direct_unbounded.cone"), env={"SCONE_ONE_ATTEMPT": "1"})
+    case(one[0] == 1 and begun(one[1]) == 1 and one[1].count(NOTE) == 1 and centring(one[1]) >= 1, "SCONE_ONE_ATTEMPT: the run of --direct off follows all the same", f"exit {one[0]}; {begun(one[1])} direct start, {centring(one[1])} lines of a centring", one[1])
+
+    # ---- several objectives ----
+    lists = lambda name, *rows: ("--objectives", write("direct_objectives_%s.txt" % name, CONE_LIST + "".join("%s\n" % r for r in rows)))
+    # one centring for all of them; its paths have the corrections of the direct start, and take no more steps than without them
+    reached = lambda out: len(re.findall(r"(?m)^\[\S+\] centred on the path at mu = ", out))
+    steps = lambda out: sum(int(v) for v in re.findall(r"after (\d+) iterations; stage time", out))
+    a, b = pair("three", os.path.join(OUT, "direct_disc.cone"), *lists("three", "a: 0 1 1", "b: 0 0 1", "c: 0 -1 0"))
+    ok = certified(*a) and certified(*b) and meet(a[1], b[1]) and len(bounds(a[1])) == 3 and begun(a[1]) == 0 and reached(a[1]) == reached(b[1]) == 3
+    case(ok, "three objectives: centred once, the paths with corrections", f"exits {a[0]}, {b[0]}; {begun(a[1])} direct starts, {reached(a[1])} centred points", a[1])
+    seventy = " ".join(["0"] * 11)
+    a, b = pair("seventy", problem, *lists("seventy", "a: 0 1 " + seventy, "b: 0 -1 " + seventy, "c: 0 " + seventy + " 1", "d: 0 " + seventy + " -1"))
+    ok = certified(*a) and certified(*b) and meet(a[1], b[1]) and len(bounds(a[1])) == 4 and begun(a[1]) == 0 and reached(a[1]) == 4 and steps(a[1]) < steps(b[1])
+    case(ok, "four objectives on the seventy constraints: fewer steps than with --direct off", f"exits {a[0]}, {b[0]}; {steps(a[1])} steps against {steps(b[1])}", a[1])
+    # y1 <= 1 and |y2| <= 1: -y1 has no bound, y1 + y2 and y1 - y2 have.  After the second objective neither attempt is made again
+    strip = write("direct_strip.cone", "scone-cone-problem 3\nn 2\nobjective 0 1 1\nL 1 -1 0\nL 1 0 -1\nL 1 0 1\n")
+    a, b = pair("strip", strip, *lists("strip", "a: 0 1 1", "b: 0 -1 0", "c: 0 1 -1"), "--row-weights", "off")
+    parts, off = a[1].split("\n=== objective "), b[1].split("\n=== objective ")
+    FIRST = "  NOTE: the first attempt on this objective, a path from a centred point with corrections, gives no result that the run can\n"
+    # (the centred point of the third is that of the first, whose products have other last digits than with --direct off: of a line of
+    # the table of the path the iteration and nine digits of the two values are compared, of one of the centring all but the residuals)
+    ten = lambda lines: [re.sub(r"^(\[\S+\] centring:\s+\d+\s+\S+)\s+\S+\s+\S+(.*)$", r"\1\2", re.sub(
+        r"^(\[\S+\]\s+\d+)\s+\S+\s+(-?\d\.\d{8})\d*(e\S+\s+)(-?\d\.\d{8})\d*(e\S+).*$", r"\1 \2\3\4\5", v)) for v in lines]
+    last = [ten(mask(q[3].split("result:")[0])) if len(q) == 4 else None for q in (parts, off)]
+    ok = (a[0] == b[0] == 1 and len(parts) == 4 and [begun(q) for q in parts[1:]] == [0, 1, 0] and a[1].count(NOTE) == a[1].count(FIRST) == 1 and NOTE in parts[2] and FIRST in parts[2]
+          and last[0] == last[1] is not None and all(any(abs(v[0] - 2) < Decimal(1e-11) for v in bounds(q)) for q in (parts[1], parts[3])))
+    case(ok, "three objectives, the second without a bound: for the third the path of --direct off alone", f"exits {a[0]}, {b[0]}; direct starts {[begun(q) for q in parts[1:]]}; the third as with --direct off: {last[0] == last[1]}", a[1])
+
+    # a constant objective first, whose direct start fails: the objectives after it are solved all the same, as with --direct off
+    wide = '{"objective": ["0", "1", "-1"], "normalization": ["2", "1", "0"], "PositiveMatrixWithPrefactorArray": [{"polynomials": [[[["2"], ["0"], ["0"]]]]}, ' \
+           '{"polynomials": [[[["2"], ["2"], ["0"]]]]}, {"polynomials": [[[["0"], ["0"], ["1"]]]]}]}\n'
+    listed = ("--objectives", write("direct_constant_first.txt", "scone-matrix-objectives 1\nc: 2 1 0\nu: 0 0 1\ng: 0 1 -1\nh: 0 -1 -1\n"))
+    a, b = pair("constant_first", write("direct_constant_first.json", wide), *listed)
+    solved = lambda r: [v.split("\n", 1)[0].split(" ")[-1] for v in r[1].split("\n=== objective ")[1:] if "\nresult: optimal to the requested tolerance, certified" in v]
+    case(a[0] == b[0] == 1 and len(solved(a)) == 2 and solved(a) == solved(b) and "no starting point could be computed" not in a[1], "a list whose first objective is constant and fails: the others are solved as with --direct off",
+         f"exits {a[0]}, {b[0]}; solved {solved(a)} and {solved(b)}", a[1])
+    # two files on which the run behind the attempts was not that of --direct off (tests/data/repro/README.txt).  They are at the edge
+    # of what can be solved: with the options of SCONE_TEST_ARGS --direct off may fail on them too, and then the default may
+    a, b = pair("lost_list", os.path.join(REPRO, "direct_list_constant_first.cone"), "--objectives", os.path.join(REPRO, "direct_list_constant_first.txt"), "--row-weights", "off")
+    case(a[0] == 0 or (TEST_ARGS and b[0] == 1), "a constant objective, then one that the run of --direct off solves", f"exits {a[0]}, {b[0]}", a[1])
+    a, b = pair("lost_groups", os.path.join(REPRO, "direct_groups_behind.cone"))
+    case(certified(*a) and certified(*b) and meet(a[1], b[1]) or (TEST_ARGS and b[0] == 1), "groups of unknowns, and a change of variables without them", f"exits {a[0]}, {b[0]}; {begun(a[1])} direct starts", a[1])
+    # steps of their own for the constraints far from the path (Ipm::own_steps): the same on one thread and on three
+    ys = []
+    for threads in ("1", "3"):
+        res = subprocess.run([SCONE, "--cone", problem, "--quiet"] + TEST_ARGS + ["--threads", threads, "--out", d("own" + threads)], capture_output=True)
+        ys.append((res.returncode, read_file(d("own" + threads, "y.txt"))))
+    case(ys[0] == ys[1] and ys[0][0] == 0, "the same y.txt on one thread and on three", f"exits {[v[0] for v in ys]}")
+
+    # ---- the output folder holds the iterations of the path that is reported, alone ----
+    path = os.path.join(SDPB_REF, "tiny_padded.json")
+    a = start(path, "--outDir", d("log"))
+    logged = json.loads(read_file(d("log", "iterations.json")))
+    table = len(re.findall(r"(?m)^\[\S+\]\s+[1-9]\d* ", a[1]))
+    case(certified(*a) and begun(a[1]) == 1 and len(logged) == sum(int(v) for v in re.findall(r"after (\d+) iterations; stage time", a[1])), "iterations.json holds the iterations of the direct start",
+         f"exit {a[0]}; {len(logged)} iterations in the file, {table} lines in the report", a[1])
+
+    # ---- the option ----
+    res = subprocess.run([SCONE, "--cone", problem, "--direct", "maybe", "--out", d("refused")], capture_output=True)
+    err = res.stderr.decode()
+    case(res.returncode == 2 and res.stdout == b"" and err == "bad value 'maybe' of --direct (on | off)\n" and not os.path.exists(d("refused")), "a value that is neither on nor off", f"exit {res.returncode}; {err.strip()!r}", err)
+    return failed, total
+
+
+# ---- problems without a solution (exit status 3) ---------------------------------------------------------------------
+def no_solution():
+    """Where the constraints have no solution the multipliers of the path grow without bound, and at one of its iterates they
+    prove it: exit status 3, the numbers of the proof in the report, the folders as after a run that did not converge.
+
+    What must hold: a problem that has a solution never ends so, however thin its feasible set is; what is claimed is true,
+    which is checked in exact rational arithmetic from the files that a run writes."""
+    failed = total = 0
+
+    def case(ok, name, what, out=""):
+        nonlocal failed, total
+        failed += report(ok, "no solution: " + name, what, out)
+        total += 1
+
+    work = os.path.join(OUT, "no_solution")
+    shutil.rmtree(work, ignore_errors=True)
+    os.makedirs(work)
+    d = lambda *names: os.path.join(work, *names)
+
+    def start(path, *opts):
+        """exit status, standard output, standard error"""
+        cmd = [SCONE, "--pmp" if path.endswith(".json") else "--cone", path, "--quiet", "--threads", "2"] + TEST_ARGS + list(opts)
+        res = subprocess.run(cmd, capture_output=True)
+        return res.returncode, res.stdout.decode("utf-8", "replace"), res.stderr.decode("utf-8", "replace")
+
+    RESULT = "result: NO SOLUTION: no y satisfies the constraints of the file, proved at %s bits (see below)\n"
+    proved = lambda r, bits="768": (r[0] == 3 and r[1].count(RESULT % bits) == 1 and r[1].count("\nresult:") == 1 and "\nverdict:" not in r[1]
+                                    and r[2].endswith(": no y satisfies the constraints (proved with multipliers; the report has the numbers)\n"))
+    exactly = lambda r: r[0] == 3 and "result:" not in r[1] and ("infeasible" in r[2] or "contradict" in r[2])   # (found by the reader or by the centring)
+    eta = lambda out: float(re.search(r"eta = \|e\| / (?:\(sigma lam\)|mu) <= (\S+) \(limit 0\.5\)", out).group(1))
+
+    # ---- the claim, in exact arithmetic ----
+    # the unit disc and y1 >= 3/2 in a matrix file.  From x_<j>.txt, y.txt (y0) and c_minus_By alone: x inside the cone, e = A^T x and
+    # x.S(y0).  A y in the disc has |y - y0| <= 1 + |y0|, and with y1 >= 3/2 it would have x.S(y) >= 0, where x.S(y) =
+    # x.S(y0) + e.(y - y0) <= x.S(y0) + |e| (1 + |y0|).
+    # The same with y1 + y2 >= 3, the direction of the objective: the path takes the multiplier of the disc to a matrix of rank one, on
+    # the boundary of the cone, and the proof is made with multipliers raised from there.
+    for name, row, raised in (("y1 >= 3/2", ("1", "0", "-1.5"), False), ("y1 + y2 >= 3", ("1", "1", "-3"), True)):
+        path = write("none_disc_and_row.json", matrix_file(["1", "1", "0"], [DISC_BLOCK, [[row]]]))
+        r = start(path, "--outDir", d("exact"), "--out", d("exact_out"), "--writeSolution", "x,y")
+        ok, what = proved(r), "the run did not prove it"
+        if ok:
+            residual, b, slack = sdpb_multiplier_equation(path, d("exact"))
+            e = [u - v for u, v in zip(residual, b)]
+            y0 = [Fraction(v) for v in sdpb_table(d("exact", "y.txt"))[2]]
+            above = lambda q: Fraction(math.isqrt(int(q * 10 ** 40)) + 1, 10 ** 20)   # a number above the square root
+            reach = above(sum(v * v for v in e)) * (1 + above(sum(v * v for v in y0)))
+            inside = all(sdpb_positive_definite(sdpb_matrix(block)[2]) for block in none_multipliers(d("exact"), [2, 1]))
+            ok = slack < 0 and slack + reach < 0 and inside and eta(r[1]) <= 0.5 and (not raised or "exhibited, made from those of [dd] after " in r[1])
+            what = f"x.S(y0) = {float(slack):.3e}, |e| (1 + |y0|) <= {float(reach):.3e}, the multipliers {'inside' if inside else 'NOT inside'} the cone   expected the first negative and larger than the second"
+        case(ok, "the proof that is claimed, from the files alone: the unit disc and " + name, f"exit {r[0]}; {what}", r[1] + r[2])
+    lines = [dict(sdpb_out_txt(os.path.join(folder, "out.txt")) or []) for folder in (d("exact"), d("exact_out"))]
+    ok = all(v.get(SDPB_KEYS[0]) == '"%s"' % SCONE_NO_SOLUTION and (v.get(SDPB_KEYS[1]), v.get(SDPB_KEYS[3])) == ("inf", "inf") for v in lines)
+    case(ok, "out.txt of --out and of --outDir say it, and give no upper bound", f"{[v.get(SDPB_KEYS[0]) for v in lines]}", r[1])
+
+    # ---- none, by much and by little, at several scales ----
+    head2 = "scone-cone-problem 3\nn 2\nobjective 0 1 1\n"
+    disc = head2 + "D 1 0 0 1 0 0 1\n"
+    row = lambda c, k: "L %se%d 1e%d 0\n" % (c, k, k)
+    for name, text in (("the unit disc and y1 >= 2", disc + row("-2", 0)), ("y1 >= 1 + 1e-10", disc + "L -1.0000000001 1 0\n"),
+                       ("y1 >= 1 + 1e-20", disc + "L -1.00000000000000000001 1 0\n"), ("y1 >= 1 + 1e-30", disc + "L -1.000000000000000000000000000001 1 0\n"),
+                       ("y1 >= 2 with the row at 1e60", disc + row("-2", 60)), ("y1 >= 2 with the row at 1e-60", disc + row("-2", -60)),
+                       ("three rows whose sum is -1/2", head2 + "L -1 1 0\nL -1 0 1\nL 1.5 -1 -1\n"),
+                       ("two discs that do not meet", disc + "D 1 -3 0 1 0 0 1\n"),
+                       ("the disc, y3 = y1 and y3 >= 2", "scone-cone-problem 3\nn 3\nobjective 0 1 0 0\nD 1 0 0 1 0 0 1 0 0\nE 0 1 0 -1\nL -2 0 0 1\n"),
+                       ("seventy constraints and one that contradicts them", scales_benchmark_like() + "L -1e6 " + " ".join(["1"] + ["0"] * 11) + "\nL 1e5 " + " ".join(["-1"] + ["0"] * 11) + "\n")):
+        r = start(write("none_%s.cone" % re.sub(r"\W+", "_", name), text), "--out", d("none"))
+        case(proved(r) or exactly(r), name, f"exit {r[0]}, {'by multipliers, eta %.1e' % eta(r[1]) if proved(r) else 'exactly' if exactly(r) else 'not shown'}   expected 3", r[1] + r[2])
+    # where sigma comes from: the rows of the discs alone (--metric unitarity) do not make those of the others orthonormal
+    path = write("none_where_sigma_comes_from.cone", "scone-cone-problem 3\nn 3\nobjective 0 1 1 1\nD 1 0 0 1 0 0 1 0 0\nL -3 1 1 0\nL 10 0 0 1\nL 10 0 0 -1\n")
+    words = "\n    the smallest singular value of the constraint rows (from %s).\n"
+    for name, opts, whence in (("the change of variables", [], "the orthonormal rows of the change of variables"),
+                               ("a factorisation, under --metric unitarity", UNITARITY, "a factorisation of the rows as the solver holds them")):
+        r = start(path, *opts)
+        case(proved(r) and r[1].count(words % whence) == 1, "the report says that sigma comes from " + name, f"exit {r[0]}   expected 3 and '(from {whence})'", r[1] + r[2])
+    # a problem with a solution, and one row that asks an objective to be larger than its optimum: the same objective, its opposite, another
+    text = scales_benchmark_like()
+    head, numbers, rest = re.match(r"(.*\nobjective )(.*?)(\n.*)", text, re.S).groups()
+    numbers = numbers.split()
+    r = start(write("none_base.cone", text))
+    top = re.search(r"upper bound on the optimum += (\S+)", r[1])
+    seen, wrong = {}, []
+    for by in ("1.001", "2") if top else ():
+        more = "L %s %s\n" % (certificate_decimal(-(Fraction(top.group(1)) * Fraction(by))), " ".join(numbers[1:]))
+        for which, objective in (("same", numbers), ("opposite", ["0"] + [str(-float(v)) for v in numbers[1:]]), ("first", ["0", "1"] + ["0"] * (len(numbers) - 2))):
+            r = start(write("none_above.cone", head + " ".join(objective) + rest + more))
+            seen[r[0]] = seen.get(r[0], 0) + 1
+            if not (proved(r) or exactly(r)):
+                wrong.append((by, which, r[0]))
+    case(top is not None and float(top.group(1)) > 0 and not wrong, "a row that asks for more than the optimum, six times", f"optimum {top.group(1)[:12] if top else None}; exits {seen}; wrong {wrong}   expected 3 every time")
+    r = start(write("none_named.cone", disc + "L 7 1 0\nL -3 0 1\nL 9 0 1\n"), "--prec", "256")
+    m = re.search(r"The largest multipliers are those of (.*)\.\n", r[1])
+    case(proved(r, "256") and m is not None and set(re.findall(r"line (\d+)", m.group(1))) == {"4", "6"}, "the constraints that contradict each other are named", f"exit {r[0]}; {m.group(1) if m else None}   expected lines 4 and 6 alone", r[1])
+
+    # multipliers that grow in a direction in which they cancel: steps of their own for the constraints may not undo that
+    r = start(os.path.join(REPRO, "none_multipliers_that_cancel.cone"))
+    m = re.search(r"after (\d+) path iterations, that no solution allows", r[1])
+    case(proved(r) and int(m.group(1)) <= 30, "multipliers that cancel: proved on the way", f"exit {r[0]}, after {m.group(1) if m else None} iterations   expected 3, after 30 at most", r[1] + r[2])
+    # the same where the constraints but one have a long feasible set: from the second iterate on x.(c + A y) is far below zero
+    r = start(os.path.join(REPRO, "none_long_feasible_set.cone"))
+    m = re.search(r"after (\d+) path iterations, that no solution allows", r[1])
+    case(proved(r) and int(m.group(1)) <= 30, "one row against a long feasible set: proved on the way", f"exit {r[0]}, after {m.group(1) if m else None} iterations   expected 3, after 30 at most", r[1] + r[2])
+
+    # ---- a solution, by a hair ----
+    for name, text in [("y1 >= 1 - 1e-%d, a feasible set that thin" % k, disc + "L -0.%s 1 0\n" % ("9" * k)) for k in (5, 10, 20, 30, 40, 60)] + \
+            [("the disc and y1 >= 1, which touch", disc + "L -1 1 0\n"), ("three rows that leave one point", head2 + "L -1 1 0\nL -1 0 1\nL 2 -1 -1\n"),
+             ("y1 >= 1 - 1e-20 with the row at 1e60", disc + "L -0.%se60 1e60 0\n" % ("9" * 20))]:
+        r = start(write("none_hair_%s.cone" % re.sub(r"\W+", "_", name), text))
+        case(r[0] in (0, 1) and "NO SOLUTION" not in r[1] and "infeasible" not in r[2], name, f"exit {r[0]}   expected 0 or 1", r[1] + r[2])
+    # random problems around a point that satisfies every row, some with nothing to spare: none may end with exit status 3
+    rng, codes, wrong = random.Random(20261225), {}, []
+    for k in range(60):
+        n = rng.randint(1, 4)
+        y = [Fraction(rng.randint(-999, 999), 100) * 10 ** rng.choice((0, 0, 3)) for _ in range(n)]
+        rows = []
+        for _ in range(rng.randint(n, 3 * n + 2)):
+            a = [Fraction(rng.randint(-999, 999), 100) for _ in range(n)]
+            spare, unit = Fraction(rng.choice((0, 1, 1, 3)), 10 ** rng.choice((0, 0, 10, 20, 30))), Fraction(10) ** rng.choice((0, 0, 0, 20, -20))
+            rows.append([(-sum(u * v for u, v in zip(a, y)) + spare) * unit] + [v * unit for v in a])
+        for i in range(n):   # and a box around the point
+            rows += [[100 - s * y[i]] + [Fraction(s if j == i else 0) for j in range(n)] for s in (1, -1)]
+        rng.shuffle(rows)
+        text = "scone-cone-problem 3\nn %d\nobjective 0 %s\n" % (n, " ".join(certificate_decimal(Fraction(rng.randint(-99, 99), 10)) for _ in range(n)))
+        r = start(write("none_random.cone", text + "".join("L %s\n" % " ".join(certificate_decimal(v) for v in w) for w in rows)))
+        codes[r[0]] = codes.get(r[0], 0) + 1
+        if r[0] not in (0, 1):
+            wrong.append((k, r[0]))
+    case(not wrong and codes.get(0, 0) >= 30, "sixty random problems that have a solution", f"exits {codes}; wrong {wrong}   expected 0 or 1 every time")
+
+    # ---- where it is not shown, and how the run goes on ----
+    # y3 has no upper end: along it every constraint holds for ever, and no multipliers inside the cone have A^T x near zero there
+    r = start(write("none_free_direction.cone", "scone-cone-problem 3\nn 3\nobjective 0 1 1 -1\nL -1 1 0 0\nL -1 0 1 0\nL 1.5 -1 -1 0\nL 0 0 0 1\n"))
+    case(r[0] == 1 and "NO SOLUTION" not in r[1], "no solution next to a direction without end: exit status 1, as before", f"exit {r[0]}", r[1] + r[2])
+    infeasible = os.path.join(SDPB_REF, "tiny_infeasible.json")
+    for opts in (DIRECT_OFF, ["--gap-rule", "distance"]):
+        r = start(infeasible, *opts)
+        case(r[0] == 1 and "NO SOLUTION" not in r[1], "not with " + " ".join(opts), f"exit {r[0]}", r[1])
+    # a hot start into a file whose new constraint leaves no point; a list of objectives
+    start(write("none_disc.cone", disc), "--save-start", d("disc"))
+    r = start(write("none_disc_then.cone", disc + "L -2 0.5 1\n"), "--hot-start", d("disc"), "--save-start", d("disc_then"))
+    case(proved(r) and "the path is taken up at iterate" in r[1] and os.listdir(d("disc_then")) == [], "a hot start from the file before the last constraint", f"exit {r[0]}; written {os.listdir(d('disc_then')) if os.path.isdir(d('disc_then')) else None}", r[1] + r[2])
+    r = start(write("none_list.cone", disc + "L -2 0.5 1\n"), "--objectives", write("none_objectives.txt", CONE_LIST + "a: 0 1 0\nb: 0 0 1\n"), "--out", d("list"))
+    case((proved(r) or exactly(r)) and "objective 2/2" not in r[1], "a list of objectives: said once, and the run ends", f"exit {r[0]}", r[1] + r[2])
+
+    # ---- the files of the run ----
+    # a block whose sample scaling is not positive is another constraint for SDPB than it is in the file: nothing is claimed of it
+    signed = lambda sign: ('{"objective": ["0", "1", "1"], "normalization": ["1", "0", "0"], "PositiveMatrixWithPrefactorArray": [{"polynomials": [[[["1"], ["0"], ["1"]], '
+                           '[["0"], ["1"], ["0"]]], [[["0"], ["1"], ["0"]], [["1"], ["0"], ["-1"]]]]}, {"DampedRational": {"constant": "%s1", "base": "1", "poles": []}, '
+                           '"polynomials": [[[["-3"], ["1"], ["1"]]]]}]}\n' % sign)
+    plus, minus = write("none_scaling_plus.json", signed("")), write("none_scaling_minus.json", signed("-"))
+    results = []
+    for k, opts in enumerate(([], ["--out", "O"], ["--outDir", "D"], ["--out", "O", "--outDir", "D"])):
+        here = [d("scaling%d%s" % (k, v)) if v in "OD" else v for v in opts]
+        a, b = start(plus, *here), start(minus, *here)
+        texts = [read_file(os.path.join(v, "out.txt")) if os.path.isfile(os.path.join(v, "out.txt")) else b"" for v in here[1::2]]
+        results.append((proved(a), b[0], "its sample scaling" in b[2], texts.count(b"") == len(texts), b[2].count("Nothing is written into the directory of --out") == ("--out" in opts)))
+    case(all(v == (True, 1, True, True, True) for v in results), "a sample scaling that is not positive: exit status 1 and no text in out.txt, with and without folders", f"{results}")
+    os.makedirs(d("taken", "y.txt"))
+    r = start(plus, "--outDir", d("taken"), "--out", d("other"))
+    case(r[0] == 5 and "Nothing is written into the directory of --out either" in r[2] and not (os.path.isfile(d("other", "out.txt")) and read_file(d("other", "out.txt"))), "a folder that cannot be written: exit status 5, and nothing in the other one", f"exit {r[0]}; {r[2].strip()[-120:]!r}", r[2])
+    # y1 = y2 as two opposite blocks, and two discs that do not meet: the multipliers in the files are those of the proof, A^T x = 0
+    cell = lambda *v: "[" + ", ".join('["%s"]' % q for q in v) + "]"
+    rows = ["[[%s]]" % cell(0, 1, -1, 0), "[[%s]]" % cell(0, -1, 1, 0), "[[%s, %s], [%s, %s]]" % (cell(1, 1, 0, 0), cell(0, 0, 0, 1), cell(0, 0, 0, 1), cell(1, -1, 0, 0)),
+            "[[%s, %s], [%s, %s]]" % (cell(-2, 0, 1, 0), cell(0, 0, 0, 1), cell(0, 0, 0, 1), cell(4, 0, -1, 0))]
+    worst = []
+    for k, objective in enumerate((("0", "5", "0"), ("1e6", "-1e6", "0"))):
+        path = write("none_pair%d.json" % k, '{"objective": ["0", %s], "normalization": ["1", "0", "0", "0"], "PositiveMatrixWithPrefactorArray": [%s]}\n' % (
+            ", ".join('"%s"' % v for v in objective), ", ".join('{"prefactor": {"base": "1", "constant": "1", "poles": []}, "polynomials": %s}' % v for v in rows)))
+        r = start(path, "--outDir", d("pair%d" % k), "--writeSolution", "x,y")
+        if proved(r):
+            residual, b, slack = sdpb_multiplier_equation(path, d("pair%d" % k))
+            worst.append(float(max(abs(u - v) for u, v in zip(residual, b))))
+    case(len(worst) == 2 and max(worst) < 1e-15, "x_<j>.txt after a proof holds its multipliers, those of a pair of opposite blocks too", f"largest component of A^T x from the files {worst}   expected below 1e-15")
+    return failed, total
+
+
+def groups_of_unknowns():
+    """Where no row of the constraints links the unknowns of one group with those of another (several amplitudes, each row a constant times
+    one of them), a run with a direct start makes the change of variables and the products group by group (src/groups.hpp).
+
+    What must hold: the result of the run without groups, whatever the order of the unknowns, whether or not some records take entries from
+    several groups, with rows of zeros, on one thread and on three; the same words where a group has columns that the exact products cannot
+    tell apart, or that are dependent; and weights of the rows that turn out to do harm are taken back to the last digit."""
+    failed = total = 0
+
+    def case(ok, name, what, out=""):
+        nonlocal failed, total
+        failed += report(ok, "groups of unknowns: " + name, what, out)
+        total += 1
+
+    work = os.path.join(OUT, "groups")
+    shutil.rmtree(work, ignore_errors=True)
+    os.makedirs(work)
+    d = lambda *names: os.path.join(work, *names)
+
+    def start(path, *opts, threads="2", env=None):
+        # (whatever SCONE_TEST_ARGS says of --ortho: groups are looked for where the exact products make the change of variables)
+        own = [] if "--ortho" in opts else ["--ortho", "auto"]
+        res = subprocess.run([SCONE, "--cone", path, "--quiet", "--threads", threads] + TEST_ARGS + own + list(opts), capture_output=True, env=dict(os.environ, **env) if env else None)
+        return res.returncode, (res.stdout + res.stderr).decode("utf-8", "replace")
+
+    certified = lambda r: r[0] == 0 and r[1].count("\nverdict: optimal, certified\n") == 1
+    steps = lambda r: sum(int(v) for v in re.findall(r"(?m)^  (\d+) path iterations", r[1]))
+    line = lambda r: re.findall(r"(?m)^  the unknowns fall into (\d+) groups that no row links \(([^()]*) of the (\d+)\)", r[1])
+
+    def meet(a, b):
+        value = lambda r, text: Decimal(re.findall(re.escape(text) + r"\s+=\s+(-?\d\S*)", r[1])[-1])
+        low, high = "bound: b.y", "upper bound on the optimum"
+        return certified(a) and certified(b) and value(a, low) <= value(b, high) and value(b, low) <= value(a, high)
+
+    def problem(name, sizes, discs, seed, several=0, place=None, near=None, zeros=False, last=None):
+        """discs |g.y| <= 1 with g in one group, records P 2 whose entries lie in several; place: where the unknowns go; near = (group, k): its last
+        column is another one plus 10^-k of a third; last: that column is the sum of two others; zeros: records P 3 with entries that are zero"""
+        rng, n = random.Random(seed), sum(sizes)
+        first = [sum(sizes[:g]) for g in range(len(sizes))]
+        place = place or list(range(n))
+        some = lambda: Fraction(rng.randint(-10 ** 9, 10 ** 9), 10 ** 9)
+
+        def row(g):
+            a = [some() for _ in range(sizes[g])]
+            if near and near[0] == g:
+                a[-1] = a[0] + some() / 10 ** near[1]
+            if last == g:
+                a[-1] = a[0] + a[1]
+            v = [Fraction(0)] * n
+            for q, x in enumerate(a):
+                v[place[first[g] + q]] = x
+            return v
+
+        numbers = lambda c, v: " ".join([c] + [certificate_decimal(x) for x in v])
+        records = []
+        for g, count in enumerate(discs):
+            for _ in range(count):
+                a, b = row(g), row(g)
+                records.append("D 1 0 0 " + " ".join(certificate_decimal(x) for pair in zip(a, b) for x in pair))
+        for _ in range(several):
+            g, h = rng.sample(range(len(sizes)), 2)
+            records.append("P 2\n" + "\n".join((numbers("1", row(g)), numbers("0", row(h)), numbers("1", row(g)))))
+        if zeros:
+            for _ in range(6):
+                none = [Fraction(0)] * n
+                records.append("P 3\n" + "\n".join((numbers("1", row(0)), numbers("0", none), numbers("1", row(1)), numbers("0", none), numbers("0", row(1)), numbers("1", none))))
+        rng.shuffle(records)
+        objective = [Fraction(0)] * n
+        for q in range(n):
+            objective[place[q]] = some()
+        return write("groups_%s.cone" % name, "scone-cone-problem 3\nn %d\n%s\n" % (n, "objective " + numbers("0", objective)) + "\n".join(records) + "\n"), records, objective
+
+    rng = random.Random(1)
+    mixed = list(range(40))
+    rng.shuffle(mixed)
+    for name, sizes, discs, extra in (("two", [20, 16], [50, 40], {}), ("two, and records of both", [20, 16], [50, 40], {"several": 20}),
+                                      ("three, their unknowns in any order", [14, 17, 9], [40, 45, 30], {"several": 15, "place": mixed}),
+                                      ("rows of zeros", [20, 16], [50, 40], {"several": 5, "zeros": True}), ("fourteen of three unknowns", [3] * 14, [8] * 14, {"several": 9})):
+        path = problem(re.sub(r"\W+", "_", name), sizes, discs, 7, **extra)[0]
+        a, dense, off = start(path, "--out", d("one"), threads="1"), start(path, "--schur", "dot"), start(path, *DIRECT_OFF)
+        b = start(path, "--out", d("three"), threads="3")
+        found = line(a)
+        ok = (len(found) == 1 and int(found[0][0]) == len(sizes) and int(found[0][2]) == sum(sizes) and sorted(int(v) for v in re.findall(r"\d+", found[0][1])) == sorted(sizes)[:8]
+              and not line(off) and meet(a, dense) and meet(a, off) and steps(a) == steps(dense))
+        case(ok, name, f"exits {a[0]}, {dense[0]}, {off[0]}; {found}; {steps(a)} iterations, {steps(dense)} with one product for all rows   expected 0 each, the groups, bounds that agree", a[1])
+        same = read_file(d("one", "y.txt")) == read_file(d("three", "y.txt"))
+        case(certified(b) and same, name + ": one thread and three", f"y.txt {'the same' if same else 'DIFFERENT'}", b[1])
+    path = problem("few", [10, 9], [30, 30], 3)[0]
+    r = start(path)
+    case(certified(r) and not line(r), "fewer than 32 unknowns: not looked for", f"exit {r[0]}", r[1])
+
+    # ---- columns that the exact products cannot tell apart, in the second group: Gram-Schmidt for the whole; dependent ones: the same message as ever
+    path = problem("close", [20, 16], [50, 40], 5, near=(1, 190))[0]
+    a, off = start(path), start(path, *DIRECT_OFF)
+    case(meet(a, off) and not line(a) and "    Gram-Schmidt because the exact products modulo primes could not certify their result after " in a[1], "two columns of one group that agree to 190 digits", f"exits {a[0]}, {off[0]}", a[1])
+    path = problem("dependent", [20, 16], [50, 40], 5, last=1)[0]
+    a, off = start(path), start(path, *DIRECT_OFF)
+    said = "variable 36 of the file (counting from 1) is linearly dependent on the previous ones"
+    case(a[0] == off[0] == 1 and said in a[1] and said in off[1], "a column of one group that is the sum of two others", f"exits {a[0]}, {off[0]}   expected 1 and the name of the variable", a[1])
+    path = problem("late", [20, 16], [50, 40], 7, several=20)[0]
+    a = start(path, env={"ORTHO_FAIL_LATE": "1"})
+    case(certified(a) and "Gram-Schmidt because" in a[1] and not line(a), "the exact products give up after the product: nothing was written", f"exit {a[0]}", a[1])
+
+    # ---- weights of the rows that do harm, taken back without a second reading: every digit of a run without weights
+    n = 34
+    rows = []
+    for k in range(n - 1):
+        v = ["0"] * n
+        v[k], v[k + 1] = "1e-%d" % (3 * (k % 7)), "-1e-%d" % (3 * (k % 7))
+        rows.append("L 0 " + " ".join(v))
+    for k, sign, c in ((0, "-1", "2"), (n - 1, "1", "1")):
+        v = ["0"] * n
+        v[k] = sign
+        rows.append("L %s " % c + " ".join(v))
+    path = write("groups_chain.cone", "scone-cone-problem 3\nn %d\nobjective 0 %s\n" % (n, " ".join("%.3f" % random.Random(k).uniform(-1, 1) for k in range(n))) + "\n".join(rows) + "\n")
+    a, b = start(path, "--out", d("back")), start(path, "--row-weights", "off", "--out", d("without"))
+    same = read_file(d("back", "y.txt")) == read_file(d("without", "y.txt"))
+    taken = re.search(r"(?m)^  the weights of the rows are not used: \d+ rows of raised weight see a direction that no other row sees$", a[1])
+    numbers = lambda r: [ln for ln in r[1].split("\n") if re.match(r"  (bound|upper|relative gap)", ln)]
+    case(taken is not None and a[0] == b[0] and same and numbers(a) == numbers(b), "weights taken back", f"exits {a[0]}, {b[0]}; y.txt {'the same' if same else 'DIFFERENT'} as with --row-weights off", a[1])
+
+    # ---- a list of objectives, and a hot start from the file without some of its records
+    path, records, objective = problem("loop", [20, 16], [50, 40], 11, several=12)
+    text = open(path).read().split("\n")
+    part = write("groups_loop_part.cone", "\n".join(text[:3] + records[: len(records) - 9]) + "\n")
+    first = start(part, "--save-start", d("start"))
+    a, scratch = start(path, "--hot-start", d("start")), start(path)
+    case(certified(first) and meet(a, scratch) and "hot start: target reached" in a[1] and line(a) == line(scratch), "a hot start", f"exits {first[0]}, {a[0]}, {scratch[0]}; {steps(a)} iterations, {steps(scratch)} from scratch", a[1])
+    labels = write("groups_objectives.txt", CONE_LIST + "a: " + text[2].split(" ", 1)[1] + "\nb: 0 " + " ".join(["1"] + ["0"] * 35) + "\n")
+    a, off = start(path, "--objectives", labels), start(path, "--objectives", labels, *DIRECT_OFF)
+    case(certified(a) and certified(off) and line(a) and not line(off), "a list of objectives", f"exits {a[0]}, {off[0]}", a[1])
+    # the change of variables by Gram-Schmidt: its result has no groups, and the run behind an attempt that fails is that of --direct off
+    path = problem("behind", [20, 16], [40, 30], 77)[0]
+    def whole(*opts):   # (with its tables, which --quiet leaves out)
+        res = subprocess.run([SCONE, "--cone", path, "--threads", "2"] + TEST_ARGS + ["--ortho", "gs", "--maxit", "5"] + list(opts), capture_output=True)
+        return res.returncode, (res.stdout + res.stderr).decode("utf-8", "replace")
+    rows = lambda r: [re.sub(r"\s+\S+s$", "", v) for v in re.findall(r"(?m)^\[\S+\](?: centring:)?\s+\d+ .*$", r[1].split("NOTE: the direct start gives no result")[-1])]
+    a, b = whole(), whole("--direct", "off")
+    case(a[1].count("NOTE: the direct start gives no result") == 1 and rows(a) == rows(b) != [], "behind a direct start that fails, after Gram-Schmidt: the run of --direct off", f"exits {a[0]}, {b[0]}; {len(rows(a))} and {len(rows(b))} lines of the tables, {'the same' if rows(a) == rows(b) else 'NOT the same'}", a[1])
+    return failed, total
+
+
+def factor_in_machine_numbers():
+    """--schur auto, the default: from 192 unknowns a path that begins at once forms the Schur complement and its factor in machine numbers
+    (src/doubles.hpp) as long as conjugate gradients in double-double arrive with that factor, and in double-double after that.
+
+    What must hold: the result of --schur tiles, in as many iterations but for one or two; the same y on one thread and on three; that it is not
+    used where the pages say so; and the change to double-double where the factor in machine numbers fails, at the first step or later."""
+    failed = total = 0
+
+    def case(ok, name, what, out=""):
+        nonlocal failed, total
+        failed += report(ok, "factor in machine numbers: " + name, what, out)
+        total += 1
+
+    work = os.path.join(OUT, "machine_numbers")
+    shutil.rmtree(work, ignore_errors=True)
+    os.makedirs(work)
+    d = lambda *names: os.path.join(work, *names)
+
+    def start(path, *opts, threads="3"):
+        own = [] if "--schur" in opts else ["--schur", "auto"]   # (whatever SCONE_TEST_ARGS says of it)
+        res = subprocess.run([SCONE, "--cone", path, "--quiet", "--threads", threads] + TEST_ARGS + own + list(opts), capture_output=True)
+        return res.returncode, (res.stdout + res.stderr).decode("utf-8", "replace")
+
+    certified = lambda r: r[0] == 0 and r[1].count("\nverdict: optimal, certified\n") == 1
+    steps = lambda r: sum(int(v) for v in re.findall(r"(?m)^  (\d+) path iterations", r[1]))
+    used = lambda r: [int(v) for v in re.findall(r"(?m)^\[dd\]   (\d+) factorisations? in machine numbers, with \d+ rounds? of conjugate gradients in double-double to make their solves exact enough$", r[1])]
+
+    def meet(a, b):
+        value = lambda r, text: Decimal(re.findall(re.escape(text) + r"\s+=\s+(-?\d\S*)", r[1])[-1])
+        low, high = "bound: b.y", "upper bound on the optimum"
+        return certified(a) and certified(b) and value(a, low) <= value(b, high) and value(b, low) <= value(a, high)
+
+    def problem(name, sizes, count, seed, tight=0.0, spread=0, several=0):
+        """records U and D on groups of unknowns; tight: the part of the discs that are small, so that many are saturated at the optimum;
+        spread: the columns go down to 10^-spread; several: records P 2 that take entries from two groups"""
+        rng, n = random.Random(seed), sum(sizes)
+        first = [sum(sizes[:g]) for g in range(len(sizes))]
+        lines = []
+
+        def row(g):
+            v = ["0"] * n
+            for q in range(sizes[g]):
+                v[first[g] + q] = "%.12fe-%d" % (rng.uniform(-1, 1), spread * q // max(1, sizes[g] - 1))
+            return v
+        for g in range(len(sizes)):
+            for _ in range(count * sizes[g] // 100):
+                a, b = row(g), row(g)
+                radius = "0.%d" % rng.randint(1, 9) if rng.random() < tight else "1"
+                lines.append("D %s 0 0 %s" % (radius, " ".join(x for pair in zip(a, b) for x in pair)))
+        for _ in range(several):
+            g, h = rng.sample(range(len(sizes)), 2)
+            lines.append("P 2\n1 %s\n0 %s\n1 %s" % (" ".join(row(g)), " ".join(row(h)), " ".join(row(g))))
+        rng.shuffle(lines)
+        return write("machine_%s.cone" % name, "scone-cone-problem 3\nn %d\nobjective 0 %s\n" % (n, " ".join("%.9f" % rng.uniform(-1, 1) for _ in range(n))) + "\n".join(lines) + "\n")
+
+    for name, args, several in (("200 unknowns", ([200], 260, 1), {}), ("many saturated discs", ([210], 260, 2, 0.5), {}),
+                                ("columns over twelve orders of magnitude", ([200], 260, 3, 0.2, 12), {}), ("three groups", ([90, 70, 60], 300, 4, 0.2), {"several": 60})):
+        path = problem(re.sub(r"\W+", "_", name), *args, **several)
+        a, tiles, off = start(path, "--out", d("one"), threads="1"), start(path, "--schur", "tiles"), start(path, *DIRECT_OFF)
+        b = start(path, "--out", d("three"))
+        ok = len(used(a)) == 1 and used(a)[0] >= 3 and not used(tiles) and not used(off) and meet(a, tiles) and meet(a, off) and abs(steps(a) - steps(tiles)) <= 2
+        case(ok, name, f"exits {a[0]}, {tiles[0]}, {off[0]}; {used(a)} of {steps(a)} factorisations in machine numbers, {steps(tiles)} iterations with --schur tiles   expected 0 each, bounds that agree", a[1])
+        same = read_file(d("one", "y.txt")) == read_file(d("three", "y.txt"))
+        case(certified(b) and same, name + ": one thread and three", f"y.txt {'the same' if same else 'DIFFERENT'}", b[1])
+        if name == "many saturated discs":
+            first = start(path, "--save-start", d("start"))
+            more = write("machine_more.cone", open(path).read() + "D 0.05 0 0 " + " ".join("%.6f" % random.Random(k).uniform(-1, 1) for k in range(420)) + "\n")
+            hot, scratch = start(more, "--hot-start", d("start")), start(more)
+            case(certified(first) and meet(hot, scratch) and "hot start: target reached" in hot[1], "a hot start", f"exits {first[0]}, {hot[0]}, {scratch[0]}; {steps(hot)} iterations, {steps(scratch)} from scratch", hot[1])
+            r = start(path, "--gap-rule", "distance")
+            case(r[0] in (0, 1) and not used(r), "not under --gap-rule distance", f"exit {r[0]}", r[1])
+    path = problem("small", [191], 260, 5)
+    r = start(path)
+    case(certified(r) and not used(r), "not below 192 unknowns", f"exit {r[0]}", r[1])
+    # one row 1e9 times as strong as the others next to them: the factor in machine numbers fails at once or soon, and the path goes on in double-double
+    path = problem("strong", [200], 260, 6)
+    text = open(path).read()
+    strong = write("machine_strong_row.cone", text + "L 1e9 " + " ".join("%.6fe9" % random.Random(k).uniform(-1, 1) for k in range(200)) + "\n")
+    a, tiles = start(strong, "--row-weights", "off"), start(strong, "--row-weights", "off", "--schur", "tiles")
+    case(meet(a, tiles), "one row far stronger than the others", f"exits {a[0]}, {tiles[0]}; {used(a)} factorisations in machine numbers; {steps(a)} iterations, {steps(tiles)} with --schur tiles", a[1])
+    # an objective whose path ends with the factor by QR: the path of the next begins with machine numbers again
+    listed = write("machine_objectives.txt", CONE_LIST + "".join("%s: 0 %s\n" % (name, " ".join("%.3f" % random.Random(k * 1000 + q).uniform(-1, 1) for q in range(200))) for k, name in enumerate("abc")))
+    r = start(problem("list", [200], 260, 9), "--no-center", "--gap", "1e-18", "--objectives", listed)
+    counts = [int(v) for v in re.findall(r"(?m)^\[\S+\]   (\d+) factorisations? in machine numbers", r[1])]
+    case(r[0] == 0 and len(counts) == 3 and min(counts) >= 5, "three objectives without a centring, gap 1e-18: each with machine numbers first", f"exit {r[0]}; {counts} factorisations in machine numbers", r[1])
+    return failed, total
+
+
+def none_multipliers(folder, sizes):
+    """x_<j>.txt of a folder in SDPB's layout, for blocks of degree zero of these sizes: each as the upper triangle, column by column, an
+    entry off the diagonal halved (the file holds twice the multiplier there)"""
+    out = []
+    for j, n in enumerate(sizes):
+        values = [Fraction(v) for v in sdpb_table(os.path.join(folder, "x_%d.txt" % j))[2]]
+        at = [(i, k) for k in range(n) for i in range(k + 1)]
+        out.append([v if i == k else v / 2 for v, (i, k) in zip(values, at)])
+    return out
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     failed = total = 0
@@ -6851,14 +8367,15 @@ def main():
                                   ("two_errors_equality_first", TWO_KINDS, "line 5: 'x' is not a number")):
         path = write("refused_" + name + ".cone", data)
         outs = [run([SCONE, "--cone", path, "--quiet", "--threads", "4"] + TEST_ARGS) for _ in range(8)]
-        failed += report(all(c == 1 and want_text in o for c, o in outs), name, f"8 runs, expected '{want_text}' each time", outs[0][1])
+        wrong = [(c, o) for c, o in outs if c != 1 or want_text not in o]
+        failed += report(not wrong, name, f"8 runs, expected '{want_text}' each time" + (f"; {len(wrong)} not so, the first with exit {wrong[0][0]}" if wrong else ""), wrong[0][1] if wrong else "")
         total += 1
     disc = write("options_disc.cone", DISC)
     empty = write("options_no_objective.txt", CONE_LIST + "# no objective here\n\n")
     no_first_line = write("options_no_first_line.txt", "# no objective here\n\n")
     for name, cmd, want_code, want_text in (
             ("metric_unknown_word", ["--metric", "All"], 2, "bad value 'All' of --metric"),
-            ("schur_unknown_word", ["--schur", "Tiles"], 2, "bad value 'Tiles' of --schur (tiles | dot)"),
+            ("schur_unknown_word", ["--schur", "Tiles"], 2, "bad value 'Tiles' of --schur (auto | tiles | dot)"),
             ("feas_not_positive", ["--feas", "0"], 2, "bad value '0' of --feas"),
             # a residual that double-double cannot reach: not a success, and the report says by how much (under
             # --gap-rule distance, the rule that has this tolerance)
@@ -6909,25 +8426,36 @@ def main():
     total += total_r
     failed, total = map(sum, zip((failed, total), reader_and_final_check(py)))
     failed, total = map(sum, zip((failed, total), ladder_and_checker(py)))
-    failed, total = map(sum, zip((failed, total), centring_and_fallback_start()))
+    with centring_first():
+        failed, total = map(sum, zip((failed, total), centring_and_fallback_start()))
     failed, total = map(sum, zip((failed, total), gap_rule_metric()))
     failed, total = map(sum, zip((failed, total), certificate_verdicts()))
     failed, total = map(sum, zip((failed, total), numbers_of_the_file()))
     failed, total = map(sum, zip((failed, total), sdpb_folder()))
-    with without_weights():
+    with without_weights(), centring_first():
         failed, total = map(sum, zip((failed, total), fast_qr_route()))
     failed, total = map(sum, zip((failed, total), command_line(py)))
     failed, total = map(sum, zip((failed, total), bounds_at_the_border()))
     failed, total = map(sum, zip((failed, total), second_attempt()))
-    with without_weights():
+    with without_weights(), centring_first():
         failed, total = map(sum, zip((failed, total), larger_starts()))
-    with without_weights():
+    with without_weights(), centring_first():
         failed, total = map(sum, zip((failed, total), larger_starts_same_run()))
     failed, total = map(sum, zip((failed, total), several_threads()))
+    failed, total = map(sum, zip((failed, total), left_over_registration()))
     with without_weights():
         failed, total = map(sum, zip((failed, total), kept_beyond()))
     failed, total = map(sum, zip((failed, total), metric_all()))
-    failed, total = map(sum, zip((failed, total), weights_of_the_rows()))
+    failed, total = map(sum, zip((failed, total), text_of_a_matrix_file()))
+    with centring_first():
+        failed, total = map(sum, zip((failed, total), weights_of_the_rows()))
+    with centring_first():
+        failed, total = map(sum, zip((failed, total), centred_point()))
+    failed, total = map(sum, zip((failed, total), hot_start()))
+    failed, total = map(sum, zip((failed, total), direct()))
+    failed, total = map(sum, zip((failed, total), no_solution()))
+    failed, total = map(sum, zip((failed, total), groups_of_unknowns()))
+    failed, total = map(sum, zip((failed, total), factor_in_machine_numbers()))
 
     # The last case: every cone text that the suite wrote has the line 1 of version 3, but for the cases of line 1
     # (CONE_TEXTS_AS_WRITTEN).  A text left on version 1 or 2 would otherwise be refused at line 1, and a case that
@@ -6974,8 +8502,10 @@ SCONE_REASONS = {
     "solved by the estimate of --gap-rule distance, not certified": (0, True),
     "solved by --gap-rule distance with the diameter of the feasible set, not certified": (0, True),
     "not converged under --gap-rule distance: no upper bound is established": (1, False),
+    "no solution: no y satisfies the constraints, proved with multipliers": (3, False),
 }
 SCONE_NOT_FEASIBLE = "not converged: y is not shown to satisfy the constraints"
+SCONE_NO_SOLUTION = "no solution: no y satisfies the constraints, proved with multipliers"
 SDPB_KEYS = ["terminateReason = ", "primalObjective = ", "dualObjective   = ", "dualityGap      = ", "primalError     = ", "dualError       = ", "Solver runtime  = "]
 SDPB_GAP = Fraction(1, 10 ** 15)
 SDPB_CLOSE = Fraction(1, 10 ** 6)
@@ -7624,7 +9154,7 @@ def sdpb_folder():
     code, out = pmp(ref_file("tiny_infeasible.json"), ["--outDir", out_dir, "--writeSolution", "x,y,z,X,Y"])
     mine_out = dict(sdpb_out_txt(os.path.join(out_dir, "out.txt")) or []) if os.path.isdir(out_dir) else {}
     theirs_out = dict(sdpb_out_txt(os.path.join(refs["t_infeas"][0], "out.txt")))
-    ok = (code == 1 and mine_out.get(SDPB_KEYS[0]) == '"%s"' % SCONE_NOT_FEASIBLE and theirs_out[SDPB_KEYS[0]] != '"%s"' % SDPB_OPTIMAL
+    ok = (code == 3 and mine_out.get(SDPB_KEYS[0]) == '"%s"' % SCONE_NO_SOLUTION and theirs_out[SDPB_KEYS[0]] != '"%s"' % SDPB_OPTIMAL
           and (mine_out.get(SDPB_KEYS[1]), mine_out.get(SDPB_KEYS[3])) == ("inf", "inf")
           and sdpb_files(out_dir) == [n for n in sdpb_files(refs["t_infeas"][0]) if not SDPB_NOT_WRITTEN.match(n)])
     case(ok, "an infeasible file: the folder of a run that did not converge", f"exit {code}; terminateReason {mine_out.get(SDPB_KEYS[0])}, SDPB's {theirs_out[SDPB_KEYS[0]]}; the files of SDPB's folder: {ok}", out)
@@ -7803,6 +9333,9 @@ def sdpb_folder():
                     wrong.append("primalObjective is not the upper bound of the report")
                 if abs(gap - (primal - dual) / max(1, abs(primal) + abs(dual))) > Fraction(1, 10 ** 25) * max(gap, Fraction(1, 10 ** 200)):
                     wrong.append("dualityGap is not SDPB's formula on the two objectives")
+            # (a report on a problem without a solution gives no b.y: dualObjective is that of a y that satisfies nothing)
+            if said == SCONE_NO_SOLUTION and lower is None:
+                continue
             if lower is None or abs(Fraction(lines[2][1]) - Fraction(lower.group(1))) > Fraction(1, 10 ** 30) * max(1, abs(Fraction(lines[2][1]))):
                 wrong.append("dualObjective is not the b.y of the report")
         if len(folders) == 2 and not wrong:
@@ -7821,7 +9354,8 @@ def sdpb_folder():
         ("a certified optimum", tiny, ["--gap", "1e-15"], 0, reasons[:1]),
         ("the certificate holds and the gap is not reached", tiny, ["--gap", "1e-40", "--work", "dd"], 1, reasons[1:4]),
         ("no certificate at a point that satisfies the constraints", write("sdpb_out_direction_without_end.json", flat_direction), [], 1, reasons[3:4]),
-        ("a constraint is violated", ref_file("tiny_infeasible.json"), [], 1, reasons[4:5]),
+        ("a constraint is violated", ref_file("tiny_infeasible.json"), DIRECT_OFF, 1, reasons[4:5]),
+        ("there is no solution", ref_file("tiny_infeasible.json"), [], 3, reasons[8:9]),
         ("the estimate of --gap-rule distance", tiny, ["--gap-rule", "distance"], 0, reasons[5:7]),
         ("an objective that does not depend on y", ref_file("tiny_e1.json"), ["--objectives", write("sdpb_out_objective_constant.txt", PMP_LIST + "flat: 5 0 0\n")], 0, reasons[:1]),
     )
@@ -8127,6 +9661,22 @@ def sdpb_folder():
                   and min(xs) >= 0 and resid <= Fraction(1, 10 ** 12) * max(abs(v) for v in b) and -SDPB_GAP * 10 <= comp <= SDPB_GAP * 10)
             what = f"x of the two blocks of the pair {[float(v) for v in xs]}, expected {list(x_pair)}; largest |b_n + sum_j <L_j, dM_j/dy_n>| {float(resid):.1e}; sum_j <L_j, M_j> {float(comp):.1e}"
         case(ok, "an equality as two opposite blocks, unit normalisation: " + name, f"exit {code}; " + what, out)
+
+    # the same in a list: the multipliers belong to the objective of the list.  With the equality y1 is 3/5: the objective y1 is constant, and
+    # needs no multiplier but that of the pair
+    out_dir = os.path.join(work, "pair_list")
+    path = write("sdpb_out_pair_list.json", pair)
+    code, out = pmp(path, ["--gap", "1e-15", "--outDir", out_dir, "--writeSolution", "x,y", "--objectives", write("sdpb_out_pair_list.txt", PMP_LIST + "up: 1 4 4\ndown: 1 -4 -4\nacross: 0 1 0\n")])
+    for label, row, optimum, constant in (("up", '["1", "4", "4"]', Fraction(33, 5), False), ("down", '["1", "-4", "-4"]', None, False), ("across", '["0", "1", "0"]', Fraction(3, 5), True)):
+        ok, what = code == 0 and os.path.exists(os.path.join(out_dir, label, "x_3.txt")), "no folder"
+        if ok:
+            resid, b, _ = sdpb_multiplier_equation(write("sdpb_out_pair_list_%s.json" % label, pair.replace('"objective": ["1", "4", "4"]', '"objective": ' + row, 1)), os.path.join(out_dir, label))
+            resid = max(abs(v) for v in resid)
+            others = [Fraction(v) for j in (2, 3) for v in sdpb_table(os.path.join(out_dir, label, "x_%d.txt" % j))[2]]
+            bound = Fraction(dict(sdpb_out_txt(os.path.join(out_dir, label, "out.txt")))[SDPB_KEYS[1]])
+            ok = resid <= Fraction(1, 10 ** 12) * max(abs(v) for v in b) and (optimum is None or abs(bound - optimum) < Fraction(1, 10 ** 12)) and (max(map(abs, others)) == 0) == constant
+            what = f"largest |b_n + sum_j <L_j, dM_j/dy_n>| {float(resid):.1e}; primalObjective {float(bound):.10g}; the multipliers of the other blocks {'are zero' if max(map(abs, others)) == 0 else 'are not zero'}"
+        case(ok, "two opposite blocks and a list: the multipliers of the objective " + label, f"exit {code}; " + what, out)
 
     # ---- several objectives: one folder each ----
     out_dir = os.path.join(work, "objectives")

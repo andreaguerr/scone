@@ -1,8 +1,8 @@
 # Limits of this version
 
 scone never ends a run as solved on a guess. Where it cannot finish, it ends with exit
-status 1 and says what it found; where the numbers of the file prove that the problem
-has no solution, it ends with exit status 3. This page lists what the program does not
+status 1 and says what it found; where it has proved that the problem has no solution,
+it ends with exit status 3. This page lists what the program does not
 do, where it stops, and what each kind of ending means. `docs/CERTIFICATE.md` says what
 a solved run has established. Some messages of the program point to the section
 "Limits" of `README.md`; that section points here.
@@ -26,16 +26,21 @@ feasible points.
 
   What a sampled problem of this kind then does was tried on three public inputs of
   SDPB, lower bounds on the central charge of a conformal field theory in three
-  dimensions, with every polynomial constraint sampled at fixed points and default
-  options. The one with 20 unknowns (2,680 rows) and the one with 54 unknowns (4,578
-  rows) end certified. The one with two correlators, 274 unknowns and 37,452 rows, ends
-  certified as well, by a larger start: the centring fails, the path from the generic
-  start uses its 200 iterations in double-double and stops without progress at 192
-  bits, and the generic start made again with the starting slack 1e6 arrives
+  dimensions, with every polynomial constraint sampled at fixed points, and with the
+  solver of version 0.2.0, which is that of `--direct off --row-weights off` in this
+  one. The one with 20 unknowns (2,680 rows) and the one with 54 unknowns (4,578 rows)
+  end certified. The one with two correlators, 274 unknowns and 37,452 rows, ends
+  certified as well, by a larger start: the centring (the search for a point inside
+  every constraint, with which that run begins) fails, the path from the generic start
+  uses its 200 iterations in double-double and stops without progress at 192 bits, and
+  the generic start made again with the starting slack 1e6 arrives
   (`docs/HOW_IT_WORKS.md`, section 3, "A solution far from the start"). Its certified
-  interval holds -1.0565033, the optimum that SDPB reports for the same file. And the
-  optimum of a sampled file is itself no bound on anything until positivity
-  between the sample points has been checked.
+  interval holds -1.0565033, the optimum that SDPB reports for the same file. These
+  three were not run again with the *direct start* of this version, which begins the
+  path at once, without a centring. A smaller problem cut out of the last one, with 49
+  unknowns, 3,777 rows and another objective, was: the direct start alone certifies it,
+  in 47 iterations. And the optimum of a sampled file is itself no bound on anything
+  until positivity between the sample points has been checked.
 - **A few large matrices.** scone is written for thousands of small constraints. A
   matrix record of the native format has at most 64 rows and columns (`P d`, `H d` and
   `C k` with d and k from 1 to 64). The work of a run grows steeply with the size of
@@ -51,7 +56,8 @@ feasible points.
 
 - **What was run.** Of the problems of the paper (arXiv:2612.18881), the largest that were
   run with version 0.2.0 are the last three of the table below, and all end certified
-  with its default options, those of `--row-weights off`. Unknowns and rows are counted as the report counts them,
+  with its default options, those of `--direct off --row-weights off` in this version.
+  Unknowns and rows are counted as the report counts them,
   after the equalities (`docs/OUTPUT.md`, "The head"). The dual bound has the most
   unknowns, 2,087; 2,000 unknowns of its file are each the value of a function at one
   energy ("Unknowns attached to one sample point", above). The pion problems have the
@@ -59,8 +65,10 @@ feasible points.
   problem with M = 256 has the most entries of (rows) x (unknowns). The conformal
   problem above, 274 unknowns and 37,452 rows, ends certified after a larger start.
 - **How the time grows with the size.** The numbers of this item are those of version
-  0.2.0, and of this one with `--row-weights off`; with the weights of the rows the
-  centring of many of these problems is shorter. The runs with the default
+  0.2.0, and of this one with `--direct off --row-weights off`. By default this version
+  makes fewer iterations: the weights of the rows shorten the centring of many of these
+  problems, and the direct start does without one. On problems with many partial waves
+  the number falls to about a half or less. The runs of version 0.2.0 with the default
   options and one thread per core on 31 files of the problems of the paper made 42 to
   229 iterations each, centring and path together, and each file made the same number
   in every run, on two kinds of node, with 40 and with 64 threads. The problem decides
@@ -128,9 +136,11 @@ feasible points.
   instead, only the reading took longer: the iterations, the y that was written and the
   time of the rest of the run were the same. A file on a RAM disk takes memory of its
   own, for as long as it is there.
-- **No binary format, no checkpoint, no warm start.** A run starts from the text file
-  every time, and a run that is stopped leaves nothing to continue from. With
-  `--objectives` several objectives share one reading and one change of variables.
+- **No binary format, and no checkpoint of a run that is stopped.** A run reads its
+  problem from the text file every time, and a run that is stopped leaves nothing to
+  continue from. A run that has ended certified can leave its path for a later run on a
+  similar problem ("The hot start", below). With `--objectives` several objectives share
+  one reading and one change of variables.
 - **Numbers.** A number of a native file that is not zero, written d.ddd x 10^E with a
   first digit d other than 0, needs E from -100000000 to 100000000 (`docs/FORMAT.md`,
   "What the reader requires"); the program's message gives this range in round terms,
@@ -209,7 +219,10 @@ multipliers, at any precision or at the precision asked. The run then ends with 
 status 1 and the line `result: NOT solved: no certificate`, at a feasible y. It prints
 `bound: b.y`, which is a valid bound from below (in the three examples that follow it
 agrees with the optimum to more than 35 digits), and no upper bound. The paragraph "why
-no certificate" gives the numbers and names the three kinds.
+no certificate" gives the numbers and names the three kinds. Such a run has made at
+least two attempts, the direct start and after it the run of `--direct off`
+(`docs/HOW_IT_WORKS.md`, section 3): on the first example below about 400 iterations in
+all, centring and path together, where `--direct off` alone takes about 360.
 
 - *A direction of the feasible set along which the objective does not change.* Maximise
   y1 with y1 <= 1 and y2 >= 0: the maximum 1 is reached along a half line. The row
@@ -241,25 +254,46 @@ feasible point is the answer.
   four starts that gave no result (that path and three larger starts), and after them
   the lines of that path once more and the result above (`docs/HOW_IT_WORKS.md`,
   section 3).
-- **A problem without a solution is recognised only where the numbers of the file prove
-  it.** `docs/CERTIFICATE.md` lists the four ways to the verdict "infeasible", exit
-  status 3: a record that does not depend on y and fails, equalities that contradict
-  each other, two opposite inequalities with a constant of the wrong sign between them
-  (all three found when the file is read), and a set of constraints of which a
-  combination with positive weights vanishes for every y while one of them cannot be
-  zero (found by the centring: the unit disc |y1 + i y2| <= 1 with the row y1 >= 2).
-  Any other infeasible problem ends with exit status 1 and `NOT converged`, at a y
-  that violates constraints; the line `feasibility of y` counts them, and no bound is
-  claimed. The three rows y1 >= 1, y2 >= 1, y1 + y2 <= 1 end in this way. So do two
-  discs that do not meet, `D 1 0 0 1 0 0 1` and `D 1 -3 0 1 0 0 1`: the test of the
-  centring examines the members of one basis of the combinations that vanish, not
-  their sums, and the combination that would prove these two discs disjoint is such a
-  sum. So does the disc with y1 >= 2 under `--no-center`, and as a matrix file, where
-  the centring does not ask the question. The report of such a run says "NOT
-  converged", counts the violated constraints, and says that either the problem has no
-  solution or the iteration stopped before it reached one; it does not decide which. If
-  it adds that "the multipliers pass the certificate", that proves nothing without a y
-  that satisfies the constraints.
+- **A problem without a solution ends with exit status 3 where scone finds a proof of
+  that.** Take the three rows y1 >= 1, y2 >= 1, y1 + y2 <= 1. Their slacks y1 - 1,
+  y2 - 1 and 1 - y1 - y2 add up to -1 for every y, so one of them is always negative.
+  The multipliers of the path are weights for such a sum. Where there is no solution
+  they grow without bound, and as soon as they prove the contradiction, at `--prec`
+  bits, the run ends with `result: NO SOLUTION`, here after 2 iterations. Two discs that
+  do not meet, `D 1 0 0 1 0 0 1` and `D 1 -3 0 1 0 0 1`, end so after 4 iterations where
+  y1 + y2 is maximised, and a matrix file can end so too. Some contradictions show in
+  exact arithmetic, when the file is read or during a centring; if such a proof comes
+  first, the run ends with the words "the problem is infeasible" and the same exit
+  status. `docs/CERTIFICATE.md`, "Exit status 3: no y satisfies the constraints", has
+  both kinds of proof.
+- **Exit status 1 does not say that there is a solution.** The problems of this item have
+  none, and no proof is found.
+  - *An unknown that can grow without end.* Add to the three rows a third unknown y3
+    with the single row y3 >= 0. As y3 grows, no constraint comes nearer to being
+    violated. The proof needs a positive weight for every row, and a sum that changes
+    little with y. With a positive weight on y3 >= 0 the sum grows with y3 as fast as
+    that term itself, which is more than the proof allows (`docs/CERTIFICATE.md`, "Where
+    it cannot work"). With one more row, y3 <= 1e6, the run ends with exit status 3. A
+    bootstrap problem without a solution is of this kind when no constraint bounds some
+    direction of its unknowns.
+  - *A contradiction smaller than the digits of the iteration.* The rows y1 >= 1, y2 >= 1
+    and y1 + y2 <= 2 - 1e-K contradict each other for every K. At K = 50 the proof is
+    found. At K = 60 it is not: the last entry of the default ladder has 192 bits, 57
+    digits. `--work dd,mp192/dd,mp256` finds it there. At K = 80 a longer ladder alone is
+    not enough, because the exact products of the change of variables hold the rows to
+    3e-79 of their size; `--ortho gs --work dd,mp192/dd,mp384` finds the proof.
+  - *A run that does not look for this proof.* Under `--gap-rule distance`, and under
+    `--direct off` unless a hot start comes before that run, only a contradiction that
+    shows in exact arithmetic ends a run with exit status 3. The three rows and the two
+    discs then end with exit status 1.
+
+  The run ends at a y that violates constraints, and the number in its line `bound: b.y`
+  then bounds nothing.
+  The report says "NOT converged", counts the violated constraints in the line
+  `feasibility of y`, and says that either the problem has no solution or the iteration
+  stopped before it reached one; it does not decide which. If it adds that "the
+  multipliers pass the certificate", that proves nothing without a y that satisfies the
+  constraints.
 - **Every unknown must appear in a constraint.** A file with an unknown that no
   inequality mentions is refused.
 
@@ -275,12 +309,12 @@ constraints leave no such point is solved only where the reader can restate it.
 - **Other cases are named, and the problem is then not solved.** Three or more
   inequalities of which a positive combination vanishes (y1 >= 0, y2 >= 0,
   -y1 - y2 >= 0), a pair that is opposite only once other equalities are used, a disc
-  that touches a half plane at a point with rational coordinates: the centring stops,
-  and the report says "Lines 4-6 of the file can hold only with equality" and to write
-  them as `E` records. The run ends with exit status 1; write the equalities and run
-  again. The advice ends with "If these constraints cannot all be zero together, the
-  problem has no solution": where the numbers of the file prove that, the run ends as
-  infeasible instead (previous section).
+  that touches a half plane at a point with rational coordinates: the direct start gives
+  no result, the centring after it stops, and the report says "Lines 4-6 of the file can
+  hold only with equality" and to write them as `E` records. The run ends with exit
+  status 1; write the equalities and run again. The advice ends with "If these
+  constraints cannot all be zero together, the problem has no solution": where scone has
+  a proof of that, the run ends with exit status 3 instead (previous section).
 - **Some cases are not found.** The question is decided in fractions, and is not asked
   when the weights of the combination are not fractions, when more than 64 records
   shrink together, when the fractions would take too long, for a record from which the
@@ -295,40 +329,45 @@ A factor common to the whole file is harmless: the same three rows written at 1e
 at 1e-300 are solved like the file at scale one. A constraint written far from the others
 is harmless too under the default, in which each row has a weight of its own in the
 change of variables (`--row-weights`; `docs/HOW_IT_WORKS.md`, section 2). The items
-below say what each kind of file does without those weights, that is with `--row-weights
-off`, in the versions before 0.3.0, and in the run that follows one with weights that
-failed.
+below say what each kind of file does without those weights, that is with
+`--row-weights off`, and in the run that follows one with weights that failed. (The
+versions before 0.3.0 had no weights and no direct start:
+`--direct off --row-weights off` repeats the runs of version 0.2.0.)
 
 - **A direction that only a far constraint bounds.** Take 0 <= y1 <= 2 with the upper
   bound written at 1eK times the scale of the other rows, `L 2eK -1eK 0`, next to
   0 <= y2 <= 1, and maximise y1 + y2. With the weights the file is certified, at the
-  optimum 3, in 3 iterations of the centring and 8 of the path at K = 100, at K = 154 and
-  at K = 100000. Without them it is certified at K = 100 and at K = 153, and at K = 154
-  it is refused when it is read, with the line of
-  the record and the words "Write the constraints in comparable units": the iteration
-  squares such numbers, and the squares leave the range of machine numbers. The same
-  holds for the unit disc next to the row `L 1.5eK 0 -1eK`: without weights solved at
-  K = 153 and refused at K = 154.
+  optimum 3, in 7 iterations at K = 100 and in 8 at K = 154 and at K = 100000. Without
+  them it is certified at K = 100 and at K = 153, and at K = 154 it is refused when it
+  is read, with the line of the record and the words "Write the constraints in
+  comparable units": the iteration squares such numbers, and the squares leave the range
+  of machine numbers. The same holds for the maximum of y2 on the unit disc next to the
+  row `L 1.5eK 0 -1eK`: without weights solved at K = 153 and refused at K = 154.
 - **A far constraint that is not where the iteration starts.** The disc `U 1 0 0 1`
   next to `L 0.5eK 0 -1eK` (y2 <= 0.5, written at 1eK), maximising y1: the optimum is
-  0.866. With the weights it is certified in 4 iterations of the centring and 10 of the
-  path at K = 30, at K = 154 and at K = 100000. Without them it is certified at K = 30
-  and 80, and at K = 100 and 120 with one or two
-  entries that the program adds to its precision ladder; at K = 154 the run ends with
-  exit status 1 and `NOT solved: no certificate`, at a feasible point whose bound is
-  4e-93: a true bound from below, far from the optimum, with no upper bound claimed.
+  0.866. With the weights it is certified in 9 iterations at K = 30, at K = 154 and at
+  K = 100000. Without them it takes 46 iterations at K = 30, and about 100, 120 and 140 at
+  K = 80, 100 and 120. At K = 154 the last digits of the arithmetic decide: one build
+  certifies it after 181 iterations, with an entry that the program adds to its precision
+  ladder; another ends with exit status 1 and `NOT solved: no certificate`, at a feasible
+  point whose bound is 4e-91: a true bound from below, far from the optimum, with no upper
+  bound claimed.
 - **A constraint written far below the others.** Without weights, a unitarity record of
   order one next to a row written at 1e300 that contains the same unknowns stops the change of variables, with exit
   status 1 and the message that an unknown "is linearly dependent on the previous ones";
   the message adds that constraints written far below the rest have this effect. With
   them the file is certified.
 - **What the weights do not cover.** They are one number for each row, read from sizes.
-  A block whose own entries lie many orders of magnitude apart, 1e9 on one diagonal entry
-  and 1e-9 on the next, can take more iterations with weights than without: 16 + 14
-  against 4 + 12 on one random file of this kind. And a feasible set that is very long
-  in one direction and thin in another, such as 0 <= p + q <= 1e50 with 0 <= p - q <= 1,
-  is one on which the run with weights can end without a certificate; the run without
-  them that follows gives the result, in the time of the two.
+  A block whose own entries lie many orders of magnitude apart, 1e9 on one diagonal
+  entry and 1e-9 on the next, can take more iterations with weights than without. An
+  example is the unit disc stated twice, as [[1e9 (1 + y1), y2], [y2, 1e-9 (1 - y1)]]
+  and as [[1e-9 (1 + y2), y1], [y1, 1e9 (1 - y2)]]: the maximum of y1 + y2 takes 16
+  iterations with them and 6 without. And a feasible set that is very long in one
+  direction and thin in another, such as 0 <= p + q <= 1e50 with 0 <= p - q <= 1, is one
+  on which the run with weights can end without a certificate; the run without them that
+  follows gives the result, in the time of the two. (Here the order of the rows decides
+  it: written as p + q >= 0, p + q <= 1e50, p - q >= 0, p - q <= 1, the file is of this
+  kind.)
 - **Files written at very different scales.** Up to 2^40 (1e12) between the scales of
   a file the exact products are always kept. Beyond that they are kept up to a limit
   that the run measures on them (2^66 to 2^68 in the runs seen, near 2^91 after a second
@@ -350,15 +389,16 @@ failed.
 - **A run with weights of the rows that fails is made a second time**, without them. The
   result is that of the second run, also where the first had a certificate that missed
   the gap asked and was closer to it, and for every objective of a list, those included
-  that the first had certified. It costs the time of both, and a file that has no
-  solution, or whose optimum has no certificate, always pays it: such a file often takes
-  about twice as long to end with exit status 1 as with `--row-weights off`, and it can
-  take much longer, when the run with weights goes on for longer before it gives up.
-  The exceptions are a file whose own numbers show
-  that its constraints can hold only with equality, or not at all, and a run that is
-  ended from outside. The second run needs the files of the command line and the
-  executable as they were, as the next item says; where a list of objectives comes
-  through a pipe the rows have no weights.
+  that the first had certified. It costs the time of both, and a file whose optimum has
+  no certificate always pays it. The long face of 1e250 above ("A run ends as solved
+  only with a certificate") makes between 500 and 600 iterations in all, depending on
+  the build, before it ends with exit status 1, and about a third of that with
+  `--row-weights off`. A file that has no solution pays it only where the first run
+  finds no proof of that: a run that ends with exit status 3 is not made again. The
+  other exceptions are a file whose own numbers show that its constraints can hold only
+  with equality, and a run that is ended from outside. The second run needs the files of
+  the command line and the executable as they were, as the next item says; where a list
+  of objectives comes through a pipe the rows have no weights.
 - **A run that kept the exact products beyond 2^40 and fails is made a second time**,
   with the exact products kept within 2^40 (`docs/HOW_IT_WORKS.md`, section 2, "A
   second attempt"). Its cost is that of two runs. A run that is ended from outside (a
@@ -409,8 +449,16 @@ iteration did.
 - **At the end of the digits of an entry of `--work`, the path depends on its last
   bits.** How many iterations an entry makes before it hands over, and, at the very
   edge of what a ladder solves, whether the run ends certified or with its certificate
-  short of the gap, can then differ between two builds, and between `--qr fast` and
-  `--qr gs`. An upper bound is printed only when it is proved, in either run.
+  short of the gap, can then differ between two builds, between `--qr fast` and
+  `--qr gs`, and between the direct start and `--direct off`. For example,
+  `examples/01_toy` at `--gap 1e-28 --work dd`, built with Apple clang, ends certified by
+  the direct start, with a relative gap of 8.9e-29; with `--direct off` it ends with exit
+  status 1 and two proved bounds whose relative gap is 1.01e-28. Built with GCC it ends
+  certified with either. So a run whose `--gap` lies at the limit of its ladder can end
+  with 0 or with 1 for reasons that have nothing to do with the problem. With one more
+  entry, `--work dd,mp256`, and with the default ladder, this file is certified at 1e-28
+  and at 1e-30 in all these cases. An upper bound is printed only when it is proved, in
+  every run.
 - **A ladder that ends in double-double can stop short of the gap.** With
   `--work double,dd` or `--work dd` a run can end with
   `NOT solved to the requested tolerance: the certificate holds` and two proved bounds
@@ -426,11 +474,11 @@ iteration did.
   ladder is named, although earlier points of the same run had the certificate: the
   lines `the certificate holds at 768 bits ...: not yet` show the gap that was proved
   there, and their bounds are not reported. `examples/01_toy` at
-  `--gap 1e-30 --work dd` ends so with GCC on x86-64, after ten such points with a
-  relative gap down to 1e-28; with Apple clang on ARM the same command ends with
+  `--gap 1e-30 --work dd`, built with GCC, ends so, after fifteen such points with a
+  relative gap down to 1e-28; built with Apple clang the same command ends with
   `NOT solved to the requested tolerance: the certificate holds` and two proved bounds.
   With `--work dd,mp256`, and with the default ladder, the file is certified at that gap
-  on both. `bound: b.y` is a valid bound from below in every one of these runs, because
+  in both. `bound: b.y` is a valid bound from below in every one of these runs, because
   y satisfies the file.
 - **The fast routine of the QR route (`--qr fast`, the default) is asked from 64
   unknowns and 4 rows for each unknown.** Below that, and where an entry of the ladder
@@ -469,6 +517,38 @@ iteration did.
 
 How long either route takes is not said here; the paper has the measurements
 (arXiv:2612.18881).
+
+## The hot start
+
+With `--save-start` a run leaves points of its path in a folder, and with `--hot-start` a
+later run on a similar problem goes on from one of them (`docs/OPTIONS.md`, "Starting
+from an earlier run"). The examples are made from `examples/03_two_particles_2d`, whose
+objective is its first unknown y1; from scratch it takes 16 iterations.
+
+- **It saves iterations, and nothing else.** The file is read in full, its change of
+  variables is computed, and the result is checked and certified as in every run.
+- **It can cost more than it saves.** That depends on how far the solution moves. Take
+  the unitarity conditions at the first, third, ..., fifteenth energy out of the file, 24
+  constraints: the optimum is then 493.5 in the place of 4.839, and from the path of that
+  run the whole file takes 18 iterations. A path that has not arrived after about as many
+  iterations as the earlier run had left at that point, a quarter more and 15, is given
+  up: its iterations are lost, and the run goes on from scratch.
+- **The number of unknowns must be the same.** Otherwise the folder is not used: `it is a
+  path in 45 variables, and this problem has 4`.
+- **A constraint is known only in the same digits and with the same blanks.** With every
+  number of the file written to 40 digits, where the file has 45, no constraint is
+  recognised (`no block of this file was in the file of that run`), and the run starts
+  from scratch; the same happens with a second blank between its numbers. So a hot start
+  does nothing for a scan over a parameter that changes every constraint.
+- **Another objective must be close to the first.** The multipliers of the earlier path
+  satisfy the equation of the earlier objective, and a point of it is taken only where
+  they nearly satisfy that of the new one. From the path of the file itself the maximum of
+  y1 + 1e-6 y2 takes 8 iterations (15 from scratch), and that of y1 + 1e-3 y2 takes 14 (16
+  from scratch); for y1 + 1e-2 y2 no point of the path is a start.
+- **Only a run whose every objective is certified leaves a path**, and only at its end. A
+  run that ends in another way, or is stopped, leaves the folder as it was. Of a list of
+  objectives the first that depends on y leaves its path, and it is the one that goes on
+  from an earlier path.
 
 ## Matrix files (`--pmp`)
 
@@ -552,7 +632,8 @@ unchanged (`docs/SDPB.md`). The native format is the better statement of a probl
     well: under the default a file with blocks of both kinds that is not certified is
     solved twice, or three times, and once more if its rows had weights ("Scales",
     above), and the standard output then holds as many
-    reports, none with a certificate. Each run can also try the larger starts.
+    reports, none with a certificate. Each run begins with a direct start, and behind it
+    can also try the larger starts. (No run follows one that ends with exit status 3.)
 - **Unitarity blocks next to positivity blocks.** Under the default, a matrix file that
   has blocks of both kinds takes the inner product of its change of variables over all
   rows, and the exact products compute it where the scales of the rows, with their
@@ -652,7 +733,8 @@ unchanged (`docs/SDPB.md`). The native format is the better statement of a probl
 
 ## What was tried
 
-For this page the program was built and run with Apple clang on macOS (Apple silicon).
+For this page the program was built and run with Apple clang on macOS (Apple silicon),
+and, where the page names GCC, with GCC 15 on the same system.
 `docs/INSTALL.md` says which compilers and systems
 were tried and what is known not to work. `docs/SDPB.md` compares the output folders of
 scone and of SDPB on three matrix files, number by number. How long the two take is

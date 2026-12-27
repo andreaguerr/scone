@@ -116,6 +116,19 @@ deeper than the routine was built for, about 2^490. The line under `precondition
 the report says why, and what was measured. No verdict depends on the choice: the y that
 is written is checked against the file either way.
 
+**Groups of unknowns.** In many problems the unknowns fall into groups that no row
+links. In a system of coupled amplitudes, for example, each entry of a unitarity block
+is often a number times one amplitude, and every amplitude has coefficients of its own:
+each row is then zero outside the unknowns of one amplitude. From 32 unknowns scone looks
+for such groups (not under `--direct off`, the run of version 0.3.0). If there are two or more, the exact products are made for each group by
+itself, so that what is zero stays exactly zero, and the products of an iteration
+(section 5) leave it out. The report says so, here for three amplitudes:
+
+    the unknowns fall into 3 groups that no row links (738 + 295 + 379 of the 1412): the products with the rows are made group by group
+
+On that problem the product of an iteration has 4.3 times fewer operations. The problem,
+its solution and its certificate are the same.
+
 **A second attempt.** Exact products that were kept beyond 2^40 are as valid as any:
 the routine has checked the same two things about them, and the certificate decides as
 it always does. What can differ is whether the run arrives: the new rows are those of
@@ -139,39 +152,41 @@ and `--ortho gs`, which computes the change of variables as the second attempt w
 The inner product is the sum over all constraint rows (`--metric all`, the default for
 both kinds of file), or over the rows of the records that bound the size of an amplitude
 (`--metric unitarity`). A native file enters it in its own units, but for the weights of
-the next paragraph. The reader of a matrix
-file takes some of its blocks for bounding, those that bound the unknowns as a unitarity
-disc does: under `--metric all` these enter the sum in the frame in which they bound the
-unknowns, and every other block with its own rows; under `--metric unitarity` the sum is
-over the rows of the bounding blocks alone, as version 0.1.0 took it for every matrix
-file. On a matrix file that has blocks of both kinds, the inner product over all rows is
-what lets the exact products compute the change of variables; a run on such a file that
-does not end with a certificate is made again as under `--metric unitarity`
-(`docs/SDPB.md`, "A second attempt on a matrix file"), and its exact products are kept
-within 2^40 only, so that the run that follows it is always that one and never the
-second attempt of exact products kept beyond 2^40 ("A second attempt", above). After the
-change of variables every block is brought to unit size, and if all constraints show one
-common scale, that scale is divided out.
+the next paragraph. The reader of a matrix file takes some of its blocks for bounding,
+those that bound the unknowns as a unitarity disc does: under `--metric all` these enter
+the sum in the frame in which they bound the unknowns, and every other block with its
+own rows; under `--metric unitarity` the sum is over the rows of the bounding blocks
+alone, as version 0.1.0 took it for every matrix file. On a matrix file that has blocks
+of both kinds, the inner product over all rows is what lets the exact products compute
+the change of variables; a run on such a file that ends neither with a certificate nor
+with a proof that there is no solution (section 3) is made again as under `--metric
+unitarity` (`docs/SDPB.md`, "A second attempt on a matrix file"), and its exact products
+are kept within 2^40 only, so that the run that follows it is always that one and never
+the second attempt of exact products kept beyond 2^40 ("A second attempt", above). After
+the change of variables every block is brought to unit size, and if all constraints show
+one common scale, that scale is divided out.
 
-**A weight for each row.** The slack of a constraint is its value at y, positive where the
-constraint holds with room to spare. Before the path, the solver moves from a first point
-to one well inside all constraints; this is the centring of section 3. It starts with a
-slack of one for every block, in the units that this inner product sets. That is a good start for a row whose
-numbers are of order one. It is a bad one for a row whose numbers are all tiny, such as
-the unitarity condition of a high spin near threshold: at the point where the centring
-should arrive, the slack of that row is many orders of magnitude below one, and the
-iterations are spent on that distance. So, under `--metric all`, each row enters the
-inner product divided by a power of two near its *natural size*, the largest value that
-the row can take while y satisfies the constraints. For example, take the disc
-|1 + i (y1 + i y2)| <= 1 next to the row y2 <= 1/2, written with all its numbers
-multiplied by 1e30:
+**A weight for each row.** The slack of a constraint is its value at y, positive where
+the constraint holds with room to spare. The iteration starts with a slack of at least
+one for every constraint (section 3), in the units that this inner product sets. That is
+a good start for a row whose numbers are of order one. It is a bad one for a row whose
+numbers are all tiny, such as the unitarity condition of a high spin near threshold: at
+every point that satisfies the constraints the slack of that row is many orders of
+magnitude below one, and iterations are spent on that distance. So, under `--metric
+all`, each row enters the inner product divided by a power of two near its *natural
+size*, the largest value that the row can take while y satisfies the constraints. For
+example, take the disc |1 + i (y1 + i y2)| <= 1 next to the row y2 <= 1/2, written with
+all its numbers multiplied by 1e30:
 
     U 1 0 0 1
     L 0.5e30 0 -1e30
 
-With the weights, the maximum of y1 takes 4 iterations of the centring and 10 of the
-path. Without them the centring does not arrive in 200 iterations, and the path from the
-generic start takes 86 more.
+With the weights, the maximum of y1 takes 9 iterations. Without them
+(`--row-weights off`) it takes 46. The difference is larger in
+the run of `--direct off`, which first moves to a point well inside all constraints (the
+centring of section 3): with the weights it takes 4 iterations of the centring and 10 of
+the path; without them the centring does not arrive in 200 iterations, and the path that
+follows takes 86 more.
 
 The natural size is an estimate, made from the numbers of the file in two steps. First
 every unknown gets a unit, about the largest value that it can take by itself before a
@@ -195,48 +210,155 @@ report says
 
 An estimate can be wrong, and two things stand behind it. If a row that was taken for
 smaller than its constants turns out to be the only one that sees some combination of
-the unknowns, then it is its constant that bounds that combination: the file is read
-again without weights, and the report says so. And a run with weights that ends without a
-certificate within the gap asked, or stops in its change of variables, is made again from
-the start without them: a line that begins `NOTE: in the run
-above each row of the constraints entered the inner product` stands between the two
-reports, and everything below it is the output of the same command line with
-`--row-weights off`, with the second attempts of that run where it makes one. The weights
-are not used where no such run could follow (a list of `--objectives` that comes through
-a pipe), under `--gap-rule distance`, with `--eval-y` and with `--dump-rows`.
+the unknowns, then it is its constant that bounds that combination: the weights are
+taken back before the change of variables is made, and the report says so. And a run
+with weights that ends without a certificate within the gap asked, or stops in its
+change of variables, is made again from the start without them: a line that begins
+`NOTE: in the run above each row of the constraints entered the inner product` stands
+between the two reports, and everything below it is the output of the same command line
+with `--row-weights off`, with the second attempts of that run where it makes one. (A
+run that ends with exit status 3 is not made again: what it has proved holds with any
+weights.) The weights are not used where no such run could follow (a list of
+`--objectives` that comes through a pipe), under `--gap-rule distance`, with `--eval-y`
+and with `--dump-rows`.
 
 `--ortho` is not `--qr`. The first is about this one change of variables; the second
 (section 5) is about a factorisation inside the iterations.
 
-## 3. Centring, then path following
+## 3. The path to the optimum
 
-Every constraint j has a *multiplier*, a small positive semidefinite matrix x_j: the
-dual variable that SDPB calls x. At the optimum the product of each block with its
-multiplier vanishes. The *central path* is the curve of points at which every such
-product is the same multiple mu of the unit matrix; it runs through the inside of the
-feasible set and ends at the optimum as mu goes to zero. The number mu is called the
-complementarity.
+This section describes the path that a run follows by default, then the run of
+`--direct off`, which takes over where that path fails, and last the hot start, a path
+that begins at an iterate of an earlier run.
+
+**The central path.** Every constraint j has a *multiplier*, a small positive
+semidefinite matrix x_j: the dual variable that SDPB calls x. At the optimum the product
+of each block with its multiplier vanishes. The *central path* is the curve of points at
+which every such product is the same multiple mu of the unit matrix; it runs through the
+inside of the feasible set and ends at the optimum as mu goes to zero. The number mu is
+called the complementarity. Beside the path it stands for the average x.s / D, where x.s
+is the sum of the traces of all these products and D the sum of the sizes of all blocks.
+On the path the slacks are those of a point y, s = c + A y, with A the rows of all
+constraints and c their constants, and the multipliers satisfy the equation
+A^T x + b = 0, with b the objective.
 
 The iteration follows that path by Newton steps, with two standard devices of
 interior-point methods: the Nesterov-Todd scaling, which treats a block and its
 multiplier symmetrically, and the predictor-corrector step of Mehrotra, a first step
-aimed at the optimum followed by a correction back towards the path. A generic start
-outside the feasible set can crawl on these problems, whose feasible sets are often
-unbounded in directions that the imposed constraints barely see. scone therefore first
-*centres*: it moves by Newton steps to a point of the central path (the first table of
-the report), and then follows the path to the optimum (the second table). If the
-centring fails, a generic start is tried; `--no-center` goes to the generic start at
-once.
+aimed at the optimum followed by a second one back towards the path.
 
-**A solution far from the start.** The generic start begins outside the feasible set: at
-its first point it adds a multiple of the unit matrix to the slack matrix of every
-constraint, so that the smallest eigenvalue of every one is at least 1, the *starting
-slack*. Where nothing bounds the unknowns (positivity conditions with several
-correlators sampled at given points, positivity bounds of high order) the solution can
-lie at unknowns many orders of magnitude larger than those of that start. The path then
-comes inside the feasible set far from the central path and advances by steps of a few
-per cent, for hundreds of iterations, and can end without a result. scone follows the
-first path from the generic start to its own end and only watches it: it records
+**The direct start.** The path begins at once, at a point that is made without a search,
+the *generic start*. In the units of the solver, in which every block has unit size
+(section 2), its y is the one at which the slacks c + A y are smallest, in the sum of
+the squares of all their entries. To these slacks one multiple of the unit matrix is
+added, the same for every constraint, so that the smallest eigenvalue of every one is at
+least 1 in these units: the *starting slack*. The multipliers are the smallest ones that
+satisfy A^T x + b = 0, raised to at least 1 in the same way. This y need not satisfy the
+constraints, and where the slacks were raised, the s that the iteration works with are
+not c + A y. Every step takes a part of this difference away, nine tenths of it if its
+length is 0.9, and the path comes inside on its way. The columns `c+Ay-s` and `A^Tx+b`
+of the table show what is left of the two equations, and `step-y` and `step-x` the
+lengths of the steps, those that all constraints can take together.
+
+So no point inside the constraints has to be found before mu is lowered. Before version
+1.0 a run found one first, by a *centring* (below); on problems with many partial waves
+this took a third of all iterations or more. It had a reason: a path that begins outside
+can crawl on these problems, whose feasible sets are often unbounded in directions that
+the imposed constraints barely see. On the direct start three devices work against that:
+the corrections, a step of its own for each multiplier, and a mu that waits for the
+multipliers.
+
+**The corrections.** A step ends shortly before the first constraint reaches the boundary
+of its cone. Often this is one of a few whose product with its multiplier is far from the
+mu that the step aims at, and all the others have to wait for it. A *correction* is a
+further solve with the factorisation that the step has already. The solver looks at the
+products that a somewhat longer step would give, takes those that lie outside the
+interval from 0.1 to 10 times that mu, and adds to the step the change that brings them
+back into it. A step takes up to three corrections, each only if it makes the step longer.
+
+They pay because of where the work of an iteration lies. With m rows and n unknowns the
+matrix of an iteration takes m n^2 / 2 multiplications (section 5), and its factorisation
+comes on top; a correction takes one solve and two products of the rows with a vector,
+2 m n + n^2 multiplications in double-double. On the example of section 7 the path takes
+12 iterations, and 15 without corrections (`SCONE_CORRECTIONS=0`, a developer setting).
+
+**A step of its own for each multiplier.** Far from the path a few constraints can hold
+back all others. Take a linear row that the solution satisfies by a wide margin. In the
+units of the solver its slack begins at 1 and has to grow to 1e5, say, while its
+multiplier falls by the same factor. A Newton step makes the slack several times larger,
+and to first order that takes the multiplier below zero. The step that keeps every
+multiplier positive is then short, for all of them, and with thousands of such rows the
+path stays far from A^T x + b = 0 for tens of iterations. So, while `rho` (the measure of
+the next paragraph) is above 1 and the step that all multipliers can take together is
+shorter than 0.9, each of them goes nine tenths of the way to the boundary of its own
+cone, or the whole step. What this leaves of A^T x + b = 0 is a remainder like that of the
+generic start, and the next steps take it up. Where it would be more than ten times as
+large as before, each multiplier goes only a part of the way from the common step to its
+own. y and the slacks always take the step that all slacks can take together. On a
+problem with 815 unknowns that cancel in 66 digits the path takes 49 iterations in this
+way, and 66 with one step for all multipliers.
+
+There is one case in which all multipliers keep the common step: where x.(c + A y) is
+negative. The multipliers then speak against a solution, and what may come out is the
+proof that there is none (`docs/CERTIFICATE.md`, "Exit status 3"). It needs multipliers
+whose parts of A^T x cancel, and steps of their own would undo that.
+
+**mu waits for the multipliers.** As a rule the multipliers of the generic start do not
+satisfy A^T x + b = 0. The column `rho` measures what they miss against the multipliers
+themselves: below 1, a change that leaves them inside the cone makes them satisfy the
+equation. The multipliers shrink with mu, and if mu ran ahead they would become too small
+for that change. So, while `rho` is above 1, mu is not lowered faster than the equation
+is approached: if the step in x can take away 60 per cent of what is missing, the step
+aims at a mu of at least 40 per cent of the present one. And where a point has the gap
+that was asked while its y is not inside every constraint yet, mu stays as it is until y
+is: with mu the slacks would become smaller as fast as the steps bring y inside.
+
+**A path that does not end with a certificate.** If the direct start does not end with a
+certificate within the gap asked, nothing of its path is used, and the run goes on as
+with `--direct off`. An example is the maximum of y1 on the unit disc `D 1 0 0 1 0 0 1`
+with the row `L -1 1 0`, y1 >= 1, which touches the disc at one point. The report says
+
+      NOTE: the direct start gives no result that the run can report as solved: its path has ended without a certificate within the gap asked (36 iterations).
+        Nothing of its path is used: the run goes on as with --direct off, with the centring first.
+
+and the lines after it are those of `--direct off`: a centring, and a path without
+corrections. That run is the run of version 0.3.0, step for step, and its result is
+reported whatever it is. So a file that it solves is solved also where the direct start
+fails. (One thing is different where the unknowns fall into groups, section 2: the change
+of variables was made group by group, and the last digits differ from those of
+`--direct off` alone. A file that is at the limit of what its digits allow, as with
+`--work dd --gap 1e-22`, can then end in another way.)
+
+**The centring.** The run of `--direct off` first *centres*: it moves by Newton steps, at
+a fixed mu, to a point of the central path inside every constraint (the table whose lines
+have the word `centring`), and then follows the path from there to the optimum (the table
+after it). If the centring fails, or the path after it ends without a certificate, a path
+from the generic start is tried; `--no-center` goes to that path at once.
+
+A list of objectives (`--objectives`) is centred under the default too: the centred point
+of one objective is a few Newton steps from that of the next (section 8). The paths after
+the centring then take corrections. Where such a path gives no result that can be
+reported as solved, the direct start follows for that objective, and after it, if need
+be, the run of `--direct off`; the report has a NOTE for each. What has failed for one
+objective is not tried again for those after it.
+
+Two things can stop a centring for a reason that no precision changes, and both are
+decided in exact fractions on the numbers of the file. If some constraints can hold
+only with equality, such as three rows whose sum vanishes, no point lies strictly
+inside all of them: the centring stops, and the report names the lines and says to
+write them as equalities. If the same test shows that the constraints cannot hold at
+all, as for the unit disc with the row y1 >= 2 under `--direct off`, the run ends as
+infeasible, with exit status 3 (`docs/CERTIFICATE.md`, "The four ways in exact
+arithmetic").
+
+**A solution far from the start.** This paragraph and the next are about the run of
+`--direct off`; a direct start is made once, and never with a larger starting slack.
+Where nothing bounds the unknowns (positivity conditions with several correlators
+sampled at given points, positivity bounds of high order) the solution can lie at
+unknowns many orders of magnitude larger than those of the generic start. The path from
+it then comes inside the feasible set far from the central path and advances by steps of
+a few per cent, for hundreds of iterations, and can end without a result. scone follows
+the first path from the generic start to its own end and only watches it: it records
 whether, for 25 iterations in a row of one entry of `--work`, y satisfied every
 constraint, the multipliers were far from their equation (the column `rho` of the table
 above 10) and both step lengths were below 0.2. If that path ends with a result that the
@@ -246,34 +368,107 @@ recorded, the generic start is made again with the starting slack 1e6, then 1e12
 first whose result is solved is reported. On these starts the watch acts: an entry of
 `--work` that shows the sign again is ended, and the next starting slack is tried. If
 none of them gives a solved result, the generic start is made once more as it was made
-first, without the watch, and the run ends with what that path gives: the report
-repeats the lines of the first path and then gives the result. The report has a NOTE
-after the first path, a NOTE for every larger start that gave no result, and a last
-NOTE that says which start gave the result (`docs/OUTPUT.md`, "After the tables").
+first, without the watch, and the run ends with what that path gives: the report repeats
+the lines of the first path and then gives the result. The report has a NOTE after the
+first path, a NOTE for every larger start that gave no result, and a last NOTE that says
+which start gave the result (`docs/OUTPUT.md`, "After the tables").
 
 **What this does not do, and what it costs.** A solution whose unknowns are more than
-about 1e18 times those of the start is not reached. A problem that a larger start
-solves costs the first path and the start that arrives; a run that ends with exit
-status 1 after the sign was recorded costs the first path twice and three larger starts
-between the two. The count of path iterations of the report, and `iterations.json`, are
-those of the start that gave the result (and of a path from a centred point before it);
-the NOTEs carry the iterations of the other starts, and the times are those of the
-whole run. With several objectives each objective is treated by itself and begins with
-the starting slack 1 again; an objective that follows one whose result came from a
-larger start begins with what that start left for it (the deepest feasible point of the
-run, what the entries of `--work` keep), as after any other path. No larger start is
-made under `--gap-rule distance`, nor in a first attempt that kept the exact products
-beyond 2^40 (section 2). On a matrix file that is run a second or a third time
-(`docs/SDPB.md`, "A second attempt on a matrix file"), all of this happens in each run
-by itself.
+about 1e18 times those of the start is not reached. A problem that a larger start solves
+costs, after the direct start and the centring, the first path and the start that
+arrives; a run that ends with exit status 1 after the sign was recorded costs the first
+path twice and three larger starts between the two. The count of path iterations of the
+report, and `iterations.json`, are those of the start that gave the result (and of a
+path from a centred point before it); the NOTEs carry the iterations of the other
+starts, and the times are those of the whole run. With several objectives each objective
+is treated by itself and begins with the starting slack 1 again; an objective that
+follows one whose result came from a larger start begins with what that start left for
+it (the deepest feasible point of the run, what the entries of `--work` keep), as after
+any other path. No larger start is made under `--gap-rule distance`, nor in a first
+attempt that kept the exact products beyond 2^40 (section 2). On a matrix file that is
+run a second or a third time (`docs/SDPB.md`, "A second attempt on a matrix file"), all
+of this happens in each run by itself.
 
-Two things can stop the centring for a reason that no precision changes, and both are
-decided in exact fractions on the numbers of the file. If some constraints can hold
-only with equality, such as three rows whose sum vanishes, no point lies strictly
-inside all of them: the centring stops, and the report names the lines and says to
-write them as equalities. If the same test shows that the constraints cannot hold at
-all, as for the unit disc with the row y1 >= 2, the run ends as infeasible, with exit
-status 3 (`docs/CERTIFICATE.md`, the section on the verdict "infeasible").
+**A path can show that there is no solution.** Where no y satisfies the constraints,
+c + A y - s cannot become zero, and the multipliers of the path grow without bound. Once
+they satisfy their equation, A^T x is -b, which becomes small against them: up to this
+remainder they are positive weights with which the constraints add up to a negative
+number whatever y is. The three rows y1 >= 1, y2 >= 1 and y1 + y2 <= 1 show it with
+equal weights: their slacks add up to -1 for every y, and slacks that are not negative
+cannot do that. The direct start, the hot start and the paths that a list of objectives
+begins with watch for such multipliers; the run of `--direct off` does not, and under
+`--gap-rule distance` no path does. If they prove, at `--prec` bits and with the
+allowances of a certificate, that no y satisfies the constraints, the run ends at once
+with exit status 3, and the report names the constraints with the largest multipliers,
+those that contradict each other. If they do not, a line says so and the path goes on.
+`docs/CERTIFICATE.md`, "Exit status 3", has the statement, its proof and the cases in
+which it cannot work.
+
+### The hot start
+
+A bootstrap study often solves a sequence of similar problems in the same unknowns:
+constraints are added where the last solution violates unitarity, a grid is refined, the
+objective is changed a little. `--save-start DIR` writes iterates of the path of a run
+into the folder DIR, and `--hot-start DIR` begins a later run at one of them. For
+example, in `examples/03_two_particles_2d`, take away the three constraints at one
+energy, solve, and then solve the whole file (from the top folder):
+
+    cd examples/03_two_particles_2d
+    sed '73,76d;153,154d' problem.cone > part.cone
+    ../../build/scone --cone part.cone --save-start start
+    ../../build/scone --cone problem.cone --hot-start start
+
+The first run takes 14 iterations. The second takes 11, where the same file without
+`--hot-start` takes 16.
+
+**Which iterates are written.** The solution of the earlier problem is a bad point to
+start from: the constraints that bind there have no slack left, the new ones are
+violated, and every step is stopped at once. An iterate further up the path has slack in
+every constraint. So the run keeps iterates from the whole of its path in the first entry
+of `--work`: those with `rho` at most 25, each with at most half the complementarity of
+the one before it. An iterate is y in the variables of the file, the multiplier of every
+constraint and, where s is not c + A y yet, the slacks. They are written at the end of
+the run, and only if every objective is certified.
+
+**Which constraints are known.** The constraints of the two files are compared by their
+text. A record (a block, in a matrix file) that stands in both files in the same
+characters is known, wherever it stands; any other is new. So a constraint that is
+written again with other digits or other blanks is new.
+
+**Where the path is taken up.** At the last iterate at which the new constraints are
+satisfied or still move. They still move if at least half of those that are violated
+there were satisfied at the iterate before, or have changed their violation by a quarter
+since then. Past that point the new constraints no longer move, and the steps would be
+stuck. A known constraint begins with the slack and the multiplier that it had. A new
+one begins with its slack at that y, raised by a multiple of the unit matrix where it is
+violated (until the smallest eigenvalue is 0.3 times the violation), and with the
+multiplier that it would have on the central path, mu s^-1. From there the path goes on
+like that of a direct start, with corrections and a mu that waits. In the example it is
+taken up after 5 of the 14 iterations, and two of the three new constraints are violated
+there. If the earlier solution satisfies the new constraints, the path is taken up at
+its end, and the run can end after 0 iterations with a new certificate.
+
+**How the start is judged.** Before a step is made, `rho` of the known multipliers is
+computed for the new problem, and an iterate at which it is above 25 is refused. A
+changed objective shows here, and so do constraints that were taken away. For example,
+save the path of `problem.cone` itself, 16 iterates, and then change the objective: with
+y1 + 1e-6 y2 in place of y1 the path is taken up at iterate 8 of 16 and ends after 8
+iterations (15 from scratch); with y1 + 0.01 y2 no iterate is a start. An iterate is
+refused too if its x.s / D is not within a factor of two of what it was in the earlier
+run. Then the first steps are judged: if in two iterations in a row both step lengths
+are below 0.1, the start is given up. After a refusal an earlier iterate is tried, up to
+five in all.
+
+**What happens where it fails.** The path may take the iterations that the earlier run
+had left at that iterate, a quarter more and fifteen (and a few more where a smaller gap
+is asked). If it does not end with a certificate by then, if it needs an entry of
+`--work` (section 4) that the earlier run did not need, or if no iterate is a start, a
+line that begins `--hot-start:` says so, and the run goes on from scratch: from there on
+it does and writes what it would have without the option. In every case the result is
+judged by the same certificate, on the numbers of the file. The folder can cost
+iterations; it cannot make a result wrong. With several objectives both options are
+about the first one that depends on y. `docs/OPTIONS.md` describes the two options, and
+`docs/OUTPUT.md` their lines in the report.
 
 ## 4. The ladder of `--work`: digits only where they are needed
 
@@ -294,22 +489,25 @@ system has become too ill-conditioned for a Cholesky factor (section 5). With a
 below 107 it is `dd` alone; the report says which ladder it uses.
 
 To the default ladder the program adds entries by itself, `mp256` or more, two at most
-for an objective and never above `--prec`: when the last entry has come to the end of
-its digits at a point where the certificate holds and the bounds are not yet within the
-gap, and when the multipliers at the end of the path are refused by the certificate for
-want of digits. The report says "One more entry is added to the ladder, mp384
-(multiprecision throughout; --work dd,mp192/dd,mp384 names the ladder)". A ladder that
-is given with `--work` is left as it is; if it is too short, the run ends with exit
-status 1 and, as a rule, names the ladder that goes further (`docs/LIMITS.md`, "The
-precision ladder and the fast QR route", has the exception).
+for an objective (counted anew where the run of `--direct off` follows, section 3) and
+never above `--prec`: when the last entry has come to the end of its digits at a point
+where the certificate holds and the bounds are not yet within the gap, and when the
+multipliers at the end of the path are refused by the certificate for want of digits.
+The report says "One more entry is added to the ladder, mp384 (multiprecision
+throughout; --work dd,mp192/dd,mp384 names the ladder)". A ladder that is given with
+`--work` is left as it is; if it is too short, the run ends with exit status 1 and, as a
+rule, names the ladder that goes further (`docs/LIMITS.md`, "The precision ladder and
+the fast QR route", has the exception).
 
 An entry does not decide that the run is solved. When its own, cheaper test says that
 the gap is reached, it *offers* its point to the certificate (section 6). If the
 certificate holds and its bounds are within the gap, the run ends. If it holds and the
 bounds are not yet within the gap, the same entry goes on from that point. If it
-refuses, the next entry takes over. The column `rho` of the second table is the
-entry's measure of how far the multipliers are from their equation; the verdict never
-rests on it.
+refuses, the next entry takes over. (One exception: a point can also be offered although
+its `rho` is above 1/2, the limit of the entry's test, where `rho` has stopped coming
+down; if such a point is refused, the same entry goes on.) The column `rho` of the table
+of the path is the entry's measure of how far the multipliers are from their equation;
+the verdict never rests on it.
 
 ## 5. Inside an iteration: one product, and one factorisation
 
@@ -331,12 +529,34 @@ threads. This is the part of the program that needs a correctly rounded fused
 multiply-add and a compiler that leaves sums and products as they are written
 (`docs/INSTALL.md`); `make check` tests it on its own against exact sums.
 
-**The factorisation.** N is factorised by Cholesky. Near the optimum N becomes too
-ill-conditioned for that in double-double, and the factor is then taken from the
-scaled rows themselves: Ah = Q R with R triangular, and the transpose of R is the
-factor that Cholesky would have given, with an error that grows with the condition of
-Ah and not with that of N, which is its square. The report says "the last iterations
-factorised through QR". The option `--qr` chooses how R is computed.
+**In machine numbers first.** From 192 unknowns N and its Cholesky factor are formed in
+machine numbers, which have 53 bits, with code of scone's own (`src/doubles.hpp`), on every
+path that takes corrections (section 3) and in the centrings of a list of objectives; the
+run of `--direct off` does without. That takes about a sixth of the time of the same work
+in double-double. Such a factor solves the equations of a step to a few digits only, and
+the solution is then made exact enough by rounds of conjugate gradients in double-double.
+A round multiplies by N through the rows, which costs two products of the rows with a
+vector, and corrects the solution by what the factor makes of the remainder. How exact it
+has to be depends on where the path is: what a step leaves of the equation of the
+multipliers must be small against mu. One or two rounds are enough for most solves, and
+a few more near the optimum. Where the factorisation fails in machine numbers, or the
+rounds no longer arrive, the rest of the path has its factor in double-double. The report
+counts them:
+
+    20 factorisations in machine numbers, with 98 rounds of conjugate gradients in double-double to make their solves exact enough
+
+The certificate (section 6) never uses this factor, and `--schur tiles` leaves this way
+out.
+
+**The factorisation.** N is factorised by Cholesky, from 192 unknowns by blocks of 64
+columns (`src/chol_tiles.hpp`), so that nearly all of the work is again a blocked
+product. Near the optimum N becomes too ill-conditioned for that in double-double, and
+the factor is then taken from the scaled rows themselves: Ah = Q R with R triangular,
+and the transpose of R is the factor that Cholesky would have given, with an error that
+grows with the condition of Ah and not with that of N, which is its square. The report
+says "the last iterations factorised through QR". The option `--qr` chooses how R is
+computed. Whichever way the factor was made, the two directions of a step and its
+corrections (section 3) are solves with this one factor.
 
 - `--qr gs`: by a Gram-Schmidt loop over the columns, in the arithmetic in which the
   entry factorises.
@@ -356,7 +576,7 @@ factorisation, and takes the loop where the routine declines or the check refuse
 After three such calls in a row it stops asking for the rest of that run of the entry.
 The report counts every case:
 
-    18 factorisations through QR in ... s: 13 by the fast routine; 5 by the Gram-Schmidt loop because the routine gave no factor, 0 because the check refused its factor
+    14 factorisations through QR in ... s: 10 by the fast routine; 4 by the Gram-Schmidt loop because the routine gave no factor, 0 because the check refused its factor ...
 
 or, where the routine is not asked,
 
@@ -365,8 +585,8 @@ or, where the routine is not asked,
 The first line is that of a problem of the test suite (`tests/run.py`) with 81 unknowns
 and 2,682 rows, run with `--row-weights off`, which is none of the files of `docs/LIMITS.md`; the second is that of
 `examples/03_two_particles_2d` with `--gap 1e-18`. Neither value of `--qr` can make a result wrong:
-the certificate (section 6) computes the factors that it needs by the loop, and
-evaluates everything else from the data at `--prec` bits. The two values give iterates
+the certificate (section 6) uses a factor only to propose multipliers, and evaluates
+everything that it states from the data at `--prec` bits. The two values give iterates
 that differ in their last bits, hence the same bounds to the gap and not the same digits
 of y beyond it. `docs/LIMITS.md` says what was measured of the routine and what was not.
 
@@ -411,29 +631,32 @@ to spare, and the run stops: "variable 27 of the file ... is linearly dependent 
 previous ones: the problem is rank deficient at 150 bits (raise --prec)". `--prec 256`
 is enough.
 
-*Iterations.* One Newton iteration centres the point at mu = 3.0. Fifteen iterations
-in double-double follow the path: the complementarity mu falls from 3.0 to 6.5e-15,
-and the column `cert.gap` from 1.0 to 6.6e-14, below the gap of 1e-12. The second entry
-of the ladder is not needed. This problem does not reach the QR route; where a problem
-of this size does, the loop computes the factor, because 51 unknowns are fewer than 64.
+*Iterations.* The generic start is y = 0, the polynomial that vanishes. Every slack is 1
+there, so this start happens to lie inside every constraint. Twelve iterations in
+double-double follow the path: the complementarity mu falls from 1.3 to 3.9e-15, and the
+column `cert.gap` from 1.0 to 4.0e-14, below the gap of 1e-12. The second entry of the
+ladder is not needed. (With `--direct off`, one Newton iteration centres the point at
+mu = 3.0, and fifteen iterations follow the path from there.) This problem does not reach
+the QR route; where a problem of this size does, the loop computes the factor, because 51
+unknowns are fewer than 64.
 
 *Certificate.*
 
     result: optimal to the requested tolerance, certified at high precision: ...
-      bound: b.y                         = 3.287949416632881080871851589630967900700e+35
-      upper bound on the optimum         = 3.287949416633314493521702205310734292884e+35
-      relative gap 6.591e-14  ...
-      certificate at 768 bits: eta = 9.41e-05 (limit 0.5), lam = 1.74e-15, sigma = 1.00e+00, |e| = 1.63e-19, 0 correction solves
+      bound: b.y                         = 3.287949416633037809308488098370227423873e+35
+      upper bound on the optimum         = 3.287949416633303181891811709059683554797e+35
+      relative gap 4.036e-14  ...
+      certificate at 768 bits: eta = 1.71e-04 (limit 0.5), lam = 1.38e-15, sigma = 1.00e+00, |e| = 2.36e-19, 0 correction solves
 
 The exact answer lies between the two bounds. (The digits beyond the gap differ from
 one machine to the next.)
 
 *The ladder at work.* With `--gap 1e-30` double-double is not enough. The entry `dd`
-makes 22 iterations and offers its point; the certificate holds, with a relative gap
-of 4.7e-27, and the entry goes on until it is at the end of its digits, at 1.5e-27.
-The entry `mp192/dd` makes one iteration and reaches 1.5e-29. The program then adds
+makes 18 iterations and offers its point; the certificate holds, with a relative gap
+of about 6e-26, and the entry goes on until it is at the end of its digits, at 1.4e-27.
+The entry `mp192/dd` makes one iteration and reaches 1.4e-29. The program then adds
 `mp256`, which makes one more, and the run ends certified with a relative gap of
-1.5e-31 and bounds that agree with the exact answer to 30 digits. With `--gap 1e-60`
+1.4e-31 and bounds that agree with the exact answer to 30 digits. With `--gap 1e-60`
 the entries added are `mp384` and `mp448`, and the two bounds are
 
     bound: b.y                         = 3.287949416633158067031630695468583499888e+35
@@ -446,9 +669,13 @@ certificate holds`: two proved bounds with a relative gap of 1.3e-11.
 ## 8. Several objectives over the same constraints
 
 With `--objectives FILE` the file is read and the change of variables made once, and
-each objective is centred starting from the centred point of the one before. For a
-family of nearby objectives, such as a fan of directions in a plane of couplings, most
-of the work is shared.
+each objective is centred starting from the centred point of the one before (section 3,
+"The centring"). So the objectives of a list share the reading, the change of variables
+and, where they lie near each other (a fan of directions in a plane of couplings, for
+instance), most of the centring. Each has a path of its own. For example, on
+`examples/03_two_particles_2d` the maxima of y1 + t y2 for t = 0, 0.01, 0.02 and 0.03
+take 4, 1, 0 and 0 iterations of the centring, and 13 or 14 iterations of the path each:
+60 in all, where four runs of one objective each take 62.
 
 ## 9. What is written, and the source
 
@@ -456,20 +683,27 @@ The report on the standard output is the result (`docs/OUTPUT.md`). On request t
 also writes files in SDPB's layout: `--out DIR` an `out.txt` and a `y.txt`, and for a
 matrix file `--outDir DIR` the whole folder that SDPB writes (`docs/SDPB.md`). The
 numbers of these files come from the final check (section 6), not from the iteration.
+`--save-start DIR` writes iterates of the path for a later run (section 3, "The hot
+start").
 
-    src/main.cpp            the driver: options, precision ladder, certificate, report
+    src/main.cpp            the driver: options, starts, precision ladder, certificate, report
     src/cone.hpp            the native format: reader, elimination of the equalities, final check
     src/pmp.hpp             SDPB matrix files; the change of variables and its two ways
+    src/decimal.hpp         the reading of a decimal number at --prec bits
     src/ortho_modular.hpp   the change of variables by exact integer products
     src/modmat.hpp          exact integer matrix products modulo primes
-    src/ipm.hpp             centring and path following
+    src/ipm.hpp             the iteration: generic start, centring, path, corrections
+    src/path_file.hpp       the iterates of a path that --save-start writes and --hot-start reads
+    src/groups.hpp          the groups of unknowns that no row links
     src/syrk_tiles.hpp      the product of the Schur complement in double-double
+    src/chol_tiles.hpp      its Cholesky factor by blocks, and the solves with it
+    src/doubles.hpp         the same product and factor in machine numbers
     src/qr_precond.hpp      the fast routine of the QR route
     src/qr_check.hpp        the check of its factor
     src/sdpb_out.hpp        the output folder in SDPB's layout
     src/mp.hpp, dd.hpp, real.hpp, smallmat.hpp
                             number types (MPFR, double-double) and small dense linear algebra
-    tests/                  the test suite and the self-tests of the product and of the QR route
+    tests/                  the test suite and the self-tests of the product, the factors, the QR route and decimal.hpp
     tools/                  independent checkers of a solution; tools that write an input file
 
 The line `time: read ... + precondition ... + ... objective(s) ...`, at the end of a

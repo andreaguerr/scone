@@ -163,6 +163,23 @@ template <class R> R min_eig(int d, const R* packed, R* scr) {
   return mn;
 }
 
+// The smallest eigenvalue of a symmetric matrix of doubles (full storage, destroyed; w: scratch for d numbers), with an error
+// of some 1e-15 times the largest entry; not a number, or minus infinity, if an entry is not finite.
+inline double min_eig_double(int d, double* A, double* w) {
+  if (d == 1) return A[0];
+  if (d == 2) {
+    const double m = 0.5 * (A[0] + A[3]), h = 0.5 * (A[0] - A[3]);
+    return m - std::sqrt(h * h + A[2] * A[2]);
+  }
+  jacobi<double>(d, A, w, (double*)nullptr);
+  double e = w[0];
+  for (int i = 0; i < d; ++i) {
+    if (!std::isfinite(w[i])) return std::nan("");
+    if (w[i] < e) e = w[i];
+  }
+  return e;
+}
+
 // Is a symmetric matrix of Balls (packed, destroyed) positive semidefinite?  +1 every matrix inside the balls is,
 // -1 none is, 0 the precision does not decide.  *pivot: the smallest pivot met, or the entry that decided.
 // Not min_eig, whose Jacobi sweeps stop relative to the largest diagonal entry and can miss a negative eigenvalue.

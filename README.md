@@ -7,10 +7,11 @@ sampled energy, linear inequalities and equalities, second-order cones (a bound
 t >= |z| on the length of a vector), and small real symmetric or complex Hermitian
 matrices that must be positive semidefinite. scone finds the largest value of a linear
 function b.y under these constraints, in arbitrary precision, and ends every run with a
-verdict on a solution that it has checked against the input file at high precision. It
-reads its own format, in which a constraint is written as it stands on paper, and also
-the matrix files that SDPB takes, for which it writes the output folder that SDPB
-writes, so that a user of SDPB can try it by changing one command.
+verdict on a solution that it has checked against the input file at high precision, or
+with a proof that there is none. It reads its own format, in which a constraint is
+written as it stands on paper, and also the matrix files that SDPB takes, for which it
+writes the output folder that SDPB writes, so that a user of SDPB can try it by changing
+one command.
 
 The idea. These problems are usually solved with hundreds of digits. In the problems on
 which scone was measured, those digits are needed to write the problem in the basis of
@@ -38,14 +39,14 @@ tests need Python 3.
     macOS:          xcode-select --install; brew install libomp gmp mpfr
     Debian/Ubuntu:  sudo apt-get install g++ make libgmp-dev libmpfr-dev python3
 
-    tar -xzf scone-0.3.0.tar.gz
-    cd scone-0.3.0
+    tar -xzf scone-1.0.0.tar.gz
+    cd scone-1.0.0
     make            # about a minute; the program is build/scone
     make check      # the tests: a few minutes
 
 Every command of this page is typed in that folder. `docs/INSTALL.md` has other systems
 and clusters, the compiler flags that matter, and what to do when a test fails.
-`build/scone --version` prints `scone 0.3.0`, and `build/scone --help` prints
+`build/scone --version` prints `scone 1.0.0`, and `build/scone --help` prints
 the options. The paper calls the program `scone`: here that is `build/scone`.
 
 ## A first run
@@ -100,19 +101,19 @@ A second example shows the whole report. From the top folder again:
 Two threads are plenty for it; without `--threads` scone uses every processor. The
 report, shortened, with `...` where text is left out:
 
-    scone 0.3.0: problem.cone
+    scone 1.0.0: problem.cone
       threads 2; --prec 768 bits: the precision of the data and of the final checks (and of Gram-Schmidt, if it computes the change of variables)
       native cone problem; metric from all constraint rows, in the units of the file
       1 equalities eliminated 1 of the 4 variables
       variables 3; blocks 4 (1x1: 2, 2x2: 2, larger: 0); constraint rows 6
       preconditioning: ... cancellation depth of the basis ~ 2^0 (1e0)
-    [dd] centring:  it   decrement   resid(s)   resid(x) ...
     [dd]  it      mu           c.x                   b.y          cert.gap ...
+    [dd] direct start: target reached after 10 iterations; ...
     result: optimal to the requested tolerance, certified at high precision: no point that satisfies the constraints has an objective above the upper bound (see below)
-      bound: b.y                         = 2.599999999999103981654908...
-      upper bound on the optimum         = 2.600000000000481272622984...
-      relative gap 2.649e-13 ...
-      certificate at 768 bits: eta = 1.10e-16 (limit 0.5), lam = 5.82e-15, sigma = 1.00e+00, |e| = 6.40e-31, ...
+      bound: b.y                         = 2.599999999995829642881657...
+      upper bound on the optimum         = 2.600000000000433624119355...
+      relative gap 8.854e-13 ...
+      certificate at 768 bits: eta = 1.54e-17 (limit 0.5), lam = 2.04e-14, sigma = 1.00e+00, |e| = 3.14e-31, ...
       feasibility of y, re-evaluated from the input file at 768 bits: 0 of 4 constraints violated
       multipliers: 0 of 4 outside the cone
       wrote out/out.txt and y.txt
@@ -121,13 +122,13 @@ report, shortened, with `...` where text is left out:
     verdict: optimal, certified
 
 On another machine the times differ, and so does every number at the level of rounding:
-the residual columns of the two tables, `eta`, `|e|`, and the last digits of the two
-bounds (the digits quoted here were the same on Linux with GCC and on macOS with Apple
-clang). Two more lines, about the reading of the file, go to the standard error.
+the residual columns of the table, `eta`, `|e|`, and the last digits of the two bounds
+(the digits of the bounds quoted here were the same with Apple clang and with GCC on
+macOS). Two more lines, about the reading of the file, go to the standard error.
 
 Line by line (`docs/OUTPUT.md` explains every line and every column):
 
-- `scone 0.3.0: problem.cone`: the version of the program and the file, so
+- `scone 1.0.0: problem.cone`: the version of the program and the file, so
   that a report says which program wrote it.
 - `threads 2; --prec 768 bits`: the threads of the run and the precision of the data and
   of the final checks, 768 bits or 231 decimal digits by default.
@@ -142,10 +143,16 @@ Line by line (`docs/OUTPUT.md` explains every line and every column):
 - `preconditioning ... cancellation depth of the basis`: the one-time change of
   variables, and how many digits the unknowns of the file cancel against each other:
   none here, tens of digits in the problems of the paper.
-- `[dd] centring` and `[dd]  it`: two tables with one line for each iteration, in
-  double-double arithmetic (`dd`: two machine numbers for one number of about 32
-  digits). The first leads to a point well inside the constraints, the second from
-  there to the optimum. `--quiet` leaves them out.
+- `[dd]  it`: a table with one line for each iteration, in double-double arithmetic
+  (`dd`: two machine numbers for one number of about 32 digits). The iterations follow a
+  path to the optimum. The path begins at a point that is made without a search and that
+  need not satisfy the constraints, and it comes inside them on its way. `--quiet` leaves
+  the table out.
+- `[dd] direct start`: how that path ended, and after how many iterations. Such a
+  beginning is called the *direct start*. Where it gives no result that the run can
+  report as solved, a NOTE says so, and the run goes on in a second way: it first looks
+  for a point inside all constraints (the *centring*, which has a table of its own) and
+  follows the path from there (`docs/HOW_IT_WORKS.md`, section 3).
 - `result:` says in words how the run ended; the next section lists the possible lines.
 - `bound: b.y` is a bound from below on the optimum: the objective at the solution y,
   which satisfies every constraint, less what the evaluation of the objective leaves
@@ -174,10 +181,10 @@ compares each result with its known answer.
 ## Verdicts
 
 The exit status is 0 for "optimal, certified", 1 for any other failure, 2 for a bad
-command line, 3 for a file shown to be infeasible, and 5 for an output file that cannot
-be written. A run that ends with exit status 0 and whose every objective is certified
-ends with the line `verdict: optimal, certified`; every other ending keeps its own
-words, in the line `result:` of the report or in a message:
+command line, 3 for a problem shown to have no solution, and 5 for an output file that
+cannot be written. A run that ends with exit status 0 and whose every objective is
+certified ends with the line `verdict: optimal, certified`; every other ending keeps its
+own words, in the line `result:` of the report or in a message:
 
 | the line `result:` begins | exit status | meaning |
 |---|---|---|
@@ -186,7 +193,8 @@ words, in the line `result:` of the report or in a message:
 | `NOT solved: no certificate` | 1 | y satisfies every constraint, so `bound: b.y` is a valid bound from below. No upper bound is proved |
 | `NOT converged to the requested tolerance`, or `the iteration converged but the high-precision checks FAILED` | 1 | the y that is printed is not shown to satisfy the constraints, or a multiplier lies outside its cone: no upper bound, and a bound from below only if the line `feasibility of y` counts 0 constraints violated |
 | `the iteration converged, but ... NOT verified ... (raise --prec)` | 1 | the precision of the final check does not decide every constraint |
-| none; a message that ends "the problem is infeasible" | 3 | no y satisfies the constraints; scone has proved it, either when it read the file or during the centring |
+| `NO SOLUTION: no y satisfies the constraints of the file` | 3 | no y satisfies the constraints, and that is proved: the multipliers of the run are positive weights with which the constraints add up to a contradiction (`docs/CERTIFICATE.md`, "Exit status 3: no y satisfies the constraints") |
+| none; a message that ends "the problem is infeasible" | 3 | the same, shown in another way: by the numbers of the file, in exact arithmetic, when scone reads them or during a centring. Nothing is written as a result |
 | none; a message | 1, 2, 5 | a file that cannot be read; a bad command line; an output folder that cannot be written, which is found before any work |
 | any of the lines above, and then a message | 5, 1 | the result is there and a file of it cannot be written (5), or the output folder of `--outDir` is not given for this matrix file (1): the `out.txt` of that result has no text (`docs/OUTPUT.md`, "How a run can end") |
 
@@ -196,20 +204,24 @@ words, in the line `result:` of the report or in a message:
 
 When a run is not solved, in this order:
 
-1. Read the line `feasibility of y`. If it counts constraints as violated, the run has
+1. `NO SOLUTION`: some constraints contradict each other, and the proof ends with those
+   that have the largest multipliers. For the unit disc in line 4 of a file and the row
+   y1 + y2 >= 3 in line 5 it ends `The largest multipliers are those of line 5 (68.0 %),
+   line 4 (32.0 %).` Look for the mistake there: a sign, a constant, a missing factor.
+2. Read the line `feasibility of y`. If it counts constraints as violated, the run has
    no result: the problem may have no solution, or the iteration stopped too early (the
    report says where it stopped). The paragraph "why no certificate" names the two
    readings and does not decide between them. If the report adds that the multipliers
    pass the certificate, nothing follows from that: the certificate bounds the optimum
    only from a y that satisfies the constraints, and here there is none.
-2. `the certificate holds`: the two bounds are proved. The paragraph "why no certificate
+3. `the certificate holds`: the two bounds are proved. The paragraph "why no certificate
    within the gap asked" says what ended the run and names the option that takes it
    further: a larger `--maxit`, or the `--work` and `--prec` to pass.
-3. `no certificate`: read the paragraph "why no certificate". Where the numbers of the
+4. `no certificate`: read the paragraph "why no certificate". Where the numbers of the
    run show a remedy it names one: a higher `--prec`, `--ortho gs`, or a longer `--work`.
-4. A `bound: b.y` of enormous size, with the sentence "the objective may have no bound":
-   the objective is unbounded, and a constraint is missing from the file.
-5. If that paragraph says that the certificate cannot hold at any precision, no option
+5. A `bound: b.y` of enormous size, as a rule with the sentence "the objective may have
+   no bound": the objective is unbounded, and a constraint is missing from the file.
+6. If that paragraph says that the certificate cannot hold at any precision, no option
    helps: the bound from below is all that such a problem gives ("Limits" below).
 
 ## Input format
@@ -278,11 +290,11 @@ What a script has to know, because it is not as with SDPB:
   no counterpart: scone chooses the digits of its iterations itself.
 - **The exit status is 0 only for a problem that is solved and certified.** SDPB ends
   with 0 whenever it has written its folder. A script that takes every other status for
-  a crash must let status 1 pass when `out.txt` has text.
+  a crash must let status 1 and status 3 pass when `out.txt` has text.
 - **`out.txt` says what the run has established.** SDPB's words `terminateReason =
   "found primal-dual optimal solution"` are written only for a result that is
   certified; every other ending of a run with the default options has words of its
-  own, which begin `not converged`.
+  own, which begin `not converged`, or `no solution` where that is proved.
   `dualObjective` is the bound from below, `primalObjective` the proved upper bound.
   Where no upper bound is proved, `primalObjective` and `dualityGap` are `inf`: a script
   that reads a number there must expect `inf`.
@@ -299,15 +311,19 @@ What a script has to know, because it is not as with SDPB:
   certificate within the gap asked is made again, from the start, where the numbers of the file made scone
   choose something that may be to blame: without the weights that the rows had in the
   change of variables (`--row-weights off`), and, on a matrix file whose discs stand next
-  to other blocks, as with `--metric unitarity`. A NOTE stands between the reports.
+  to other blocks, as with `--metric unitarity`. A NOTE stands between the reports. (A run
+  that ends with exit status 3 is not made again.)
   The result is the last report: the exit status is that of the run that printed it, and
   an `out.txt` with text is that run's (`docs/SDPB.md`, "A second attempt on a matrix
   file").
-- **Exit status 1 does not say whether a file has a solution.** Exit status 3 is given only
-  when the file shows the contradiction as it is read. Any other infeasible file ends
-  with exit status 1, as a run that did not converge does, and its `out.txt` then says
-  `not converged: y is not shown to satisfy the constraints`; `dualObjective` is no
-  bound in that case.
+- **Exit status 3 says that a file has no solution, and exit status 1 leaves that open.**
+  With 3 it is proved that no y satisfies the constraints. Where the file shows the
+  contradiction as it is read, `out.txt` stays empty. Where the proof is found on the way
+  to the optimum, `out.txt` says `no solution: no y satisfies the constraints, proved
+  with multipliers`; in version 0.3.0 such a matrix file ended with 1. A file without a
+  solution for which no proof is found still ends with 1, as a run that did not converge
+  does, and its `out.txt` says `not converged: y is not shown to satisfy the
+  constraints`. In the last two cases `dualObjective` is no bound.
 - **The multipliers cost files.** The default of `--writeSolution` is SDPB's, `x,y`.
   Each of `x`, `X` and `Y` is one file for every block of the matrix file, thousands of
   files for a bootstrap problem; on a network file system, writing them can take longer
@@ -329,14 +345,56 @@ What a script has to know, because it is not as with SDPB:
 `docs/SDPB.md` has the table of options, every file of the folder, and the details of
 what differs.
 
+## A sequence of similar problems
+
+A bootstrap study often solves many problems in a row in the same unknowns: unitarity is
+imposed at some energies, the solution violates it at others, these constraints are
+added, and the new problem is solved. A later run can go on from an earlier one. With
+`--save-start DIR` a run that ends certified leaves points of its path in the folder
+DIR, and with `--hot-start DIR` a run begins at one of them: a *hot start*
+(`docs/OPTIONS.md`, "Starting from an earlier run").
+
+An example to repeat, from the top folder. The second line takes the three unitarity
+conditions at one energy, s = 29.9, out of the file, the third solves what is left, and
+the fourth solves the whole file:
+
+    cd examples/03_two_particles_2d
+    sed '73,76d;153,154d' problem.cone > part.cone
+    ../../build/scone --cone part.cone --save-start start
+    ../../build/scone --cone problem.cone --hot-start start
+
+Without the three conditions the optimum is 4.8678529318, at a y that violates two of
+them; with them it is 4.8391906773. The last run takes 11 iterations, and 16 without
+`--hot-start`.
+
+In a loop both options name one folder, and every step has the same form (from the top
+folder again):
+
+    build/scone --cone step_07.cone --out step_07 --hot-start start --save-start start
+
+The first step finds nothing in the folder, says so in one line and starts from scratch.
+Each later step begins from the path of the one before it, and leaves its own path for
+the next. Three things to know:
+
+- The unknowns must be the same. A constraint is recognised by its text, so those that
+  two files share must be written in the same digits and with the same blanks. New
+  constraints may be violated at the point where the run begins, and constraints may be
+  missing.
+- The result is certified as in every run. A folder that does not fit can cost
+  iterations, and never gives a wrong result: a line that begins `--hot-start:` says
+  that it is not used, or that the path from it did not arrive, and the run goes on from
+  scratch.
+- A hot start pays where the solution moves little. Where it moves far, it can take more
+  iterations than a run from scratch (`docs/LIMITS.md`, "The hot start").
+
 ## Questions of the first hour
 
 - *Which precision?* The default, `--prec 768` (bits). Raise it only when a message
   says so. The digits of the iterations are chosen by the program (`docs/OPTIONS.md`,
   `--work`).
 - *How many threads?* By default every processor that the job may use, or the value of
-  `OMP_NUM_THREADS`. The change of variables and the one matrix product of each
-  iteration use them; a small problem gains nothing.
+  `OMP_NUM_THREADS`. The reading of the file, the change of variables, and the matrix
+  product and the factorisation of each iteration use them; a small problem gains nothing.
 - *How much memory?* The constraint rows are held at `--prec` bits: about 130 bytes
   times (rows) times (unknowns) at 768 bits, which is 0.5 GB for 10,000 rows and 400
   unknowns. On the problems of the paper, the peak of a run with every core of the node
@@ -361,7 +419,8 @@ what differs.
 - *The multipliers?* For a matrix file, `--outDir DIR --writeSolution x,y` writes them
   in SDPB's layout (`docs/SDPB.md`).
 - *A script around scone?* Test the exit status: after a solve, 0 means solved and
-  certified, and nothing else does (`docs/OPTIONS.md`, "Exit status").
+  certified, and nothing else does; 3 means that there is no solution, and 1 does not say
+  whether there is one (`docs/OPTIONS.md`, "Exit status").
 - *Which program wrote this report?* Its first line names the version.
 
 ## Limits
@@ -372,10 +431,11 @@ certificate, or none that the precision resolves: a direction of the feasible se
 which the objective does not change, an optimum that is not attained, and an optimum on
 a face that is very long. The report then gives the bound from below; for the first two
 kinds no option changes that. An objective
-without bound ends with exit status 1 at a y far out, and the report says that the
-objective may have no bound. Of the problems without a solution only some are proved
-infeasible (exit status 3), when the file is read or during the centring; the others
-end "NOT converged" at a y that violates constraints.
+without bound ends with exit status 1 at a y far out, and as a rule the report says that
+the objective may have no bound. A problem without a solution ends with exit status 3
+where scone finds a proof of that. It can miss one where some unknown could grow without
+end and violate nothing, and where the contradiction is smaller than the digits of the
+iterations: the run then ends "NOT converged", at a y that violates constraints.
 
 The answer is that of the numbers in the file. A file whose numbers were rounded to
 machine numbers, 16 or 17 digits, in a basis that cancels 13 of them, is certified, with

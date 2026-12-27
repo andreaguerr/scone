@@ -1,5 +1,107 @@
 # Changelog
 
+## 1.0.0 (2026-12-27)
+
+What this version changes against version 0.3.0:
+
+- **The path begins at once.** Before 1.0 a run first centred: it went by Newton steps
+  to a point well inside every constraint, and followed the path to the optimum from
+  there. Now the path begins at a point that is made without a search and has a slack of
+  at least one for every constraint, the *direct start* (`docs/HOW_IT_WORKS.md`, section
+  3). That point need not satisfy the constraints; the path comes inside them on its
+  way. Each of its steps takes up to three corrections: further solves with the
+  factorisation that the step has already, which allow a longer step. And far from the
+  path each multiplier takes a step of its own, so that a few constraints do not hold back
+  all others. On `examples/03_two_particles_2d` the run takes 16 iterations, in the
+  place of 4 of the centring and 15 of the path: on a file of that size hardly anything
+  is gained. On problems with many partial waves, where the centring took a third of all
+  iterations or more, their number falls to between a third and about a half.
+- **What stands behind the direct start.** Where its path does not end with a
+  certificate within the gap asked, nothing of it is used. A NOTE says so, and the run
+  goes on as version 0.3.0 runs the file: the centring, then the path. So a file that
+  0.3.0 solves is still solved, with one exception at the very limit of the digits
+  (`docs/HOW_IT_WORKS.md`, section 3). With several `--objectives` the centring still
+  comes first for each of them, and the paths after it take the corrections.
+- **The option `--direct`.** `on` is the default. `off` repeats the runs of version
+  0.3.0, step for step: the same numbers in the tables, in `out.txt` and in `y.txt`. The
+  options `--no-center` and `--kappa` are about the centring, and change nothing in a
+  run whose direct start arrives (`docs/OPTIONS.md`).
+- **Going on from an earlier run: `--save-start DIR` and `--hot-start DIR`.** They are
+  for a sequence of similar problems in the same variables: constraints that are added
+  where the last solution violates unitarity, a refined grid, an objective close to the
+  last one. A run with `--save-start` whose every objective is certified writes points
+  of its path into a folder, and a run with `--hot-start` goes on from one of them, as
+  late on the path as the new constraints allow. The constraints that stand in both
+  files in the same digits and with the same blanks start with the multipliers that they
+  had there; new ones may be violated at that point. Where no point of the folder is a
+  start, or the path from it does not end with a certificate, a line of the report says
+  so and the run goes on as without the option. The result is judged by the same
+  certificate in every case: the folder can cost iterations, and never gives a wrong
+  result. On `examples/03_two_particles_2d`, from the path of the same file without its
+  constraints at s = 29.9, the run takes 11 iterations in the place of 16
+  (`docs/OPTIONS.md`, "Starting from an earlier run").
+- **Problems without a solution: exit status 3 with a proof.** The multipliers of a path
+  can prove that no y satisfies the constraints: positive weights with which the
+  constraints add up to a negative number, whatever y is (`docs/CERTIFICATE.md`, "Exit
+  status 3"). A default run watches for this on its way, and ends as soon as the proof
+  holds at `--prec` bits. Its report has the line `result: NO SOLUTION: no y satisfies
+  the constraints of the file, proved at 768 bits (see below)`, the numbers of the
+  proof, and the constraints with the largest multipliers: those that contradict each
+  other. It works for a native file and for a matrix file. Three rows such as y1 >= 1,
+  y2 >= 1, y1 + y2 <= 1 end in this way, and so do two discs that do not meet; under
+  0.3.0 both ended with exit status 1 and `NOT converged`.
+- **For scripts: a file that ended with exit status 1 can now end with 3.** After such a
+  proof the files of `--out` and `--outDir` are written as after a run that did not
+  converge, and `out.txt` has a reason that 0.3.0 did not have: `terminateReason = "no
+  solution: no y satisfies the constraints, proved with multipliers";`. The four ways to
+  exit status 3 that 0.3.0 had, in exact arithmetic, keep their message, which ends "the
+  problem is infeasible"; they print no line `result:` and write no file. A file that
+  met the last of them, the test of the centring, can now meet the proof first. Exit
+  status 1 still does not say that a solution exists (`docs/LIMITS.md`).
+- **Large problems: less work in an iteration.** Three things, all with the same
+  certificate behind them (`docs/HOW_IT_WORKS.md`, sections 2 and 5). Where the unknowns
+  fall into groups that no row links, as those of several amplitudes in a coupled system
+  do, the change of variables and the products of an iteration are made group by group;
+  a line of the report gives the groups. From 192 unknowns the costly matrix of an
+  iteration is formed and factorised in machine numbers first, and rounds of conjugate
+  gradients in double-double make its solves exact enough; `--schur auto`, the new
+  default, does this, and `--schur tiles` is the way of 0.3.0. And the factorisation in
+  double-double, which takes over where machine numbers are not enough, goes by blocks of
+  columns. On a problem with 1412 unknowns in three groups and 23,328 rows an iteration
+  takes a third of the processor time that it took before, or less.
+- **Reading the numbers of a file.** They are converted by code of scone's own
+  (`src/decimal.hpp`), by all threads at once; before, on some systems, one number was
+  converted at a time. The final check of a matrix file, which reads the file again,
+  works in the same way. The numbers read are the same to the last bit. In a matrix file,
+  entries of a block that repeat one another are worked out once. `make check` has a
+  fourth part, which compares this conversion with that of the library MPFR, and a fifth,
+  for the new factorisations.
+- **What costs more.** A run that ends without a certificate has made one more attempt,
+  the direct start, before it says so. A second report that follows it, as in 0.3.0
+  (without the weights of the rows, or as under `--metric unitarity`), begins with a
+  direct start of its own. `--maxit` limits every attempt by itself.
+- **Three faults repaired.** With `--objectives` on a matrix file in which two opposite
+  blocks of size one state an equality, the files `x_<j>.txt` of these two blocks (and
+  their part of `X` in SDPB's layout) were computed with the objective of the file,
+  where that of the list belongs. And for an objective that is constant on the feasible
+  set these files held multipliers that do not satisfy its equation; now they are zero,
+  but for those of such a pair of blocks. Both are right also with `--direct off`. The
+  bounds, y and all other files were not concerned. The third is about macOS, where a
+  run could, very rarely, end at once with a bus error (signal 10) and without a line of
+  its report. The OpenMP library of LLVM keeps a small file in `/tmp` for each process
+  that uses it, named after the number of the process. A process that is killed at its
+  very start can leave this file empty, and the library then ends every later process of
+  the same number. scone now removes such a left-over before it calls the library.
+- The formats of the input, the other options and their defaults, and the names and the
+  layout of the output files are those of 0.3.0. The bounds and the y of a default run
+  agree with those of 0.3.0 to the digits that the gap fixes; the digits beyond them are
+  those of another path. At the same gap this y can lie further from the optimal one: on
+  `examples/04_two_particles_2d_sdpb` at `--gap 1e-15` by 5e-8 of its largest component,
+  where that of 0.3.0 is off by 2e-9. A smaller `--gap` brings it closer
+  (`docs/SDPB.md`, "The solution y"). A run whose direct start arrives does not centre:
+  its report has no table of a centring, and its `iterations.json` no record of the
+  phase `centring`.
+
 ## 0.3.0 (2026-12-24)
 
 What this version changes against version 0.2.0:

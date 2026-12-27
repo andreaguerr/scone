@@ -72,7 +72,7 @@ from scone_write import Problem   # noqa: E402
 #   both        both runs end certified, and the intervals agree; the optimum, where it is known exactly
 #   native      the run on the matrix file does not end certified (exit status 1); the run on the converted
 #               file does, at this optimum
-#   infeasible  the run on the matrix file ends with exit status 1; the converted file is proved infeasible
+#   infeasible  both runs end with exit status 3: it is proved that no y satisfies the constraints
 #   precision   at the default precision both runs end with exit status 1; with --prec 900 both runs are
 #               certified, and the two intervals meet
 #   precision, converted file only
@@ -1280,11 +1280,11 @@ def the_page_on_the_converter():
     # "Both inputs": the counts that the page gives are those of the table MATRIX_FILES
     kinds = [kind for _, _, kind, _ in MATRIX_FILES]
     counts = (len(kinds), kinds.count("both"), kinds.count("native"), kinds.count("infeasible"), sum(k.startswith("precision") for k in kinds), kinds.count("precision"))
-    sentence = ("Of the nineteen small matrix files of the package, twelve are certified from both with intervals that agree; one is certified, and one is proved "
-                "infeasible, from the converted file only; five are solved from neither at the default precision: with `--prec 900` the five converted files are "
-                "certified, and so are the five matrix files.")
+    sentence = ("Of the nineteen small matrix files of the package, twelve are certified from both with intervals that agree; one is certified from the "
+                "converted file only; one is proved from both to have no solution; five are solved from neither at the default precision: with `--prec 900` the five "
+                "converted files are certified, and so are the five matrix files.")
     failed += report(counts == (19, 12, 1, 1, 5, 5) and (text is None or sentence in " ".join(text.split())), "converter: the counts of docs/WRITING.md",
-                     "19 small matrix files: 12 certified from both, 1 certified and 1 infeasible from the converted file only, 5 at --prec 900, all 5 also as matrix files")
+                     "19 small matrix files: 12 certified from both, 1 from the converted file only, 1 without a solution from both, 5 at --prec 900, all 5 also as matrix files")
     total += 1
     return failed, total
 
@@ -1326,8 +1326,8 @@ def converter(py):
             ok = c1 == 1 and encloses(c2, lo2, up2, optimum)
             what = f"the converted file alone is certified, at {optimum}"
         elif kind == "infeasible":
-            ok = c1 == 1 and c2 == 3 and "cannot hold together" in out2
-            what = "the converted file alone is proved infeasible"
+            ok = c1 == c2 == 3 and "result: NO SOLUTION" in out1 and "result: NO SOLUTION" in out2
+            what = "both are proved to have no solution"
         else:
             c3, lo3, up3, out3 = solve("--pmp", source, tag + "_matrix_900", ["--prec", "900"])
             c4, lo4, up4, out4 = solve("--cone", path, tag + "_native_900", ["--prec", "900"])

@@ -8,6 +8,7 @@
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <algorithm>
 #include <cerrno>
 #include <climits>
 #include <csignal>
@@ -19,6 +20,9 @@
 #include <cstring>
 #include <fstream>
 #include <memory>
+#include <iterator>
+#include <map>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -32,6 +36,7 @@
 #include "pmp.hpp"
 #include "cone.hpp"
 #include "sdpb_out.hpp"
+#include "path_file.hpp"
 
 // Set by the Makefile from the file VERSION; a build that does not go through the Makefile says "unreleased".
 #ifndef SCONE_VERSION
@@ -43,7 +48,8 @@ const char* const DEFAULT_WORK = "dd,mp192/dd";
 const long DEFAULT_WORK_BITS = 192, DD_BITS = 106;
 
 struct Args {
-  std::string pmp, cone, metric = "all", row_weights = "on", out, work = DEFAULT_WORK, objectives, eval_y, dump_rows, schur = "tiles", ortho = "auto";
+  std::string pmp, cone, metric = "all", row_weights = "on", direct = "on", out, work = DEFAULT_WORK, objectives, eval_y, dump_rows, schur = "auto", ortho = "auto";
+  std::string save_start, hot_start;   // the folders of --save-start and --hot-start
   std::string gap_rule = "metric";
   std::string qr = QR_FAST_BY_DEFAULT ? "fast" : "gs";
   long prec = 768;
@@ -91,7 +97,7 @@ static std::string usage_text() {
           "                     variables.  A matrix file in which the reader takes no block for bounding, or every block, is\n"
           "                     read in the same way with either value  [all]\n"
           "  --row-weights WHICH   on: with --metric all, each row enters that inner product at a size of its own, so that\n"
-          "                     rows whose numbers are all tiny (high spins near threshold) do not slow the centring down.\n"
+          "                     rows whose numbers are all tiny (high spins near threshold) do not slow the iterations down.\n"
           "                     The problem and its certificate are the same.  Where every row is about as large as the\n"
           "                     constants of its block nothing changes; a run that ends without a certificate within the\n"
           "                     gap asked is followed by the same run with off.  off: every row in the units of the file,\n"
@@ -121,13 +127,23 @@ static std::string usage_text() {
           "                     variables.  FILE has the layout of y.txt: a line \"<n> 1\", then the n numbers,\n"
           "                     separated by blanks, tabs or line ends.  Exit status 0 if this y satisfies every\n"
           "                     constraint of the file; 1 if a constraint is violated, or --prec bits do not decide it.\n"
+          "  --save-start DIR   at the end of a run whose every objective is certified, write iterates of the path of the\n"
+          "                     first to DIR/path_points.bin, for the --hot-start of a later run (and a point inside every\n"
+          "                     constraint to DIR/centred_y.txt, in the layout of y.txt).  Any other run leaves DIR as it is\n"
+          "  --hot-start DIR    follow the path of the first objective from an iterate of the run that wrote DIR, as late\n"
+          "                     a one as the new constraints allow, instead of from the beginning.  For a sequence of\n"
+          "                     similar files in the same variables: constraints added, which that iterate may violate,\n"
+          "                     or taken away, or another objective.  Where no iterate is a start, or the path from it\n"
+          "                     does not end with a certificate in about the steps that the other run had left there,\n"
+          "                     the run goes on from scratch\n"
           "  --prec BITS        precision, in bits, of the data and of the final checks, and of the change of variables\n"
           "                     when Gram-Schmidt computes it (--ortho); between %ld and %ld  [768]\n"
           "  --work LIST        precision ladder, comma separated: double | dd | dd/double | mp<BITS> | mp<BITS>/dd |\n"
           "                     mp<BITS>/double, BITS between 64 and --prec (X/Y: iterate in X, factorise in Y with\n"
-          "                     iterative refinement).  To the default ladder the driver adds one entry, mp<BITS>, when\n"
+          "                     iterative refinement).  To the default ladder the driver adds an entry, mp<BITS>, when\n"
           "                     the last one comes to the end of its digits at a point where the certificate holds and\n"
-          "                     its bound is short of --gap; a ladder that is given is left as it is\n"
+          "                     its bound is short of --gap, and once more after that one; a ladder that is given is\n"
+          "                     left as it is\n"
           "                     [dd,mp192/dd; with --prec below 192: dd,mp<--prec>/dd; with --prec below 107: dd]\n"
           "  --gap X            relative duality gap to reach (SDPB's dualityGapThreshold), above 0 and below 1  [1e-12]\n"
           "  --feas X           only with --gap-rule distance: the residual of the multiplier equation to reach there,\n"
@@ -150,12 +166,22 @@ static std::string usage_text() {
           "  --maxit N          iteration limit of one run of an entry of --work, 1 to %ld.  An entry that goes on after\n"
           "                     the certificate has refused a point that it offered counts from zero again (ten times at\n"
           "                     most on one path)  [200]\n"
-          "  --no-center        generic infeasible start instead of centring on the central path first\n"
+          "  --direct WHICH     on: the path to the optimum begins at once at a generic start, without a centring, and each\n"
+          "                     of its steps takes up to three corrections from the factorisation that it has (with several\n"
+          "                     objectives: a centring first, for each from the centred point of the one before it, then\n"
+          "                     the path with these corrections).  Where that does not end with a certificate within the\n"
+          "                     gap asked, the run of off follows.\n"
+          "                     off: the centring on the central path first and the path after it, as in versions before\n"
+          "                     1.0.  (Under --gap-rule distance always off.)  [on]\n"
+          "  --no-center        in the run of --direct off: a generic infeasible start instead of the centring\n"
           "  --kappa X          the central path is entered at mu = X * sqrt(b^T H^-1 b); above 0, at most 1e6  [3]\n"
           "  --rho X            proximal weight of the path (0 = exact central path); 0 to 1e6  [0]\n"
           "  --schur WHICH      how the Schur complement is formed where the factorisation is in double-double:\n"
-          "                     tiles (the blocked product of src/syrk_tiles.hpp) | dot (one dot product per entry,\n"
-          "                     the slower way, kept for tests)  [tiles]\n"
+          "                     auto: from 192 unknowns in machine numbers, as long as conjugate gradients in double-double\n"
+          "                     arrive with its factor, on the paths with corrections (those of --direct on and of a hot\n"
+          "                     start) and their centrings; tiles after that and in the run of --direct off.  tiles: always\n"
+          "                     the blocked product of src/syrk_tiles.hpp in double-double.  dot: one dot product per entry,\n"
+          "                     the slower way, kept for tests  [auto]\n"
           "  --qr WHICH         how the triangular factor is computed where an ill-conditioned Schur complement is\n"
           "                     factorised through QR of the scaled rows, in double-double: fast (the routine of\n"
           "                     src/qr_precond.hpp; the solver checks its factor and takes the Gram-Schmidt loop where\n"
@@ -169,7 +195,8 @@ static std::string usage_text() {
           "                     gs (modified Gram-Schmidt at --prec bits, the slower way) |\n"
           "                     auto (fast where it applies, --gap is not below 3e-67 (nor --feas, under --gap-rule\n"
           "                     distance) and the constraints of the file are written at scales within 2^40 of each\n"
-          "                     other; gs otherwise, and whenever fast cannot certify its result)  [auto]\n"
+          "                     other, or within the larger limit that the run measures on what fast has computed; gs\n"
+          "                     otherwise, and whenever fast cannot certify its result)  [auto]\n"
           "  --verbose          also the stage times of the change of variables (on stderr)\n"
           "  --quiet            no iteration log\n"
           "  --dump-rows FILE   for development: write the constraint rows as they are read, before the change of\n"
@@ -187,10 +214,10 @@ static std::string sdpb_counterpart(const std::string& name) {
     {"--sdpDir", "SDPB's --sdpDir has no counterpart, scone reads the matrix file itself: --pmp FILE"},
     {"--primalErrorThreshold", "SDPB's --primalErrorThreshold has no counterpart, a run ends as solved on its certificate"},
     {"--dualErrorThreshold", "SDPB's --dualErrorThreshold has no counterpart, a run ends as solved on its certificate"},
-    {"--checkpointDir", "SDPB's --checkpointDir has no counterpart, scone neither writes nor reads a checkpoint"},
-    {"-c", "SDPB's -c has no counterpart, scone neither writes nor reads a checkpoint"},
-    {"--checkpointInterval", "SDPB's --checkpointInterval has no counterpart, scone neither writes nor reads a checkpoint"},
-    {"--noFinalCheckpoint", "SDPB's --noFinalCheckpoint has no counterpart, scone neither writes nor reads a checkpoint"},
+    {"--checkpointDir", "SDPB's --checkpointDir has no counterpart: a run that has ended can hand its path on to a later one, --save-start DIR and --hot-start DIR"},
+    {"-c", "SDPB's -c has no counterpart: a run that has ended can hand its path on to a later one, --save-start DIR and --hot-start DIR"},
+    {"--checkpointInterval", "SDPB's --checkpointInterval has no counterpart, scone writes no checkpoint of a run that is stopped"},
+    {"--noFinalCheckpoint", "SDPB's --noFinalCheckpoint has no counterpart, scone writes no checkpoint of a run that is stopped"},
     {"--procsPerNode", "SDPB's --procsPerNode has no counterpart, scone is one process: --threads N"},
     {"--verbosity", "SDPB's --verbosity has no counterpart: --quiet, --verbose"},
   };
@@ -275,6 +302,10 @@ template <class R> Work<R> build_work(const HiProblem& P) {
   W.c.resize(P.c.size());
   for (size_t i = 0; i < P.c.size(); ++i) from_mp(W.c[i], P.c[i]);
   W.b.assign(P.n, R(0));
+  if (pmp::by_groups && P.n >= pmp::GROUPS_MIN_N) {
+    W.groups = find_groups(P.m, P.n, [&](long i, int k) { return is_zero(W.At[(size_t)k * P.m + i]); });
+    if (W.groups.count < 2) W.groups = Groups();
+  }
   W.finalize();
   // The scales of the frame in which the rows are orthonormal (HiProblem::frame), for the bound on rho of Ipm::run.  Left
   // out (sig2 = 0) if a scale is not a number of this type: the stage then establishes its own floor under the rows.
@@ -314,7 +345,22 @@ struct StageBase {
   virtual bool metric_factor(const std::vector<Mp>& x, bool qr) = 0;
   virtual void metric_apply(const std::vector<Mp>& e, std::vector<Mp>& dv) = 0;
   virtual IpmHistory history() const = 0;
+  virtual bool by_groups() const = 0;   // the products of this entry are made by groups of unknowns
   virtual void set_history(const IpmHistory& h) = 0;
+  virtual long hot_raised() const = 0;   // --hot-start: blocks raised by the last centring from a given point
+  virtual long hot_outside() const = 0;  // --hot-start: blocks outside the cone (or on its boundary) at that point
+  // --save-start: a path begins in this entry, `steps` iterations behind it (--hot-start); the iterates kept of another path go.
+  virtual void path_begins(long steps) = 0;
+  // y of the next of them, from number i on, whose slacks are c + A y in the arithmetic of the entry; i: the number after it.  false: none
+  virtual bool next_inside(size_t& i, std::vector<Mp>& y) const = 0;
+  // The iterates that this entry has kept of its path: y (at --prec bits) and x in the solver's variables, x as two doubles a number.
+  virtual void kept_points(std::vector<path_file::Point>& out) const = 0;
+  // --hot-start: Ipm::start_from at st.y with the multipliers st.x of the blocks of `given`, and with their slacks st.s where
+  // it has them; st gets the whole start.  Returns
+  // the number of blocks that are not inside the cone at st.y (st is left as it is if there is one).
+  virtual long start_from(const std::vector<Mp>& b_scaled, const std::vector<char>& given, double mu, StateHi& st) = 0;
+  // and before it Ipm::slacks_of at yt
+  virtual void slacks_of(const std::vector<Mp>& yt, const std::vector<long>& who, std::vector<double>& e) = 0;
 };
 
 template <class R, class RF = R> struct Stage : StageBase {
@@ -354,7 +400,8 @@ template <class R, class RF = R> struct Stage : StageBase {
       const bool cold = (mode == 0 && st.y.empty());
       if (!cold) {
         for (int k = 0; k < P.n; ++k) from_mp(ipm->y[k], st.y[k]);
-        for (long a = 0; a < P.ptot; ++a) from_mp(ipm->s[a], st.s[a]);
+        if (st.s.empty()) ipm->slack_at(ipm->y, ipm->s);   // --hot-start: c + A y in this arithmetic (the centring raises the blocks below its floor)
+        else for (long a = 0; a < P.ptot; ++a) from_mp(ipm->s[a], st.s[a]);
       }
       if (mode == 1) {
         for (long a = 0; a < P.ptot; ++a) from_mp(ipm->x[a], st.x[a]);
@@ -478,6 +525,60 @@ template <class R, class RF = R> struct Stage : StageBase {
     }
   }
   IpmHistory history() const override { return ipm->history(); }
+  bool by_groups() const override { return ipm->W.groups.count > 1; }
+  long hot_raised() const override { return ipm->hot_raised(); }
+  long hot_outside() const override { return ipm->hot_outside(); }
+  void path_begins(long steps) override { ipm->kept_points.clear(); ipm->steps_before = steps; }
+  bool next_inside(size_t& i, std::vector<Mp>& y) const override {   // call with Mp::prec = hi
+    for (; i < ipm->kept_points.size(); ++i) {
+      const auto& k = ipm->kept_points[i];
+      if (!k.s.empty()) continue;
+      y.clear();
+      for (const R& v : k.y) y.push_back(to_mp(v));
+      ++i;
+      return true;
+    }
+    return false;
+  }
+  void kept_points(std::vector<path_file::Point>& out) const override {   // call with Mp::prec = hi
+    out.clear();
+    for (const auto& k : ipm->kept_points) {
+      path_file::Point p;
+      p.mu = k.mu; p.step = k.step;
+      p.y.resize(P.n);
+      for (int i = 0; i < P.n; ++i) p.y[i] = to_mp(k.y[i]);
+      auto pairs = [&](const std::vector<R>& from, std::vector<double>& to) {
+        to.resize(2 * from.size());
+        for (size_t a = 0; a < from.size(); ++a) {
+          dd v;
+          cvt(v, from[a]);
+          to[2 * a] = v.hi; to[2 * a + 1] = v.lo;
+        }
+      };
+      pairs(k.x, p.x);
+      pairs(k.s, p.s);
+      out.push_back(std::move(p));
+    }
+  }
+  long start_from(const std::vector<Mp>& bsc, const std::vector<char>& given, double mu, StateHi& st) override {
+    if (bits) Mp::prec = bits;
+    for (int k = 0; k < P.n; ++k) { from_mp(ipm->b[k], bsc[k]); from_mp(ipm->y[k], st.y[k]); }
+    for (long j = 0; j < P.nblk; ++j)
+      if (given[j]) for (long a = P.offS[j]; a < P.offS[j] + pdim(P.d[j]); ++a) from_mp(ipm->x[a], st.x[a]);
+    if (!st.s.empty())
+      for (long j = 0; j < P.nblk; ++j)
+        if (given[j]) for (long a = P.offS[j]; a < P.offS[j] + pdim(P.d[j]); ++a) from_mp(ipm->s[a], st.s[a]);
+    const long outside = ipm->start_from(given, !st.s.empty(), mu);
+    Mp::prec = hi;
+    if (!outside) store(st, true);
+    return outside;
+  }
+  void slacks_of(const std::vector<Mp>& yt, const std::vector<long>& who, std::vector<double>& e) override {
+    if (bits) Mp::prec = bits;
+    for (int k = 0; k < P.n; ++k) from_mp(ipm->y[k], yt[k]);
+    ipm->slacks_of(who, e);
+    Mp::prec = hi;
+  }
   void set_history(const IpmHistory& h) override { ipm->set_history(h); }
 };
 
@@ -505,6 +606,7 @@ struct Objective {
   // bounds on what b and cst can differ by from the file, once the normalisation and the equalities are substituted
   std::vector<Mag> b_err;
   Mag cst_err;
+  std::vector<Mp> gone;   // of a list: the entries of the variables that the equalities eliminated (HiProblem::epiv), as given
 };
 
 // ---- the two small text files of the command line: objectives (--objectives) and a point (--eval-y) ----
@@ -746,6 +848,7 @@ static std::vector<Objective> read_objectives(const std::string& path, const HiP
         exact = cone::rat_of(t, bx[k == P.inorm ? P.n_full : (k < P.inorm ? k : k - 1)]);
       }
       const std::string at = path + ", line " + std::to_string(ln);
+      for (const int q : P.epiv) o.gone.push_back(o.b[q]);
       cone::reduce_objective(P, o.b, o.cst, o.b_err, o.cst_err, exact ? &kept.X : nullptr, exact ? &bx : nullptr, &at);
     }
     out.push_back(std::move(o));
@@ -863,6 +966,30 @@ static std::string known_text(const Mp& value, const Mp& err, int most, long pre
   if (digits >= most) return mp_str(value, most);
   return mp_str(value, (int)std::max(digits, 1L)) + "   (known to within " + mp_str(err, 2) + " only: its terms cancel, and --prec " + std::to_string(prec) +
          " bits leave no more of it)";
+}
+
+// The folder of --save-start, made and tested for a new file before any work, as the folder of --out: 0, or 5 with its
+// line printed.  (What it holds of an earlier run stays until this run writes its own point there.)
+static int save_start_folder(const std::string& dir) {
+  for (size_t at = 1; at <= dir.size(); ++at) {
+    if (at < dir.size() && dir[at] != '/') continue;
+    const std::string part = dir.substr(0, at);
+    if (mkdir(part.c_str(), 0755) != 0 && errno != EEXIST) {
+      fprintf(stderr, "--save-start: cannot make %s: %s\n", part.c_str(), strerror(errno));
+      return 5;
+    }
+  }
+  struct stat st;
+  if (stat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) {
+    fprintf(stderr, "--save-start: %s is not a directory\n", dir.c_str());
+    return 5;
+  }
+  const std::string probe = dir + "/.scone_write_test_" + std::to_string((long)getpid());
+  const int fd = open(probe.c_str(), O_WRONLY | O_CREAT, 0644);
+  if (fd < 0) { fprintf(stderr, "--save-start: cannot write a new file in %s: %s\n", dir.c_str(), strerror(errno)); return 5; }
+  close(fd);
+  unlink(probe.c_str());
+  return 0;
 }
 
 // Makes DIR and tests it for writing before any work, so that a folder that cannot be written costs no solve: 0, or 5
@@ -1427,6 +1554,7 @@ static int attempt(int argc, char** argv) {
     else if (k == "--cone") A.cone = val();
     else if (k == "--metric") A.metric = val();
     else if (k == "--row-weights") { A.row_weights = val(); A.row_weights_given = true; }
+    else if (k == "--direct") A.direct = val();
     else if (k == "--out") A.out = val();
     else if (k == "--outDir" || k == "-o") { A.sdpb.dir = val(); A.sdpb.dir_given = true; }
     else if (k.rfind("--outDir=", 0) == 0) { A.sdpb.dir = k.substr(9); A.sdpb.dir_given = true; }
@@ -1434,6 +1562,8 @@ static int attempt(int argc, char** argv) {
     else if (k.rfind("--writeSolution=", 0) == 0) { A.sdpb.list = k.substr(16); A.sdpb.list_given = true; }
     else if (k == "--objectives") A.objectives = val();
     else if (k == "--eval-y") A.eval_y = val();
+    else if (k == "--save-start") A.save_start = val();
+    else if (k == "--hot-start") A.hot_start = val();
     else if (k == "--dump-rows") A.dump_rows = val();
     else if (k == "--work") { A.work = val(); A.work_given = true; }
     else if (k == "--prec") A.prec = whole("the precision in bits of the data and of the final checks (768 if the option is not given)", pmp::PREC_MIN, pmp::PREC_MAX);
@@ -1480,12 +1610,14 @@ static int attempt(int argc, char** argv) {
     fprintf(stderr, "--cone and --pmp are both given ('%s' and '%s'): a run reads one problem file. Give one of the two.\n", A.cone.c_str(), A.pmp.c_str());
     return 2;
   }
+  keep_prints = !A.save_start.empty() || !A.hot_start.empty();
   // (any other word is refused: a misspelt "all" would change the solve without a message)
   if (A.metric != "all" && A.metric != "unitarity") { fprintf(stderr, "bad value '%s' of --metric (all | unitarity)\n", A.metric.c_str()); return 2; }
+  if (A.direct != "on" && A.direct != "off") { fprintf(stderr, "bad value '%s' of --direct (on | off)\n", A.direct.c_str()); return 2; }
   if (A.row_weights != "on" && A.row_weights != "off") { fprintf(stderr, "bad value '%s' of --row-weights (on | off)\n", A.row_weights.c_str()); return 2; }
   // (the net reads its matrix file as --metric unitarity does; the command line itself is left as it was given)
   if (second::metric_net && A.cone.empty()) A.metric = "unitarity";
-  if (A.schur != "tiles" && A.schur != "dot") { fprintf(stderr, "bad value '%s' of --schur (tiles | dot)\n", A.schur.c_str()); return 2; }
+  if (A.schur != "auto" && A.schur != "tiles" && A.schur != "dot") { fprintf(stderr, "bad value '%s' of --schur (auto | tiles | dot)\n", A.schur.c_str()); return 2; }
   if (A.gap_rule == "certificate") A.gap_rule = "metric";
   if (A.gap_rule != "distance" && A.gap_rule != "metric") {
     fprintf(stderr, "bad value '%s' of --gap-rule (metric, which is also named certificate | distance)\n", A.gap_rule.c_str());
@@ -1567,6 +1699,7 @@ static int attempt(int argc, char** argv) {
     int status = out_said ? 5 : 0;
     if (A.sdpb.start(A.eval_y.empty(), A.objectives)) status = 5;
     if (files_of_out && sdpb_out::forget_earlier_out(A.out, A.objectives, out_said)) status = 5;
+    if (!A.save_start.empty() && A.eval_y.empty() && save_start_folder(A.save_start)) status = 5;
     if (status) return status;
   }
   if (A.threads > 0) omp_set_num_threads(A.threads);
@@ -1606,7 +1739,8 @@ static int attempt(int argc, char** argv) {
     // Developer settings that change what is computed (docs/DEVELOPING.md): a run that uses one says so.  Those of the
     // change of variables are reported where it is computed.
     std::string set;
-    for (const char* name : {"SCONE_RANKBITS", "SCONE_INIT_S", "SCONE_SINGLE", "SCONE_STALL", "SCONE_DUMP", "SCONE_GAP_RHO", "SCONE_GAP_FACTOR", "SCONE_EXACT_WORK"})
+    for (const char* name : {"SCONE_RANKBITS", "SCONE_INIT_S", "SCONE_SINGLE", "SCONE_STALL", "SCONE_DUMP", "SCONE_GAP_RHO", "SCONE_GAP_FACTOR", "SCONE_EXACT_WORK",
+                             "SCONE_HOT_FLOOR", "SCONE_CORRECTIONS"})
       if (const char* value = getenv(name)) set += (set.empty() ? "" : ", ") + std::string(name) + "=" + value;
     if (const char* value = getenv("SCONE_QR_FAULT")) set += (set.empty() ? "" : ", ") + std::string("SCONE_QR_FAULT=") + value;
     if (!set.empty()) printf("  NOTE: developer settings are in force (environment: %s): this run is not the solver as the README describes it\n", set.c_str());
@@ -1688,6 +1822,7 @@ static int attempt(int argc, char** argv) {
             ? "a second attempt without them could not follow this run (a file of its command line cannot be read twice, or the program did not find its own executable)"
             : "";
     pmp::rows_weighted = A.row_weights == "on" && !second::no_weights && why_not.empty();
+    pmp::by_groups = A.direct == "on" && metric_rule && A.eval_y.empty() && A.dump_rows.empty();
     if (A.row_weights_given && A.row_weights == "on" && !second::no_weights && !why_not.empty())
       printf("  NOTE: --row-weights on has no effect in this run: %s\n", why_not.c_str());
   }
@@ -1988,6 +2123,12 @@ static int attempt(int argc, char** argv) {
     second::first.leave();
     return true;
   };
+  if (P.lone_undone) {   // (the same found, and the weights taken back, before the rows were overwritten)
+    pmp::rows_weighted = false;
+    second::first.weighted = second::first.weighted_change = false;
+    printf("  the weights of the rows are not used: %ld row%s of raised weight see%s a direction that no other row sees\n", P.lone_undone, P.lone_undone == 1 ? "" : "s",
+           P.lone_undone == 1 ? "s" : "");
+  }
   lone_rows(ortho);
   if (second::armed && A.cone.empty() && P.widened) modmat::pool_refused = nullptr;
   // ---- a second computation of the exact products, with 120 bits (an eligible run only) ----
@@ -2237,6 +2378,12 @@ static int attempt(int argc, char** argv) {
     printf("  preconditioning: %.1f s (change of variables by %s: %.2f s); %s; "
            "cancellation depth of the basis ~ 2^%.0f (1e%.0f)\n",
            T2 - T1, route, P.ortho.seconds, metric_words.c_str(), P.cond_estimate, P.cond_estimate * 0.30103);
+    if (P.ortho.groups > 1) {
+      std::string sizes;
+      for (size_t g = 0; g < P.ortho.group_sizes.size() && g < 8; ++g) sizes += (g ? " + " : "") + std::to_string(P.ortho.group_sizes[g]);
+      printf("  the unknowns fall into %d groups that no row links (%s%s of the %d): the products with the rows are made group by group\n", P.ortho.groups,
+             sizes.c_str(), P.ortho.group_sizes.size() > 8 ? " + ..." : "", P.n);
+    }
     if (!P.ortho.fast && !P.ortho.why_gs.empty()) printf("    Gram-Schmidt because %s\n", P.ortho.why_gs.c_str());
     if (P.ortho.beyond) printf("    %s\n", keep_kept().c_str());
     if (!P.ortho.developer.empty()) printf("  NOTE: %s\n", P.ortho.developer.c_str());
@@ -2399,6 +2546,97 @@ static int attempt(int argc, char** argv) {
     return eval_verdict();
   }
 
+  // ---- the folder of --hot-start -----------------------------------------------------------------------------------
+  // path_points.bin: iterates of the path of an earlier run, from one of which the path goes on (the attempt RESUME of the
+  // objectives).  A folder without that file, written by the test versions before 1.0: centred_y.txt, the centred point of the
+  // earlier run in the layout of y.txt; the centring starts there (the attempt RECENTRE).  Of it only y is taken: the entry
+  // computes c + A y in its own arithmetic, and the centring raises each block below its floor and builds the multipliers from the slacks.
+  StateHi hot;
+  auto to_solver_y = [&](const std::vector<Mp>& yfile) {
+    std::vector<Mp> yo(P.n);
+    for (int k = 0; k < P.n; ++k) yo[k] = yfile[P.n_full ? P.efree[k] : k];
+    return pmp::to_solver(P, yo);
+  };
+  // The path of the earlier run, and per block of this file the place of its multipliers there (-1: that file had no block
+  // with this text; of equal texts the k-th goes with the k-th).
+  path_file::Path earlier;
+  std::vector<long> earlier_at;
+  std::vector<char> earlier_has;
+  bool centred_alone = false;
+  if (!A.hot_start.empty() && !A.center) printf("  --hot-start: not used under --no-center\n");
+  else if (!A.hot_start.empty()) {
+    const std::string path = A.hot_start + "/path_points.bin";
+    struct stat there;
+    centred_alone = stat(path.c_str(), &there) != 0 && stat((A.hot_start + "/centred_y.txt").c_str(), &there) == 0;
+    const long want = P.n_full ? P.n_full : P.n;
+    long common = 0;
+    std::string why;
+    if (!centred_alone) why = path_file::read(path, earlier);
+    if (why.empty() && !centred_alone && earlier.nvars != want) why = text_of("it is a path in %ld variables, and this problem has %ld", earlier.nvars, want);
+    if (why.empty() && !centred_alone && earlier.points.empty()) why = "it holds no iterate";
+    if (why.empty() && !centred_alone) {
+      std::map<std::pair<BlockPrint, long>, long> place;
+      std::map<BlockPrint, long> count;
+      for (long j = 0; j < earlier.nblk; ++j) place[{earlier.print[j], count[earlier.print[j]]++}] = j;
+      count.clear();
+      const std::vector<long> off = earlier.offsets();
+      earlier_at.assign((size_t)P.nblk, -1);
+      earlier_has.assign((size_t)P.nblk, 0);
+      for (long j = 0; j < P.nblk; ++j) {
+        const auto at = place.find({P.print[j], count[P.print[j]]++});
+        if (at != place.end() && earlier.d[at->second] == P.d[j]) { earlier_at[j] = off[at->second]; earlier_has[j] = 1; ++common; }
+      }
+      if (!common) why = "no block of this file was in the file of that run";
+    }
+    if (!why.empty()) {
+      earlier = path_file::Path();
+      printf("  --hot-start: %s is not used (%s): the run starts from scratch\n", path.c_str(), why.c_str());
+    } else if (!centred_alone)
+      printf("  --hot-start: %s holds %zu iterates of the path of an earlier run, whose file had %ld blocks; %ld of the %ld blocks of this\n"
+             "    file are among them\n", path.c_str(), earlier.points.size(), earlier.nblk, common, P.nblk);
+  }
+  if (centred_alone) {
+    const long want = P.n_full ? P.n_full : P.n;
+    auto read_yfile = [&](const std::string& path, std::vector<Mp>& yfile) {
+      std::string why, text;
+      long size = 0;
+      FILE* there = path_file::open_regular(path, why, size);
+      if (there && size > 1L << 30) why = "it is larger than any file of --save-start";
+      if (there && why.empty()) {
+        text.resize((size_t)size);
+        text.resize(fread(&text[0], 1, text.size(), there));
+      }
+      if (there) fclose(there);
+      if (why.empty()) {
+        std::istringstream f(text);
+        std::string raw;
+        long ny = 0;
+        std::vector<std::string> head;
+        if (std::getline(f, raw)) head = blank_separated(raw);
+        if (head.size() != 2 || !whole_number(head[0].c_str(), 1, INT_MAX, &ny) || head[1] != "1") why = "its line 1 is not \"<n> 1\"";
+        else if (ny != want) why = text_of("it holds %ld numbers, and this problem has %ld variables", ny, want);
+        else {
+          for (long ln = 2; why.empty() && std::getline(f, raw); ++ln)
+            for (const std::string& tok : blank_separated(raw)) {
+              if ((long)yfile.size() == ny) { why = text_of("line %ld holds a number after the %ld that line 1 announces", ln, ny); break; }
+              yfile.emplace_back();
+              if (!cone::set_number(yfile.back(), tok.data(), tok.data() + tok.size())) { why = text_of("line %ld: '%s' is not a number", ln, tok.c_str()); break; }
+            }
+          if (why.empty() && (long)yfile.size() != ny) why = text_of("it holds %zu numbers after line 1, which announces %ld", yfile.size(), ny);
+        }
+      }
+      return why;
+    };
+    const std::string path = A.hot_start + "/centred_y.txt";
+    std::vector<Mp> yfile;
+    const std::string why = read_yfile(path, yfile);
+    if (!why.empty()) printf("  --hot-start: %s is not used (%s): the run starts from scratch\n", path.c_str(), why.c_str());
+    else {
+      hot.y = to_solver_y(yfile);
+      printf("  --hot-start: the centring of the first objective starts from %s\n", path.c_str());
+    }
+  }
+
   // ---- precision ladder ------------------------------------------------------------
   std::vector<std::unique_ptr<StageBase>> stages(ladder.size());
   auto stage = [&](size_t i) -> StageBase& {
@@ -2421,7 +2659,7 @@ static int attempt(int argc, char** argv) {
     opt.rho0 = A.rho;
     opt.lin_tol = std::min(1e-24, 1e-12 * A.gap);
     opt.radius = P.radius;
-    opt.schur_tiles = A.schur == "tiles";
+    opt.schur_tiles = A.schur != "dot";
     opt.gap_metric = metric_rule;
     // (SCONE_GAP_RHO moves the point that an entry offers to the certificate, never the limit of the certificate, CERT_ETA_MAX)
     if (getenv("SCONE_GAP_RHO")) opt.rho_max = atof(getenv("SCONE_GAP_RHO"));
@@ -2658,6 +2896,7 @@ static int attempt(int argc, char** argv) {
     Mp tmax;
     std::vector<Mp> e, xh;
   };
+  bool few_digits = false;   // in an attempt before the run of --direct off: numbers that only steer the correction are computed as doubles
   auto cert_eval = [&](const std::vector<Mp>& xb, const std::vector<Mp>& sall, const std::vector<Mp>& serr, const RowsAt* rows, const std::vector<Mp>& bsc) {
     CertEval E;
     const int n = P.n;
@@ -2700,11 +2939,33 @@ static int attempt(int argc, char** argv) {
               if (sm::chol<Mp>(d, Lc.data())) {
                 sm::mul<Mp>(d, Um.data(), Lc.data(), T.data());      // U L
                 sm::tmul<Mp>(d, Lc.data(), T.data(), Wm.data());     // L^T U L
+                if (few_digits) {
+                  // (it steers: the digits of a double are enough, on the scale of the largest entry)
+                  long top = LONG_MIN;
+                  bool number = true;
+                  for (const Mp& v : Wm) { if (!mpfr_number_p(v.v)) number = false; else if (!mpfr_zero_p(v.v)) top = std::max(top, (long)mpfr_get_exp(v.v)); }
+                  if (!number) mpfr_set_nan(ltmax.v);
+                  else if (top != LONG_MIN) {
+                    std::vector<double> Wd(dd2), ed(d);
+                    for (int i2 = 0; i2 < d; ++i2)
+                      for (int k2 = 0; k2 <= i2; ++k2) {
+                        mpfr_mul_2si(t1.v, Wm[i2 * d + k2].v, -top, MPFR_RNDN);
+                        Wd[i2 * d + k2] = Wd[k2 * d + i2] = mpfr_get_d(t1.v, MPFR_RNDN);
+                      }
+                    sm::jacobi<double>(d, Wd.data(), ed.data(), nullptr);
+                    for (int i2 = 0; i2 < d; ++i2) {
+                      mpfr_set_d(t1.v, ed[i2], MPFR_RNDN);
+                      mpfr_mul_2si(t1.v, t1.v, top, MPFR_RNDN);
+                      if (!(t1 <= ltmax)) ltmax = t1;
+                    }
+                  }
+                } else {
                 for (int i2 = 0; i2 < d; ++i2)
                   for (int k2 = 0; k2 < i2; ++k2) Wm[k2 * d + i2] = Wm[i2 * d + k2];
                 sm::jacobi<Mp>(d, Wm.data(), ev.data(), nullptr);
                 for (int i2 = 0; i2 < d; ++i2)
                   if (!(ev[i2] <= ltmax)) ltmax = ev[i2];
+                }
               } else mpfr_set_nan(ltmax.v);
             }
           }
@@ -3032,6 +3293,7 @@ static int attempt(int argc, char** argv) {
     return mpfr_number_p(mu.v) && mu > Mp(0) ? mu : none;
   };
   const int cert_refinements = 80;   // the most correction solves
+  const int NONE_TRIES = 5;          // the most proofs tried, per objective, that there is no solution
   // Objective::cst_err of the objective that is being solved
   Mp cert_cst_err(0);
   // The certificate of a state (y, x).  bt, bsc, beta, cst: the objective in the solver's variables, at unit length, its
@@ -3388,6 +3650,223 @@ static int attempt(int argc, char** argv) {
               mp_str(C.e_rows, 3).c_str(), mp_str(C.e_obj, 3).c_str());
     return C;
   };
+  // ---- NO SOLUTION -------------------------------------------------------------------------------------------------------
+  // For multipliers x inside the cone, e = A^T x, and any y0: a y that satisfies the constraints has, with S(y) = c + A y in
+  // frame 0, lam |S(y)| <= x.S(y) = x.S(y0) + e.(y - y0) <= x.S(y0) + |e| (|S(y)| + |S(y0)|) / sigma.  With eta = |e| /
+  // (sigma lam) below 1 the terms in |S(y)| leave a number that is not negative on the left, so x.S(y0) + |e| |S(y0)| / sigma
+  // cannot be negative: where it is, there is no such y.  Every block at its own weight lam_j, a floor under the eigenvalues of
+  // its multiplier (weighted_mu): the same with |S| replaced by the root of the sum of lam_j^2 |S_j|^2, lam by 1 and sigma by
+  // mu.  Evaluated as the certificate is (cert_eval, with the objective zero), with the same allowances for the rounding and
+  // for what the rows held differ from the rows of the file.
+  // The multipliers of an iterate can lie against the boundary of the cone, with lam far too small for the proof (of the 2 x 2
+  // multiplier of a disc that is violated the path makes a matrix of rank one), while others next to them are well inside and
+  // prove it.  Where the first evaluation proves nothing, x + t E is tried, E the unit matrix of every block in frame 0, with a
+  // t of its own for each, small at first; corrected for what it misses of A^T x = 0 as the multipliers of a certificate are, by damped steps where the
+  // correction leaves the cone.  What counts is the evaluation of the multipliers that come out, whatever the way to them.
+  struct NoSolution {
+    bool proved = false, weighted = false, frame0 = false;   // frame0: sigma is that of the change of variables (CertSigma)
+    Mp xs, e_all, sigma, lam, eta, size, mu;   // bounds: x.S(y0) from above, |e| from above, the floors, eta from above, |S(y0)| from above
+    Mp other, left;                            // |e| |S(y0)| / sigma, and its sum with x.S(y0), from above
+    std::vector<Mp> x;                         // the multipliers of the proof where they are not those of the iterate
+    double seconds = 0;
+  };
+  auto no_solution = [&](const StateHi& stx, StageBase* sg) {
+    NoSolution N;
+    const double t0 = omp_get_wtime();
+    const long prec = (long)Mp::prec;
+    const CertSigma& sig = sigma_of(sg);
+    mpfr_set_inf(N.eta.v, 1);
+    if (!sig.ok) return N;
+    N.sigma = sig.value;
+    const RowsAt rows = rows_at(stx.y);
+    Mp y2(0), ynorm;
+    for (int k = 0; k < P.n; ++k) { Mp t; mpfr_mul(t.v, stx.y[k].v, stx.y[k].v, MPFR_RNDU); mpfr_add(y2.v, y2.v, t.v, MPFR_RNDU); }
+    mpfr_sqrt(ynorm.v, y2.v, MPFR_RNDU);
+    std::vector<Mp> sall(P.ptot), serr(P.ptot), size2(P.nblk);   // size2: |S_j(y0)|^2 in frame 0, from above
+#pragma omp parallel
+    {
+      std::vector<Mp> sj, se;
+      Mp v, t, den;
+#pragma omp for schedule(static) nowait
+      for (long j = 0; j < P.nblk; ++j) {
+        const int d = P.d[j], r = P.r[j];
+        const Mp* sc = &P.frame.scale[P.frame.off[j]];
+        block_at(rows, j, sj, se);
+        Mp own(0);
+        for (int i = 0; i < d; ++i)
+          for (int k = 0; k <= i; ++k) {
+            const int a = pk(i, k);
+            sall[P.offS[j] + a] = sj[a]; serr[P.offS[j] + a] = se[a];
+            // the entry of the block of the file: as evaluated, its rounding, and the bounds on the rows, entries and constants held
+            v = mag_mp(P.ent_err[P.offS[j] + a]);
+            for (int q = 0; q < r; ++q) {
+              const Mag& re = P.row_err[P.offR[j] + q];
+              if (re.m == 0) continue;
+              mpfr_abs(t.v, P.B[P.offB[j] + (size_t)a * r + q].v, MPFR_RNDU);
+              mpfr_mul(t.v, t.v, mag_mp(re).v, MPFR_RNDU);
+              mpfr_add(v.v, v.v, t.v, MPFR_RNDU);
+            }
+            mpfr_mul(v.v, v.v, ynorm.v, MPFR_RNDU);
+            mpfr_add(v.v, v.v, mag_mp(P.c_err[P.offS[j] + a]).v, MPFR_RNDU);
+            mpfr_add(v.v, v.v, se[a].v, MPFR_RNDU);
+            mpfr_abs(t.v, sj[a].v, MPFR_RNDU);
+            mpfr_add(v.v, v.v, t.v, MPFR_RNDU);
+            mpfr_mul(den.v, sc[i].v, sc[k].v, MPFR_RNDN);   // (frame 0; the last digits of the scales are covered by the factor below)
+            mpfr_abs(den.v, den.v, MPFR_RNDD);
+            mpfr_div(v.v, v.v, den.v, MPFR_RNDU);
+            mpfr_mul(v.v, v.v, v.v, MPFR_RNDU);
+            if (i != k) mpfr_mul_2si(v.v, v.v, 1, MPFR_RNDU);
+            mpfr_add(own.v, own.v, v.v, MPFR_RNDU);
+          }
+        size2[j] = own;
+      }
+    }
+    auto size_with = [&](const std::vector<Mp>* weight) {   // the root of the sum of weight_j^2 |S_j|^2, from above
+      Mp sum(0), t, more;
+      for (long j = 0; j < P.nblk; ++j) {
+        t = size2[j];
+        if (weight) { mpfr_mul(t.v, t.v, (*weight)[j].v, MPFR_RNDU); mpfr_mul(t.v, t.v, (*weight)[j].v, MPFR_RNDU); }
+        mpfr_add(sum.v, sum.v, t.v, MPFR_RNDU);
+      }
+      mpfr_sqrt(sum.v, sum.v, MPFR_RNDU);
+      mpfr_mul_2si(more.v, sum.v, 8 - prec, MPFR_RNDU);
+      return up_add(sum, more);
+    };
+    const std::vector<Mp> none(P.n, Mp(0));
+    // the numbers of the proof for the multipliers of E; those of the iterate stay in N unless others prove it
+    auto judge = [&](const CertEval& E) {
+      NoSolution T;
+      T.sigma = sig.value;
+      T.frame0 = sig.frame0;
+      mpfr_set_inf(T.eta.v, 1);
+      T.size = size_with(nullptr);
+      if (!E.ok || E.nhbad || E.nhund || E.lam_block < 0 || !(E.lam > Mp(0))) return T;
+      T.lam = E.lam;
+      T.e_all = up_add(up_add(E.enorm, E.allow), E.data);
+      Mp den, less;
+      mpfr_mul(den.v, T.sigma.v, T.lam.v, MPFR_RNDD);
+      mpfr_mul_2si(less.v, den.v, 8 - prec, MPFR_RNDU);
+      mpfr_sub(den.v, den.v, less.v, MPFR_RNDD);
+      if (!(den > Mp(0))) return T;
+      mpfr_div(T.eta.v, T.e_all.v, den.v, MPFR_RNDU);
+      T.xs = up_add(up_add(E.xhs, E.xhs_err), up_mul(E.data, ynorm));
+      Mp term;
+      mpfr_div(term.v, T.e_all.v, T.sigma.v, MPFR_RNDU);
+      T.other = up_mul(term, T.size);
+      T.left = up_add(T.xs, T.other);
+      T.proved = mpfr_number_p(T.eta.v) && mpfr_number_p(T.left.v) && T.eta <= Mp(CERT_ETA_MAX) && T.left < Mp(0);
+      if (!T.proved && T.xs < Mp(0)) {
+        const Mp mu = weighted_mu(E, sg);
+        if (mu > Mp(0)) {
+          Mp eta, size = size_with(&E.lams), other, left;
+          mpfr_div(eta.v, T.e_all.v, mu.v, MPFR_RNDU);
+          other = up_mul(eta, size);
+          left = up_add(T.xs, other);
+          if (mpfr_number_p(eta.v) && mpfr_number_p(left.v) && eta <= Mp(CERT_ETA_MAX) && left < Mp(0)) {
+            T.proved = T.weighted = true;
+            T.mu = mu; T.eta = eta; T.size = size; T.other = other; T.left = left;
+          } else if (mpfr_number_p(eta.v) && eta < T.eta) T.eta = eta;   // (for the line that says that nothing is proved)
+        }
+      }
+      return T;
+    };
+    N = judge(cert_eval(stx.x, sall, serr, nullptr, none));
+    int moves = 0, solves = 0;
+    if (!N.proved && N.xs < Mp(0) && sg) {
+      // t_j of block j, in frame 0: a level, and less where the slack of the block is so large that all of them together would change
+      // x.S(y0) by more than an eighth of itself.  The levels: LOW |e| / sigma first, which is enough for the proof if the correction
+      // leaves it there, and small against the multipliers that matter; then parts of the largest diagonal entry of x, for a
+      // factor of the correction that double-double resolves (the condition of its matrix goes with the square of that entry over
+      // the level).
+      constexpr double LOW = 16;
+      constexpr int SOLVES = 4;
+      const Mp part = abs(N.xs) / Mp(8.0 * (double)(P.frame.off.back() + P.d.back()));
+      Mp top(0);
+      std::vector<Mp> slack(P.nblk, Mp(0));
+      for (long j = 0; j < P.nblk; ++j)
+        for (int i = 0; i < P.d[j]; ++i) {
+          const Mp& sc = P.frame.scale[P.frame.off[j] + i];
+          const long at = P.offS[j] + pk(i, i);
+          const Mp s2 = sc * sc, here = stx.x[at] * s2, size = abs(sall[at]) / s2;
+          if (here > top) top = here;
+          if (size > slack[j]) slack[j] = size;
+        }
+      const Mp levels[3] = {Mp(LOW) * N.e_all / sig.value, top * Mp(1e-8), top * Mp(1e-4)};
+      Mp last(0);
+      for (int q = 0; q < 3 && !N.proved; ++q) {
+        const Mp& level = levels[q];
+        if (!mpfr_number_p(level.v) || !(level > last * Mp(4)) || (q == 0 && level > levels[2])) continue;
+        last = level;
+        std::vector<Mp> xb = stx.x;
+        Mp least = level;   // the smallest t_j
+        for (long j = 0; j < P.nblk; ++j) {
+          const Mp t = level * slack[j] > part ? part / slack[j] : level;
+          if (t < least) least = t;
+          for (int i = 0; i < P.d[j]; ++i) {
+            const Mp& sc = P.frame.scale[P.frame.off[j] + i];
+            xb[P.offS[j] + pk(i, i)] += t / (sc * sc);
+          }
+        }
+        const int most = q == 2 ? 12 : 3;
+        for (int move = 0; move < most; ++move, ++moves) {
+          std::vector<Mp> e = multiplier_residual(xb, none), dv;
+          if (!sg->metric_factor(xb, false)) break;
+          // v with M v = e, M = A^T (xb (x) xb) A: the sum of what the solves give, with the bound on each row of A v
+          RowsAt usum;
+          usum.u.assign(P.m, Mp(0));
+          usum.err.assign(P.m, LONG_MIN);
+          std::vector<long> etop(P.m, LONG_MIN);
+          Mp e2(0), enorm, w1, quad;
+          for (int k = 0; k < P.n; ++k) e2 += e[k] * e[k];
+          enorm = sqrt(e2);
+          const Mp enough = sig.value * least * Mp(1e-6);
+          for (int s = 0; s < SOLVES && enorm > enough; ++s) {
+            sg->metric_apply(e, dv);
+            ++solves;
+            const RowsAt uk = rows_at(dv);
+            for (long i = 0; i < P.m; ++i) {
+              if (mpfr_add(usum.u[i].v, usum.u[i].v, uk.u[i].v, MPFR_RNDN) && (long)mpfr_get_exp(usum.u[i].v) - prec > etop[i])
+                etop[i] = (long)mpfr_get_exp(usum.u[i].v) - prec;
+              if (uk.err[i] > etop[i]) etop[i] = uk.err[i];
+            }
+            const std::vector<Mp> g = rows_transposed(cert_increment(xb, uk.u, &w1, &quad));
+            Mp left2(0);
+            for (int k = 0; k < P.n; ++k) { e[k] -= g[k]; left2 += e[k] * e[k]; }
+            const Mp was = enorm;
+            enorm = sqrt(left2);
+            if (!mpfr_number_p(enorm.v) || !(enorm * Mp(4) < was)) break;
+          }
+          for (long i = 0; i < P.m; ++i) usum.err[i] = etop[i] == LONG_MIN ? LONG_MIN : etop[i] + 8;   // (as in the certificate)
+          CertEval ev = cert_eval(xb, sall, serr, &usum, none);
+          if (!ev.ok) break;
+          if (ev.nhbad == 0 && ev.nhund == 0) {
+            NoSolution T = judge(ev);
+            if (T.proved) { N = std::move(T); N.x = std::move(ev.xh); }
+            else if (mpfr_number_p(T.eta.v) && T.eta < N.eta) N.eta = T.eta;
+            break;
+          }
+          // the correction leaves the cone: nine tenths of the way to its boundary, and again from there
+          if (!mpfr_number_p(ev.tmax.v) || !(ev.tmax > Mp(0))) break;
+          Mp theta = Mp(0.9) / ev.tmax;
+          if (!(theta < Mp(1))) theta = Mp(0.5);
+          for (long i = 0; i < P.m; ++i) {
+            mpfr_mul(usum.u[i].v, usum.u[i].v, theta.v, MPFR_RNDN);
+            if (usum.err[i] != LONG_MIN) usum.err[i] += 1;
+            else if (!mpfr_zero_p(usum.u[i].v)) usum.err[i] = (long)mpfr_get_exp(usum.u[i].v) - prec + 1;
+          }
+          ev = cert_eval(xb, sall, serr, &usum, none);
+          if (!ev.ok || ev.nhbad || ev.nhund) break;
+          xb = std::move(ev.xh);   // (the centres of the balls: numbers known exactly from here on)
+        }
+      }
+    }
+    N.seconds = omp_get_wtime() - t0;
+    if (getenv("SCONE_DEBUG"))
+      fprintf(stderr, "  [debug] no solution? %s%s, %d moves, %d solves: eta %s, x.S(y0) <= %s, |e| |S(y0)| / sigma <= %s (|e| %s, |S(y0)| %s, sigma %s, lam %s); %.3f s\n",
+              N.proved ? "proved" : "not proved", N.x.empty() ? "" : " with multipliers raised from the boundary", moves, solves, mp_str(N.eta, 3).c_str(), mp_str(N.xs, 3).c_str(), mp_str(N.other, 3).c_str(),
+              mp_str(N.e_all, 3).c_str(), mp_str(N.size, 3).c_str(), mp_str(N.sigma, 3).c_str(), mp_str(N.lam, 3).c_str(), N.seconds);
+    return N;
+  };
   // The lines of the report on the factorisations through QR of one attempt of a stage (`attempt` names a failed centring
   // or start); every factorisation through QR of a run is in exactly one such line.
   auto qr_report = [&](const std::string& tag, const IpmResult& res, const char* attempt) {
@@ -3413,6 +3892,94 @@ static int attempt(int argc, char** argv) {
               tag.c_str(), attempt[0] ? attempt : "centring included: ", res.n_qr, P.m, P.n, res.t_qr_routine, res.t_qr_check, res.t_qr_rows, res.t_qr_loop);
   };
   StateHi warm;   // the centred point of the latest objective: where the next centring starts
+  bool hot_pending = !hot.y.empty();        // --hot-start: no centring has started at the given point yet
+  bool direct_on = A.direct == "on" && metric_rule;   // the direct start, until it fails for one objective
+  bool centre_once = direct_on && A.center && objs.size() > 1;   // the attempt CENTRED, until it fails for one objective
+  // --save-start DIR: the centred point of the first objective, in the file's variables and the layout of y.txt
+  auto save_start = [&](const std::vector<Mp>& ysolver, const char* name, const std::string& what) {
+    mkdir(A.save_start.c_str(), 0755);
+    const std::vector<Mp> yfile = cone::expand(P, pmp::to_file(P, ysolver));
+    const int digs = (int)(A.prec * 0.30103);
+    std::string t = std::to_string(yfile.size()) + " 1\n";
+    for (const Mp& v : yfile) t += mp_str(v, digs) + "\n";
+    const std::string path = A.save_start + "/" + name;
+    // Written under another name and then moved: a run that is stopped here, or a full disk, leaves the point that was there.
+    const std::string made = path + "." + std::to_string((long)getpid());
+    if (sdpb_out::put(made, t) && rename(made.c_str(), path.c_str()) == 0) {
+      printf("  --save-start: wrote %s (%s)\n", path.c_str(), what.c_str());
+    } else {
+      unlink(made.c_str());
+      printf("  --save-start: %s could not be written\n", path.c_str());
+    }
+  };
+  // The iterates of the path of the first objective, once it is certified, for --hot-start: those that the first entry of
+  // --work has kept (`steps`: the iterations of the path in each entry).  They are written at the end of the run, and only
+  // where every objective is certified: until then the folder is as it was, also for the second attempt that can follow a run
+  // that fails, which begins from the same folder of --hot-start as the first.  Where the path went on from an iterate of an
+  // earlier one (number `from` there; -1: none), those of that path up to it stand before them, as they were: a later file can
+  // cut off more of the path than this one did, and an earlier iterate is a start with the multipliers it has.
+  auto path_to_save = [&](const Mp& beta, const std::vector<long>& steps, long from) {
+    path_file::Path out;
+    out.nvars = P.n_full ? P.n_full : P.n;
+    out.nblk = P.nblk; out.nnum = P.ptot; out.gap = A.gap;
+    out.work.assign(ladder.begin(), ladder.begin() + steps.size());
+    out.steps = steps;
+    out.print = P.print;
+    out.d.assign(P.d.begin(), P.d.end());
+    for (long i = 0; i <= from; ++i) {
+      path_file::Point p;
+      p.mu = earlier.points[i].mu; p.step = earlier.points[i].step; p.y = earlier.points[i].y;
+      p.x.assign((size_t)(2 * P.ptot), 0.0);
+      if (!earlier.points[i].s.empty()) p.s.assign((size_t)(2 * P.ptot), 0.0);
+      for (long j = 0; j < P.nblk; ++j) {
+        if (!earlier_has[j]) continue;
+        std::copy_n(&earlier.points[i].x[2 * earlier_at[j]], 2 * pdim(P.d[j]), &p.x[2 * P.offS[j]]);
+        if (!p.s.empty()) std::copy_n(&earlier.points[i].s[2 * earlier_at[j]], 2 * pdim(P.d[j]), &p.s[2 * P.offS[j]]);
+      }
+      out.points.push_back(std::move(p));
+    }
+    std::vector<path_file::Point> mine;
+    stage(0).kept_points(mine);
+    for (path_file::Point& p : mine) p.mu = to_double(Mp(p.mu) * beta);
+    if (from >= 0) mine.erase(mine.begin(), std::find_if(mine.begin(), mine.end(), [&](const path_file::Point& p) { return p.mu * KEEP_RATIO <= out.points.back().mu; }));
+    // (y takes about n^2 / 2 products at --prec bits: an iterate to a thread)
+#pragma omp parallel for schedule(dynamic, 1)
+    for (size_t i = 0; i < mine.size(); ++i) {
+      path_file::Point& p = mine[i];
+      p.y = cone::expand(P, pmp::to_file(P, p.y));
+      for (long j = 0; j < P.nblk; ++j)
+        for (int r = 0; r < P.d[j]; ++r)
+          for (int c = 0; c <= r; ++c) {
+            const Mp scales = Mp(P.dscale[j][r]) * P.dscale[j][c];
+            auto put = [](double* to, const Mp& v) {
+              to[0] = to_double(v);
+              to[1] = to_double(v - Mp(to[0]));
+            };
+            double* const x = &p.x[2 * (P.offS[j] + pk(r, c))];
+            put(x, (Mp(x[0]) + Mp(x[1])) * beta * scales);
+            if (p.s.empty()) continue;
+            double* const z = &p.s[2 * (P.offS[j] + pk(r, c))];
+            put(z, (Mp(z[0]) + Mp(z[1])) / scales);
+          }
+    }
+    for (path_file::Point& p : mine) {   // (an objective or rows so small that a number of the iterate is none as a double: not kept)
+      bool whole = p.mu > 0 && std::isfinite(p.mu);
+      for (size_t a = 0; a < p.x.size() && whole; ++a) whole = std::isfinite(p.x[a]);
+      for (size_t a = 0; a < p.s.size() && whole; ++a) whole = std::isfinite(p.s[a]);
+      if (whole) out.points.push_back(std::move(p));
+    }
+    return out;
+  };
+  auto save_path = [&](const path_file::Path& out, const std::string& whose) {
+    const std::string path = A.save_start + "/path_points.bin";
+    if (out.points.empty())
+      printf("  --save-start: no iterate of the path is written (it did not go through the first entry of --work, or no iterate there was near the central path,\n"
+             "    or its numbers are too small or too large for doubles)\n");
+    else if (path_file::write(path, out, (int)(A.prec * 0.30103)))
+      printf("  --save-start: wrote %s (%zu iterates of the path of %s)\n", path.c_str(), out.points.size(), whose.c_str());
+    else
+      printf("  --save-start: %s could not be written\n", path.c_str());
+  };
   // The anchor of the run: the deepest strictly feasible point that any entry has reported, on any path and for any
   // objective; every path starts with it (without one, a generic start after a stalled centred path ends outside the cone).
   std::vector<Mp> run_anchor;
@@ -3717,6 +4284,49 @@ static int attempt(int argc, char** argv) {
   };
   const double T3 = omp_get_wtime();
 
+  auto print_no_solution = [&](const NoSolution& N, const StateHi& stx, const std::string& tag, int iters) {
+    printf("result: NO SOLUTION: no y satisfies the constraints of the file, proved at %ld bits (see below)\n", A.prec);
+    printf("  multipliers x inside the cone are exhibited, %s %s after %d path iterations, that no solution allows (%.2f s):\n"
+           "    |e| <= %s for e = A^T x, and x.(c + A y0) <= %s at y0, the y of that iterate;\n", N.x.empty() ? "those of" : "made from those of", tag.c_str(), iters,
+           N.seconds, mp_str_up(N.e_all, 3).c_str(), mp_str_up(N.xs, 3).c_str());
+    if (N.weighted)
+      printf("    eta = |e| / mu <= %s (limit %.1f), mu = %s: a lower bound on the smallest singular value of the constraint rows\n"
+             "    with every block at its own weight w_j, a lower bound on the smallest eigenvalue of its multiplier.\n"
+             "    What is proved.  If a y satisfied every constraint, S = c + A y would be inside the cone, and with |S| the root of the\n"
+             "    sum of w_j^2 |S_j|^2\n"
+             "        |S| <= x.S = x.(c + A y0) + e.(y - y0) <= x.(c + A y0) + eta (|S| + |c + A y0|).\n"
+             "    With eta below 1 this asks that x.(c + A y0) + eta |c + A y0| is not negative; it is at most %s.\n",
+             mp_str_up(N.eta, 3).c_str(), CERT_ETA_MAX, mp_str_down(N.mu, 3).c_str(), mp_str_up(N.left, 3).c_str());
+    else
+      printf("    eta = |e| / (sigma lam) <= %s (limit %.1f), lam = %s a lower bound on the smallest eigenvalue of every multiplier, sigma = %s one on\n"
+             "    the smallest singular value of the constraint rows (%s).\n"
+             "    What is proved.  If a y satisfied every constraint, S = c + A y would be inside the cone, and\n"
+             "        lam |S| <= x.S = x.(c + A y0) + e.(y - y0) <= x.(c + A y0) + |e| (|S| + |c + A y0|) / sigma.\n"
+             "    With eta below 1 this asks that x.(c + A y0) + |e| |c + A y0| / sigma is not negative; it is at most %s.\n",
+             mp_str_up(N.eta, 3).c_str(), CERT_ETA_MAX, mp_str_down(N.lam, 3).c_str(), mp_str_down(N.sigma, 3).c_str(),
+             N.frame0 ? "from the orthonormal rows of the change of variables" : "from a factorisation of the rows as the solver holds them", mp_str_up(N.left, 3).c_str());
+    printf("    The numbers carry the allowances of a certificate: the rounding of their evaluation, and what the rows that the solver\n"
+           "    holds can differ from the rows of the file (docs/CERTIFICATE.md).  No size of y is assumed.\n");
+    // which constraints: the largest multipliers, by their trace with every block at unit size
+    std::vector<std::pair<double, long>> size(P.nblk);
+    Mp all(0);
+    std::vector<Mp> trace(P.nblk, Mp(0));
+    for (long j = 0; j < P.nblk; ++j) {
+      for (int i = 0; i < P.d[j]; ++i) trace[j] += stx.x[P.offS[j] + pk(i, i)];
+      all += trace[j];
+    }
+    for (long j = 0; j < P.nblk; ++j) size[j] = {to_double(trace[j] / all), j};
+    const size_t most = std::min<size_t>(size.size(), 6);
+    std::partial_sort(size.begin(), size.begin() + most, size.end(), [](const std::pair<double, long>& a, const std::pair<double, long>& b) { return a.first > b.first || (a.first == b.first && a.second < b.second); });
+    std::string who;
+    double shown = 0;
+    for (size_t i = 0; i < most && (i == 0 || size[i].first >= 1e-3); ++i) {
+      who += (who.empty() ? "" : ", ") + place(size[i].second) + text_of(" (%.1f %%)", 100 * size[i].first);
+      shown += size[i].first;
+    }
+    printf("    The largest multipliers are those of %s%s.\n", who.c_str(), shown > 0.999 ? "" : ", ...");
+  };
+
   // ---- THE LARGER STARTS ----------------------------------------------------------------------------------------------
   // Where the first path of an objective from the generic start ends unsolved after the watch (IpmOptions::watch) recorded
   // its sign, the generic start is made again with the starting slack times LARGER_SLACK, then once more as at first, not
@@ -3756,6 +4366,11 @@ static int attempt(int argc, char** argv) {
   // ---- objectives -----------------------------------------------------------------
   const int n = P.n;
   int n_fail = 0;
+  size_t lead = objs.size();   // the number of the first objective that depends on y (none yet)
+  path_file::Path start_path;              // --save-start: what is written at the end of the run
+  std::vector<Mp> start_point;             // the point of its centred_y.txt
+  std::string start_point_is;
+  bool lead_certified = false;
   int n_certified = 0;   // objectives whose result is certified: with all of them, the last line of the run is its verdict
   if (!A.out.empty()) mkdir(A.out.c_str(), 0755);
   for (size_t oi = 0; oi < objs.size(); ++oi) {
@@ -3770,8 +4385,12 @@ static int attempt(int argc, char** argv) {
     Mp beta(0);
     for (int k = 0; k < n; ++k) beta += bt[k] * bt[k];
     beta = sqrt(beta);
-    if (mpfr_zero_p(beta.v)) beta = Mp(1);
+    const bool constant = mpfr_zero_p(beta.v);
+    if (constant) beta = Mp(1);
     for (int k = 0; k < n; ++k) bsc[k] = bt[k] / beta;
+    // --save-start and --hot-start are about one objective: the first that depends on y.
+    const bool leads = !constant && lead == objs.size();
+    if (leads) lead = oi;
     if (objs.size() > 1 || !ob.label.empty()) printf("\n=== objective %zu/%zu  %s\n", oi + 1, objs.size(), ob.label.c_str());
 
     StateHi st;
@@ -3904,11 +4523,6 @@ static int attempt(int argc, char** argv) {
     IpmResult res_centred;
     Certificate cert_centred;
     StageBase* st_stage_centred = nullptr;
-    if (A.center && !warm.y.empty()) { st.y = warm.y; st.s = warm.s; }
-    if (A.center && flat.found) {
-      printf("  the feasible set has no interior, as the centring of an earlier objective found (the lines are named there): the generic start is used\n");
-      mode = 2; generic_tried = true; centring_failed = true; no_centre = true;
-    }
     bool use_cert = metric_rule || no_centre;   // the rule of the path that is being followed
     size_t si_start = 0;        // the entry of --work at which the path goes on (the first, but for an entry that the driver has added)
     int extensions_left = 2;    // entries that the driver may still add to the default ladder for this objective (see where a path ends)
@@ -3934,7 +4548,7 @@ static int attempt(int argc, char** argv) {
     auto slack_text = [](double v) { char t[32]; snprintf(t, sizeof t, "%g", v); return std::string(t); };
     auto iterations_text = [](long n) { return std::to_string(n) + (n == 1 ? " iteration" : " iterations"); };
     auto ordinal = [](int k) { return std::to_string(k) + (k % 100 >= 11 && k % 100 <= 13 ? "th" : k % 10 == 1 ? "st" : k % 10 == 2 ? "nd" : k % 10 == 3 ? "rd" : "th"); };
-    auto keep_start = [&]() {
+    auto keep_start = [&](StartKept& kept) {
       kept.taken = true;
       kept.st = st; kept.st_offer = st_offer; kept.st_centred = st_centred; kept.ref = ref; kept.res = res; kept.res_offer = res_offer;
       kept.mode = mode; kept.total_iters = total_iters; kept.n_refused = n_refused; kept.unsure_budget = unsure_budget; kept.gap_budget = gap_budget;
@@ -3954,7 +4568,8 @@ static int attempt(int argc, char** argv) {
       if (P.frame.weak) kept.frame = P.frame;
       kept.logged = A.sdpb.iterations.size();
     };
-    auto back_to_start = [&]() {
+    auto back_to_start = [&](const StartKept& kept) {
+      if (!kept.taken) return;   // (nothing was kept: there is nothing to go back to)
       st = kept.st; st_offer = kept.st_offer; st_centred = kept.st_centred; ref = kept.ref; res = kept.res; res_offer = kept.res_offer;
       mode = kept.mode; total_iters = kept.total_iters; n_refused = kept.n_refused; unsure_budget = kept.unsure_budget; gap_budget = kept.gap_budget;
       extensions_left = kept.extensions_left; extensions_refused = kept.extensions_refused;
@@ -3988,7 +4603,7 @@ static int attempt(int argc, char** argv) {
       ++starts_done;
       iters_done += iters;
       slacks_done += (slacks_done.empty() ? "" : ", ") + slack_text(larger ? LARGER_SLACK[larger - 1] * own_slack : own_slack);
-      back_to_start();
+      back_to_start(kept);
       printf("  NOTE: %s\n", reason.c_str());
       if (larger < 3) {
         ++larger;
@@ -4013,22 +4628,215 @@ static int attempt(int argc, char** argv) {
                slacks_done.c_str(), slack_text(own_slack).c_str());
       }
     };
+    // ---- the attempts on this objective ----------------------------------------------------------------------------
+    // RESUME (--hot-start: the path goes on from an iterate of the earlier run), RECENTRE (--hot-start with a folder of the test
+    // versions before 1.0: the centring from the point given, and the path after it), CENTRED (several objectives: the centring,
+    // which serves them all, and the path after it) and DIRECT (the path at once, from a generic start), those of them that the
+    // run has, then FULL.  Each begins with what was held where the one before it
+    // began (before), and the first whose result the verdict calls solved gives the report.  FULL is the run of --direct off
+    // without a folder of an earlier run, step for step that of 0.3.0, and its result is reported whatever it is.  The paths
+    // before FULL take corrections and hold mu (IpmOptions::corrections, hold_mu, own_steps, quick_steps); those of FULL do not: the
+    // watch and the larger starts, which follow them where they fail, were made for the signs that such a path shows.
+    enum Attempt { NONE, RESUME, RECENTRE, CENTRED, DIRECT, FULL };
+    // What an earlier objective has found of a feasible set without interior; what an attempt of this one finds goes with the attempt, so
+    // that the run behind it asks again, as with --direct off.
+    const bool flat_before = flat.found;
+    const size_t asked_before = flat.asked.size();
+    Attempt attempt = NONE;
+    StartKept before;
+    const StateHi warm_before = warm;
+    int none_tries = 0;             // proofs tried that there is no solution (IpmOptions::none_below)
+    bool centred_here = false;      // warm is the centred point of this objective
+    // RESUME.  The start: the last iterate of the earlier path at which the blocks that are new to this file are inside the cone,
+    // or outside it with slacks that still change (START_MOVES).  The blocks that both files have begin with the slack and the
+    // multiplier they had there, the others with a slack inside the cone, near c + A y, and mu s^-1 (Ipm::start_from).  Ipm::run judges the start by rho of
+    // the multipliers given (IpmOptions::start_rho_max) and by its first steps, and refuses it with status 3; then an earlier
+    // iterate is tried.  The path from it has about the iterations that the earlier path had left (resume_limit); it is left
+    // where it needs more, or goes on to an entry of --work that the earlier path did not need.
+    std::vector<long> path_steps;   // iterations of the path that is being followed, per entry of --work (--save-start)
+    bool resuming = false;          // the path that is being followed goes on from an iterate of the earlier run
+    bool start_unjudged = false;    // and the entry has not taken that iterate for a start yet
+    long resumed_at = -1;           // which iterate
+    int resume_tries = 0;
+    std::vector<std::vector<Mp>> earlier_y(leads ? earlier.points.size() : 0);   // the iterates in the solver's variables, once they are needed
+    auto resume_from = [&](double least_mu) {   // the last iterate with x.s / D (for the objective of the file) at least least_mu
+      const Mp unit = Mp(1) / beta;
+      for (long i = (resumed_at < 0 ? (long)earlier.points.size() : resumed_at) - 1; i >= 0; --i) {
+        const path_file::Point& p = earlier.points[i];
+        if (!(p.mu >= least_mu)) continue;
+        if (earlier_y[std::max(0L, i - 1)].empty()) {   // (about n^2 / 2 products at --prec bits: an iterate to a thread, this one and those before it)
+#pragma omp parallel for schedule(dynamic, 1)
+          for (long k = i; k > std::max(-1L, i - std::max(2, nthreads)); --k)
+            if (earlier_y[k].empty()) earlier_y[k] = to_solver_y(earlier.points[k].y);
+        }
+        std::vector<char> given = earlier_has;
+        for (long j = 0; j < P.nblk; ++j) {
+          if (!given[j]) continue;
+          const double* const x = &p.x[2 * earlier_at[j]];
+          bool some = false;   // (an iterate that was handed on has zeros for a block that came after it)
+          for (int a = 0; a < 2 * pdim(P.d[j]) && !some; ++a) some = x[a] != 0;
+          given[j] = some;
+        }
+        std::vector<long> fresh;
+        for (long j = 0; j < P.nblk; ++j) if (!given[j]) fresh.push_back(j);
+        std::vector<double> here, there;
+        stage(0).slacks_of(earlier_y[i], fresh, here);
+        if (i > 0) stage(0).slacks_of(earlier_y[i - 1], fresh, there);
+        long outside = 0, moving = 0;
+        for (size_t k = 0; k < fresh.size(); ++k) {
+          if (here[k] > 0) continue;
+          ++outside;
+          if (i == 0 || there[k] > 0 || std::fabs(here[k] - there[k]) >= START_MOVES * std::fabs(there[k])) ++moving;
+        }
+        if (2 * moving < outside) continue;
+        StateHi begin;
+        begin.y = earlier_y[i];
+        begin.x.resize(P.ptot);
+        if (!p.s.empty()) begin.s.resize(P.ptot);
+        for (long j = 0; j < P.nblk; ++j) {
+          if (!given[j]) continue;
+          const double* const x = &p.x[2 * earlier_at[j]];
+          const double* const z = p.s.empty() ? nullptr : &p.s[2 * earlier_at[j]];
+          for (int r = 0; r < P.d[j]; ++r)
+            for (int c = 0; c <= r; ++c) {
+              const Mp scales = Mp(P.dscale[j][r]) * P.dscale[j][c];
+              begin.x[P.offS[j] + pk(r, c)] = (Mp(x[2 * pk(r, c)]) + Mp(x[2 * pk(r, c) + 1])) * unit / scales;
+              if (z) begin.s[P.offS[j] + pk(r, c)] = (Mp(z[2 * pk(r, c)]) + Mp(z[2 * pk(r, c) + 1])) * scales;
+            }
+        }
+        if (stage(0).start_from(bsc, given, p.mu / to_double(beta), begin) > 0) continue;
+        begin.anchor = st.anchor;
+        st = std::move(begin);
+        ref = st.y;
+        resumed_at = i;
+        path_steps.assign(1, p.step);
+        stage(0).path_begins(p.step);
+        mode = 1;
+        no_centre = true;       // (no centred point of this objective: the rule of the certificate)
+        start_unjudged = true;
+        ++resume_tries;
+        printf("  --hot-start: the path is taken up at iterate %ld of %zu, after %ld of the %ld iterations of the earlier run in %s (x.s/D = %.3e);\n"
+               "    of the blocks that are new to this file %ld are outside the cone there\n", i + 1, earlier.points.size(), p.step, earlier.steps[0],
+               earlier.work[0].c_str(), p.mu, outside);
+        return true;
+      }
+      return false;
+    };
+    // the iterations that the path may take in this entry: those that the earlier path had left there and a quarter more, fifteen
+    // more, and two for each factor of ten by which the gap asked is smaller than it was
+    auto resume_limit = [&](size_t si) {
+      bool same = true;   // (an earlier run in another arithmetic: all the iterations that it had left, wherever they were)
+      long all = 0;
+      for (size_t i = 0; i < earlier.steps.size(); ++i) { all += earlier.steps[i]; same = same && (i > si || earlier.work[i] == ladder[i]); }
+      const long left = std::max(1L, (same ? earlier.steps[si] : all) - (si == 0 || !same ? earlier.points[resumed_at].step : 0));
+      const double finer = std::log10(earlier.gap / A.gap);
+      return left + left / 4 + 15 + (finer > 0 ? (long)std::ceil(2 * finer) : 0L);
+    };
+    // The next attempt begins; after one that is left, with everything put back.
+    auto next_attempt = [&]() {
+      const Attempt last = attempt;
+      if (last == NONE && leads && !earlier.points.empty()) {
+        attempt = RESUME;
+        resuming = resume_from(0.0);
+      } else if (last < RECENTRE && leads && hot_pending) {
+        attempt = RECENTRE;
+        st.y = hot.y;
+      } else if (last < CENTRED && centre_once && !constant) {   // (without an objective there is no central path to go to)
+        attempt = CENTRED;
+        if (!warm.y.empty()) { st.y = warm.y; st.s = warm.s; }
+      } else if (last < DIRECT && direct_on) {
+        attempt = DIRECT;
+        mode = 2; generic_tried = true; no_centre = true;
+      } else {
+        attempt = FULL;
+        // (Groups that the change of variables did not have are not those of the run of --direct off: the entries without them.)
+        if (P.ortho.groups <= 1)
+          for (size_t i = 0; i < stages.size(); ++i) {
+            if (!stages[i] || !stages[i]->by_groups()) continue;
+            const IpmHistory h = stages[i]->history();
+            pmp::by_groups = false;
+            stages[i].reset();
+            stage(i).set_history(h);
+          }
+        if (A.center && !warm.y.empty()) { st.y = warm.y; st.s = warm.s; }
+        if (A.center && flat.found) {
+          printf("  the feasible set has no interior, as the centring of an earlier objective found (the lines are named there): the generic start is used\n");
+          mode = 2; generic_tried = true; centring_failed = true; no_centre = true;
+        }
+      }
+      few_digits = attempt != FULL;
+    };
+    auto leave_attempt = [&](const std::string& why) {
+      const long iters = (long)(total_iters - before.total_iters);
+      none_tries = 0;   // (the attempt behind this one makes its tries of the proof as it would without this one)
+      const std::string after = iters ? " (" + iterations_text(iters) + ")" : "";
+      if (!flat_before) { flat.found = false; flat.asked.resize(asked_before); }
+      const char* const goes_on = A.center && !flat.found ? "the run goes on as with --direct off, with the centring first" : "the run goes on as with --direct off";
+      back_to_start(before);
+      warm = warm_before;
+      centred_here = false;
+      if (attempt == CENTRED) {
+        centre_once = false;
+        printf("  NOTE: the first attempt on this objective, a path from a centred point with corrections, gives no result that the run can\n"
+               "    report as solved: %s%s.\n    Nothing of it is used: %s.\n", why.c_str(), after.c_str(), direct_on ? "the direct start follows" : goes_on);
+      } else if (attempt != DIRECT) {
+        resuming = false;
+        start_unjudged = false;
+        resumed_at = -1;
+        earlier = path_file::Path();   // (not used again)
+        hot_pending = false;
+        printf("  --hot-start: %s%s: the run goes on from scratch\n", why.c_str(), after.c_str());
+      } else {
+        direct_on = centre_once = false;   // (CENTRED comes before DIRECT, but for an objective that is constant)
+        printf("  NOTE: the direct start gives no result that the run can report as solved: %s%s.\n"
+               "    Nothing of its path is used: %s.\n", why.c_str(), after.c_str(), goes_on);
+      }
+      next_attempt();
+    };
+    if ((leads && (!earlier.points.empty() || hot_pending)) || direct_on || centre_once) {   // (an attempt before FULL may be made)
+      stage(0);
+      keep_start(before);
+    }
+    next_attempt();
+    if (attempt == RESUME && !resuming) leave_attempt("no iterate of the earlier run is a start for this file");
     // (a larger start whose result the verdict does not call solved comes back to this label)
   the_paths:
     for (;;) {
       // The estimate of --gap-rule distance (twice the way travelled) exists only on a path from a centred point: a path
       // from the generic start is under the rule of the certificate whatever the option says.
       use_cert = metric_rule || no_centre;
+      std::string leave_why;   // the attempt is left, and why
       for (size_t si = si_start; si < ladder.size();) {
+        if (resuming && si >= earlier.steps.size()) {
+          leave_why = "the path from that iterate does not arrive in the entries of --work that the earlier run needed";
+          break;
+        }
         // the generic start of this objective begins here for the first time: what the driver holds is kept
-        if (watching && mode == 2 && !kept.taken) keep_start();
+        if (watching && attempt == FULL && mode == 2 && !kept.taken) keep_start(kept);
         StageBase& sg = stage(si);
         const std::string tag = "[" + sg.name + "]";
         IpmOptions opt = options(sg, tag);
+        if (attempt == RECENTRE && mode == 0) {   // --hot-start: blocks of the given point outside the cone or on its boundary (smallest eigenvalue
+          // below 1e-30 of the floor of a cold start) are raised to that floor; the others are left as they are.  (Raising also the
+          // blocks inside but near their edge, below 1e-3 of the floor, made a centring of a large problem three times longer.)
+          opt.hot_floor = 1e-30 * opt.init_s;
+          if (getenv("SCONE_HOT_FLOOR")) opt.hot_floor = atof(getenv("SCONE_HOT_FLOOR"));   // (developer setting)
+        }
         // The starting slack of a larger start; the watch on every path from the generic start but the last: on the first it
         // only records (members that only the watch of Ipm::run reads), on a larger start it ends the entry.
         if (larger) opt.init_s = LARGER_SLACK[larger - 1] * own_slack;
-        if (watching && no_centre && !own_last) { opt.watch = WATCH_ITERATIONS; opt.watch_records = larger == 0; }
+        if (watching && attempt == FULL && no_centre && !own_last) { opt.watch = WATCH_ITERATIONS; opt.watch_records = larger == 0; }
+        if (attempt != FULL && metric_rule) {
+          opt.corrections = CORRECTIONS;
+          if (getenv("SCONE_CORRECTIONS")) opt.corrections = atoi(getenv("SCONE_CORRECTIONS"));   // (developer setting)
+          opt.hold_mu = true;
+          opt.own_steps = true;
+          opt.quick_steps = true;
+          opt.tiled_factor = true;
+          opt.double_factor = A.schur == "auto";
+          if (none_tries < NONE_TRIES) { opt.none_below = 0.2; opt.none_far = 1e-8; opt.none_wait = none_tries ? 1 << none_tries : 0; }
+        }
+        if (P.ortho.groups > 1) opt.tiled_factor = true;
         opt.obj_scale = to_double(beta);
         opt.obj_const = to_double(ob.cst);
         opt.gap_metric = use_cert;
@@ -4040,7 +4848,83 @@ static int attempt(int argc, char** argv) {
         int itc = 0;
         const double ts = omp_get_wtime();
         const bool more = si + 1 < ladder.size();
+        const bool taken_up = start_unjudged;   // --hot-start: this is the first entry of the path from the earlier run's iterate
+        if (mode != 1) {   // a path begins here
+          path_steps.assign(si + 1, 0);
+          if (stages[0]) stages[0]->path_begins(0);
+        }
+        if (path_steps.size() <= si) path_steps.resize(si + 1, 0);
+        if (leads && si == 0 && !A.save_start.empty()) opt.keep_ratio = KEEP_RATIO;
+        if (resuming) opt.maxit = (int)std::min<long>(opt.maxit, std::max(1L, resume_limit(si) - path_steps[si] + (si == 0 ? earlier.points[resumed_at].step : 0)));
+        if (taken_up) { opt.start_rho_max = START_RHO; opt.start_mu = earlier.points[resumed_at].mu / to_double(beta); }
         res = sg.solve(bsc, st, mode, opt, mu1, itc, &warm, ref);
+        if (res.status == 3) {
+          // The iterate to try next: two iterates of a path that are a factor f apart in x.s differ by about the square root of f
+          // in rho; after steps that hardly moved, one with x.s a hundred times larger.
+          const double mu = earlier.points[resumed_at].mu, far = res.start_rho / START_RHO;
+          double back = 100;
+          if (res.start_stuck) {
+            printf("  --hot-start: it is no start here: after %d iterations the steps hardly move\n", res.iters);
+            total_iters += res.iters;
+          } else {
+            printf("  --hot-start: it is no start here: its multipliers have rho = %.1e, where a start has at most %g, and x.s/D = %.3e\n", res.start_rho, START_RHO,
+                   res.mu * to_double(beta));
+            back = std::min(1e8, std::max(4.0, far * far));
+          }
+          if (resume_tries < 5 && resume_from(mu * back)) continue;
+          leave_why = "no iterate of the earlier run is taken for a start";
+          break;
+        }
+        start_unjudged = false;
+        path_steps[si] += res.iters;
+        if (res.status == 4) {
+          // The multipliers of this iterate may show that no y satisfies the constraints: the proof, at --prec bits.  Where it
+          // fails the path goes on, and the next try waits for 2, 4, 8, ... iterations.
+          const NoSolution N = no_solution(st, &sg);
+          total_iters += res.iters;
+          if (N.proved) {
+            if (!N.x.empty()) st.x = N.x;   // (the multipliers of the proof: for the report and the folders)
+            print_no_solution(N, st, tag, total_iters);
+            // (the folders as after a run that did not converge: the point of this iterate, and in out.txt why there is no other)
+            const std::vector<Mp> yfile = cone::expand(P, pmp::to_file(P, st.y));
+            Mp by = ob.cst, no_bound;
+            for (int k = 0; k < n; ++k) by += bt[k] * st.y[k];
+            mpfr_set_inf(no_bound.v, 1);
+            const sdpb_out::Outcome outcome{sdpb_out::reason::no_solution, false};
+            second::first.folder = true;   // for at_exit: nothing follows this end
+            // (c_minus_By from the file, and, also without a folder, the sample scalings: with one that is not positive SDPB imposes
+            // another constraint than the block of the file, of which nothing is proved)
+            if (A.cone.empty()) pmp::verify(A.pmp, yfile, P.inorm, nullptr, &P.boundary, A.sdpb.keep(P));
+            for (Mp& v : A.sdpb.at.objective) v = Mp(0);   // (the proof is about A^T x: the objective has no part in it)
+            if (const int status = A.sdpb.write(A.pmp, A.prec, outcome, no_bound, by, no_bound, Mp(res.perr), res.derr, yfile, P, st.x, beta)) {
+              if (!A.out.empty())
+                fprintf(stderr, "Nothing is written into the directory of --out%s: its out.txt says how a run ended, and this run ends with exit status %d.\n",
+                        A.sdpb.active ? " either" : "", status);
+              return status;
+            }
+            if (!A.out.empty() && !write_out(oi, ob.label, outcome, no_bound, by, no_bound, Mp(res.perr), res.derr, omp_get_wtime() - To, yfile)) {
+              A.sdpb.withdraw();
+              return 5;
+            }
+            if (A.sdpb.active)
+              printf("  wrote %s: the output folder in SDPB's layout (out.txt, iterations.json, c_minus_By/c_minus_By.json%s%s)\n", A.sdpb.folder.c_str(),
+                     A.sdpb.list.empty() ? "" : " and the files of --writeSolution ", A.sdpb.list.c_str());
+            if (!A.save_start.empty()) printf("  --save-start: nothing is written, since there is no solution: %s stays as it is\n", A.save_start.c_str());
+            printf("\ntime: read %.1f + precondition %.1f + solve %.1f = %.1f s\n", T1 - T0, T2 - T1, omp_get_wtime() - T3, omp_get_wtime() - T0);
+            fflush(stdout);
+            fprintf(stderr, "%s: no y satisfies the constraints (proved with multipliers; the report has the numbers)\n", (A.cone.empty() ? A.pmp : A.cone).c_str());
+            stages.clear();
+            if (flat.file) flat.file->close_();
+            return 3;
+          }
+          ++none_tries;
+          printf("%s after %d iterations the multipliers looked as where there is no solution; that is not proved there (eta = %s): the path goes on\n",
+                 tag.c_str(), res.iters, mp_str(N.eta, 3).c_str());
+          mode = 1;
+          st_stage = &sg;
+          have_cert = false;
+          continue;
+        }
         // What the watch recorded on the first path, taken the first time there is something; nothing else is written here.
         if (opt.watch_records) {
           if (runs_on_first.size() <= si) runs_on_first.resize(si + 1, 0);
@@ -4070,6 +4954,12 @@ static int attempt(int argc, char** argv) {
             if (flat.file) flat.file->close_();
             return 3;
           }
+          if (attempt == RECENTRE || attempt == CENTRED) {
+            printf("%s the centring%s failed (%.2f s)\n", tag.c_str(), attempt == CENTRED ? "" : " from the point of --hot-start", took);
+            qr_report(tag, res, "in that centring: ");
+            leave_why = attempt == CENTRED ? "its centring did not arrive" : "no centring from that point";
+            break;
+          }
           const bool whatever_the_precision = itc == CENTRE_NO_INTERIOR || itc == CENTRE_LIMIT || itc == CENTRE_NO_OBJECTIVE;
           if (itc == CENTRE_NO_INTERIOR)
             printf("%s the centring was stopped (%.2f s): the feasible set has no interior, and an interior-point iteration needs one.\n"
@@ -4095,7 +4985,7 @@ static int attempt(int argc, char** argv) {
           continue;
         }
         if (st.x.empty()) {   // (generic start: the Schur complement of the rows could not be factorised in this arithmetic)
-          printf("%s generic start: no starting point could be computed at this precision%s\n", tag.c_str(),
+          printf("%s %s start: no starting point could be computed at this precision%s\n", tag.c_str(), attempt == DIRECT ? "direct" : "generic",
                  more ? "; trying the next entry of --work" : "");
           qr_report(tag, res, "in that attempt: ");
           if (!more) break;
@@ -4105,10 +4995,15 @@ static int attempt(int argc, char** argv) {
         if (mode == 0) {
           printf("%s centred on the path at mu = %.3e in %d Newton iterations\n", tag.c_str(), mu1, itc);
           have_centre = true;
+          centred_here = true;
+          if (attempt == RECENTRE)
+            printf("%s   (from the point of --hot-start: %ld of %ld blocks outside the cone or on its boundary there; %ld below %.3g, raised to %.3g)\n", tag.c_str(),
+                   sg.hot_outside(), P.nblk, sg.hot_raised(), opt.hot_floor, std::max(opt.hot_floor, opt.init_s));
         }
         // ("target reached" is the entry's own word: under the rule of the certificate it only offers the point)
         printf("%s %s: %s after %d iterations; stage time %.2f s (path: scaling %.2f, Schur %.2f, Cholesky %.2f, rest %.2f)\n", tag.c_str(),
-               mode == 0 ? "path following" : mode == 1 ? "continued" : centring_failed ? "generic start (the centring failed)" : "generic start",
+               mode == 0 ? "path following" : taken_up ? "hot start" : mode == 1 ? "continued" : attempt == DIRECT ? "direct start"
+               : centring_failed ? "generic start (the centring failed)" : "generic start",
                res.status == 0 ? "target reached" : res.status == 1 ? "iteration limit" : "no further progress at this precision",
                res.iters, omp_get_wtime() - ts, res.t_scal, res.t_schur, res.t_chol, res.t_rest);
         if (res.kept >= 0)
@@ -4127,12 +5022,19 @@ static int attempt(int argc, char** argv) {
         if (getenv("SCONE_DEBUG") && res.n_prod > 0)
           fprintf(stderr, "%s [debug] Schur complement, centring included: %ld products of %ld x %d, %.3f s in the product itself (%.2f ms each), %.3f s in scaling the rows before it\n",
                   tag.c_str(), res.n_prod, P.m, P.n, res.t_prod, 1e3 * res.t_prod / (double)res.n_prod, res.t_rows);
-        if (res.lin_iters > 0) printf("%s   inner conjugate-gradient iterations: %ld\n", tag.c_str(), res.lin_iters);
+        if (res.n_doubles > 0)
+          printf("%s   %d factorisation%s in machine numbers, with %ld round%s of conjugate gradients in double-double to make their solves exact enough\n", tag.c_str(),
+                 res.n_doubles, res.n_doubles == 1 ? "" : "s", res.lin_iters, res.lin_iters == 1 ? "" : "s");
+        else if (res.lin_iters > 0) printf("%s   inner conjugate-gradient iterations: %ld\n", tag.c_str(), res.lin_iters);
         if (res.used_qr) printf("%s   the last iterations factorised through QR (Schur complement too ill-conditioned for Cholesky)\n", tag.c_str());
         qr_report(tag, res, "");
         mode = 1;
         st_stage = &sg;
         have_cert = false;
+        if (resuming && res.status == 1) {
+          leave_why = "the path from that iterate has not arrived in the iterations that it may take in this entry, about those that the earlier run had left";
+          break;
+        }
         if (res.status == 0 && use_cert) {
           // The entry offers its point: the certificate decides, at --prec bits, never the word of an entry.  Where it refuses,
           // the run goes on at the next entry of --work, from this point.
@@ -4206,6 +5108,10 @@ static int attempt(int argc, char** argv) {
         }
         ++si;
       }
+      if (!leave_why.empty()) {
+        leave_attempt(leave_why);
+        continue;
+      }
       if (entry_left) {
         entry_left = false;
         const long iters = (long)(total_iters - kept.total_iters) + res.iters;   // (those of the entries of this path before the last, and of the last)
@@ -4248,7 +5154,7 @@ static int attempt(int argc, char** argv) {
         if (room_now < Mp(1)) room_now = Mp(1);
         room_now *= gap_tol;
         const bool allowance_misses = near_end && cert.bound_allow > room_now * Mp(0.25);
-        if (near_end && res.status == 2 && !allowance_misses && !A.work_given && extensions_left > 0) {
+        if (near_end && res.status == 2 && !allowance_misses && !A.work_given && extensions_left > 0 && !(resuming && ladder.size() >= earlier.steps.size())) {
           const long shrink = mpfr_regular_p(cert.slack_term.v) && mpfr_regular_p(room_now.v)
                                   ? std::max(1L, (long)mpfr_get_exp(cert.slack_term.v) - (long)mpfr_get_exp(room_now.v) + 4) : 16;
           long bits = 64 * ((rungs.back().bits + shrink + shrink / 2 + 16 + 63) / 64);
@@ -4297,6 +5203,12 @@ static int attempt(int argc, char** argv) {
             continue;
           }
         }
+      }
+      if (attempt != FULL) {
+        leave_attempt(attempt == RESUME ? "the path from that iterate has ended without a certificate within the gap asked"
+                      : attempt != DIRECT ? "the path from the centred point has ended without a certificate within the gap asked"
+                                            : "its path has ended without a certificate within the gap asked");
+        continue;
       }
       // A larger start ended without a point that passed: the next start.  (The first path, larger == 0, goes on below to the
       // place in front of the verdict.)
@@ -4402,6 +5314,7 @@ static int attempt(int argc, char** argv) {
     }
     else {
       fm = pmp::verify(A.pmp, yfile, P.inorm, nullptr, &P.boundary, A.sdpb.keep(P));
+      if (!ob.gone.empty()) A.sdpb.at.objective = ob.gone;   // (that of the list, not that of the file: pair_multipliers)
       file_violated = fm.n_violated;
       file_undecided = fm.n_undecided;
     }
@@ -4418,6 +5331,10 @@ static int attempt(int argc, char** argv) {
     const bool gap_ok = gap < gap_tol && (!certificate_rule || cert.ok);
     const bool resid_ok = certificate_rule || rigorous_radius || rmax <= feas_tol;
     const bool converged = certificate_rule ? arrived : (res.status == 0 && res.gap < A.gap && resid_ok);
+    if (attempt != FULL && !(converged && feasible && nxbad == 0 && nxundecided == 0 && gap_ok)) {   // (the negation of `solved`, below)
+      leave_attempt("its path has ended at a point that the checks of the result do not confirm");
+      goto the_paths;
+    }
     // The one place where the first path from the generic start can lead to a larger start, and where a larger start is
     // judged: the condition is the negation of the expression of `solved` below, so a result that it calls solved stays.
     if ((larger || (watch_seen && !own_last)) && !(converged && feasible && nxbad == 0 && nxundecided == 0 && gap_ok)) {
@@ -4870,7 +5787,9 @@ static int attempt(int argc, char** argv) {
     if (outcome.upper) ++second::first.bounded;   // for at_exit: an upper bound that is established is not put at risk by a second attempt
     // The folder of --outDir first: it can still end the run (exit status 1 or 5), and an out.txt, which scripts read, comes
     // after everything that can end the run otherwise.  If a file of --out cannot be written, the folder's out.txt is emptied.
-    // (with a certificate the residual that is written is that of the certifying multipliers, of which pobj is the bound)
+    // (with a certificate the residual that is written is that of the certifying multipliers, of which pobj is the bound; an objective that
+    // is constant where the equalities hold has the multipliers zero, next to those of the pairs of rows: those of its path belong to no objective)
+    if (certified && cert.flat) std::fill(st.x.begin(), st.x.end(), Mp(0));
     if (const int status = A.sdpb.write(A.pmp, A.prec, outcome, pobj, dobj, gap, certificate_rule && cert.ok ? cert.e_all : rnorm, res.derr, yfile, P, st.x, beta)) {
       // (without a folder: a sample scaling that is not positive, which Folder::write tests in every run)
       if (!A.out.empty())
@@ -4887,6 +5806,33 @@ static int attempt(int argc, char** argv) {
     if (A.sdpb.active)
       printf("  wrote %s: the output folder in SDPB's layout (out.txt, iterations.json, c_minus_By/c_minus_By.json%s%s)\n", A.sdpb.folder.c_str(),
              A.sdpb.list.empty() ? "" : " and the files of --writeSolution ", A.sdpb.list.c_str());
+    if (leads && certified && !A.save_start.empty()) {   // --save-start: held until the end of the run
+      lead_certified = true;
+      start_path = path_to_save(beta, path_steps, resuming ? resumed_at : -1);
+      if (centred_here) {
+        start_point = warm.y;
+        start_point_is = oi == 0 ? "the centred point of the first objective" : text_of("the centred point of objective %zu, the first that depends on y", oi + 1);
+      } else {
+        start_point.clear();   // (the first iterate that is inside every constraint at --prec bits, whatever the entry's arithmetic made of it)
+        std::vector<Mp> c;
+        for (size_t i = 0; start_point.empty() && stage(0).next_inside(i, c);)
+          if (depth_at_prec(c) > Mp(0)) start_point = c;
+        start_point_is = attempt == DIRECT || (attempt == FULL && !A.center) ? "a point of the path, inside every constraint: this run needed no centring" : "a point of the path, inside every constraint";
+        if (start_point.empty()) {
+          start_point = st.y;
+          start_point_is = "the solution of this run, which satisfies every constraint";
+        }
+      }
+    }
+  }
+  if (!A.save_start.empty()) {
+    const bool every = n_fail == 0 && n_certified == (int)objs.size();
+    if (lead == objs.size()) printf("  --save-start: nothing is written: the objective does not depend on y\n");
+    else if (!every || !lead_certified) printf("  --save-start: nothing is written, since not every objective is certified: %s stays as it is\n", A.save_start.c_str());
+    else {
+      save_path(start_path, lead == 0 ? "the first objective" : text_of("objective %zu, the first that depends on y", lead + 1));
+      save_start(start_point, "centred_y.txt", start_point_is);
+    }
   }
   const double T4 = omp_get_wtime();
   printf("\ntime: read %.1f + precondition %.1f + %zu objective(s) %.1f = %.1f s\n", T1 - T0, T2 - T1, objs.size(), T4 - T3,
@@ -4908,6 +5854,15 @@ static int attempt(int argc, char** argv) {
 
 // SCONE_ONE_ATTEMPT is read here only; an empty value is no setting.
 int main(int argc, char** argv) {
+#if defined(__APPLE__)
+  // LLVM's OpenMP library notes every process that uses it in the file /tmp/__KMP_REGISTERED_LIB_<process number>, and takes the file away
+  // at the end.  One that is here before this process has called the library is a left-over of a dead process that had the same number.
+  // Where that one was killed at its very start the file can be empty or cut, and the library would end this process at the first call,
+  // with a bus error or with "OMP: Error #15".
+  char left_over[64];
+  snprintf(left_over, sizeof left_over, "/tmp/__KMP_REGISTERED_LIB_%d", (int)getpid());
+  unlink(left_over);
+#endif
   if (const char* value = getenv("SCONE_ONE_ATTEMPT")) one_attempt = *value ? value : nullptr;
   second::start(argv);
   second::first.status = attempt(argc, argv);

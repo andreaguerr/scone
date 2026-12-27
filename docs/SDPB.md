@@ -27,8 +27,9 @@ script around it:
 
 1. Pass `--gap`. It is SDPB's `dualityGapThreshold`; scone's default is 1e-12, SDPB's is
    1e-30.
-2. Let exit status 1 pass. scone ends with 0 only for a certified optimum; SDPB ends
-   with 0 whenever it has written its folder.
+2. Let exit status 1 and 3 pass. scone ends with 0 only for a certified optimum, and with
+   3 where it has proved that there is no solution; SDPB ends with 0 whenever it has
+   written its folder.
 3. Expect the word `inf` in `primalObjective` and `dualityGap` of a run that is not
    certified, and an empty `out.txt` after a run that had no result.
 
@@ -73,7 +74,8 @@ among them the initial matrix scales, `--maxComplementarity` and
 | `--primalErrorThreshold`, `--dualErrorThreshold` | | scone does not stop on residuals: see "Verdicts" below |
 | `--maxIterations` (default 500) | `--maxit` (default 200) | not the same: scone's limit holds for each run of each entry of the precision ladder `--work`, and a run can make several times that many iterations in all |
 | `--initialMatrixScalePrimal`, `--initialMatrixScaleDual`, `--maxComplementarity`, the centring and step parameters | | nothing corresponds |
-| `--checkpointDir`, `--checkpointInterval`, `--noFinalCheckpoint` | | scone neither reads nor writes a checkpoint |
+| `--checkpointDir`, `--checkpointInterval`, `--noFinalCheckpoint` | | scone writes no checkpoint of a run that is stopped |
+| `--initialCheckpointDir` | `--hot-start` | not the same folder: scone goes on from what an earlier run has written with `--save-start`. See "A start from an earlier run" below |
 | `mpirun -n N` | `--threads N` | scone is one process with OpenMP threads, on one node |
 | `--outDir`, `-o` | `--outDir`, `-o` | the same folder: see below |
 | `--writeSolution` | `--writeSolution` | the same lists; the same default, `x,y` |
@@ -106,7 +108,7 @@ thresholds, and reports what it found. scone ends a run as solved only when the 
 is written satisfies every block of the file, evaluated again at `--prec` bits, and an
 upper bound on the optimum is proved at that precision (`docs/CERTIFICATE.md`).
 `terminateReason` is SDPB's string `"found primal-dual optimal solution"` exactly in
-that case. In every other case it is one of seven sentences of scone's own, such as
+that case. In every other case it is one of eight sentences of scone's own, such as
 `"not converged: no certificate, no upper bound is established"`; none of them is one of
 SDPB's strings and none contains SDPB's words for an optimum. A script that tests for
 the first string needs no change. A script that tests for SDPB's other strings
@@ -115,11 +117,11 @@ the first string needs no change. A script that tests for SDPB's other strings
 
 **Exit status.** scone ends with 0 only when the result is certified, with 1 for any
 other end of a solve and for a file that is refused, 2 for a bad command line, 3 for a
-problem that is found infeasible, and 5 for an output that cannot be written. SDPB ends
-with 0 whenever it has written its folder, also without an optimum: with
+problem that is shown to have no solution, and 5 for an output that cannot be written.
+SDPB ends with 0 whenever it has written its folder, also without an optimum: with
 `--maxIterations=3` on example 2 it writes `terminateReason = "maxIterations exceeded";`
 and ends with 0. A script that takes any status other than 0 for a crash must let status
-1 pass and read `out.txt`.
+1 and 3 pass and read `out.txt`.
 
 **A second attempt on a matrix file.** scone builds its one-time change of variables on
 an inner product of the constraint rows. Three things about that inner product are
@@ -131,6 +133,14 @@ and a run with such weights is followed by the same command line without them, b
 NOTE that begins `NOTE: in the run above each row of the constraints entered the inner
 product`. The other two are about bounding blocks, and what follows is about them; it
 holds for the run without weights, or for the first run where no row has a weight.
+
+Each of these runs is a whole run. It makes a *direct start*: its path begins at once, at
+a point that need not satisfy the constraints. Where that gives no result it goes on as
+with `--direct off`, which first looks for a point inside them (`docs/HOW_IT_WORKS.md`,
+section 3); only then is the next run made. There can be four, in this order: with the
+weights of the rows; without them; as under `--metric unitarity`; with no block taken for
+bounding. A run that ends with exit status 0 or 3 is the last one: it has a certificate,
+or a proof that there is no solution.
 
 The reader of a matrix file takes some of its
 blocks for bounding blocks: blocks that bound the unknowns, as unitarity discs do.
@@ -193,8 +203,9 @@ were certified and others were not: what the run under `--metric unitarity` give
 replaces what the first run gave.
 
 Where three things hold, a run under the default therefore ends either with the
-certificate of its first run or exactly as the same command line with `--metric
-unitarity` ends: the rule of the certificate (under `--gap-rule distance` nothing of
+certificate of its first run (or its proof that there is no solution) or exactly as the
+same command line with `--metric unitarity` ends: the rule of the certificate (under
+`--gap-rule distance` nothing of
 this is done); input files that can be read a second time as they were (not a pipe, nor
 the standard input where the system does not open the file behind it anew, as macOS does
 not, nor a file that was replaced or written again during the run: then nothing is said,
@@ -241,10 +252,9 @@ start itself again, one line on the standard error says so, with the words "a se
 attempt on this file, with no block taken for bounding, could not be started".
 
 On that small file a run with the default options thus prints three reports (its rows
-need no weights), the run
-over all rows, the run under `--metric unitarity` and its second attempt, with the two
-NOTEs between them, and ends with exit status 1, as 0.1.0 ends it. A run that ends with
-exit status 0 is never followed by another.
+need no weights), the run over all rows, the run under `--metric unitarity` and its
+second attempt, with the two NOTEs between them, and ends with exit status 1, as 0.1.0
+ends it.
 
 What this means for a script:
 
@@ -261,13 +271,15 @@ What this means for a script:
 - Each report can hold NOTEs about the generic start made again with a larger starting
   slack (`docs/HOW_IT_WORKS.md`, "A solution far from the start"). They belong to the
   report in which they stand: each run looks for a larger start by itself.
-- The run takes the time of all of its runs, and each of them can make its path from the
-  generic start twice, with three larger starts between. A time limit that the first run
-  alone would have met can be reached during a later one; the run is then ended as any
-  run is. Under the default a file with blocks of both kinds that is not certified is
-  solved twice, or three times where `--metric unitarity` makes its own second attempt,
-  and once more where its rows had weights in the first run; and a file that has no
-  solution is never certified.
+- The run takes the time of all of its runs. Each of them makes a direct start, and
+  where that fails the run of `--direct off`, which can make its path from the generic
+  start twice, with three larger starts between. A time limit that the first run alone
+  would have met can be reached during a later one; the run is then ended as any run is.
+  Under the default a file with blocks of both kinds that is not certified is solved
+  twice, or three times where `--metric unitarity` makes its own second attempt, and
+  once more where its rows had weights in the first run. A file that has no solution is
+  never certified: it goes through all of these runs, unless one of them proves that
+  there is none.
 - The process is the same one from the first line to the last: its number, its streams
   and its limits do not change, and a signal sent to it reaches whichever run is at
   work. On Linux every later run runs on the processors of the first, also where the
@@ -301,10 +313,11 @@ one direction only; along the others y follows the boundary that it touches, to 
 square root of the gap at worst. SDPB iterates at its full precision and brings its
 residuals far below the gap, which draws its y closer to the optimum; scone stops when
 the bound is proved. Measured with version 0.1.0 on example 4 against the optimum (SDPB
-at a gap of 1e-30), relative to the largest component of y: SDPB at a gap of 1e-15 is within 4e-14, scone at
-the same gap within 6e-9, scone at 1e-20 within 3e-12 and at 1e-25 within 2e-17. So: if
-a script uses the digits of y, or of the blocks at the solution, lower `--gap` until
-they are there. The same holds for the entries of `c_minus_By`.
+at a gap of 1e-30), relative to the largest component of y: SDPB at a gap of 1e-15 is
+within 4e-14, scone at the same gap within 6e-9, scone at 1e-20 within 3e-12 and at
+1e-25 within 2e-17. With this version and its default options the last three are 5e-8,
+6e-11 and 2e-13. So: if a script uses the digits of y, or of the blocks at the solution,
+lower `--gap` until they are there. The same holds for the entries of `c_minus_By`.
 
 **The digits of y and z.** Where the exact products computed the change of variables,
 the y that scone writes is a binary number of fewer bits than `--prec`, written as it is
@@ -325,9 +338,13 @@ the digits beyond those that the gap fixes are not part of the result in either 
 brought to the blocks of the file. They are complementary to the blocks to the gap. Do
 not expect SDPB's digits in them. In blocks that do not bind, a multiplier is of the
 size of the complementarity divided by the slack of the block, so it depends on where a
-solver stops: on example 4 at a gap of 1e-15, the multipliers of SDPB and of scone each
-differ from the converged ones by about 1e-3 of the largest multiplier, and from each
-other by 6e-4. Use x and X for what they are good for, telling which blocks bind.
+solver stops: on example 4 at a gap of 1e-15, the multipliers of SDPB and of scone 0.1.0
+each differ from the converged ones by about 1e-3 of the largest multiplier, and from
+each other by 6e-4; those of this version differ from the converged ones by 4e-3. At the
+default gap of 1e-12 they can be off by more than the largest multiplier: on this file
+the two largest ones then belong to blocks whose converged multiplier is zero, and whose
+slack at the optimum is about 2e-14 of their size. Use x and X for what they are good
+for, telling which blocks bind to within the gap.
 
 **An equality written as two opposite rows.** SDPB has no equality constraint, and the
 usual way to state v.z = 0 is two 1 x 1 blocks, v.z >= 0 and -v.z >= 0. Between the two
@@ -372,9 +389,25 @@ more of these cases than the reader of matrix files.
 **A problem without a solution.** On an infeasible file SDPB runs until a limit and
 writes its folder: for two blocks that contradict each other, `terminateReason =
 "maxComplementarity exceeded";`, a `y.txt`, and exit status 0. scone ends with exit
-status 3 and one sentence when the file itself shows the contradiction, and leaves an
-empty `out.txt` and no `y.txt`; otherwise with exit status 1 and `"not converged: y is
-not shown to satisfy the constraints"`.
+status 3 where it finds a proof that no y satisfies the blocks. There are two kinds of
+proof, and they leave different folders.
+
+- *Found on the way to the optimum, with multipliers.* An example is the unit disc next to
+  the 1 x 1 block z_1 - 2 >= 0. The report has the line `result: NO SOLUTION: ...`, and it
+  ends with the blocks that have the largest multipliers: these contradict each other.
+  The folder is written in full. In `out.txt`, `terminateReason` is `"no solution: no y
+  satisfies the constraints, proved with multipliers"`, and `primalObjective` and
+  `dualityGap` are `inf`. y is the last point of the iteration and satisfies nothing in
+  particular; `dualObjective`, the objective there, is no bound. The files of `x`, if they
+  are asked for, hold the multipliers of the proof.
+- *Found when the file is read.* Examples are a block of constants that is not positive
+  semidefinite, and two opposite 1 x 1 blocks with a constant of the wrong sign between
+  them. One message says so, `out.txt` stays empty, and there is no `y.txt`.
+
+A file without a solution for which neither is found ends with exit status 1 and `"not
+converged: y is not shown to satisfy the constraints"`. `docs/LIMITS.md`, "Problems
+without a solution, objectives without bound", says when that happens. In version 0.3.0
+the files of the first kind ended with 1 as well.
 
 **A run that is stopped.** SDPB, sent SIGTERM, writes a checkpoint and its folder, with
 `terminateReason = "SIGTERM signal received";`. scone, sent SIGTERM, ends at once with
@@ -382,8 +415,26 @@ exit status 143 and leaves its files as they are at that moment: in a run that c
 all its files, the `out.txt`, which it empties when it starts, is empty from then until
 the folder is written, and whole, as the folder is, after that; the other files of an
 earlier run stay as they were until the run writes its own. A job that is cut by the
-time limit of a queue therefore leaves nothing to resume from: give the job the time of
-the whole solve.
+time limit of a queue therefore leaves nothing to resume from (`--save-start` too writes
+at the end of a run): give the job the time of the whole solve.
+
+**A start from an earlier run.** SDPB can begin from a checkpoint of an earlier run
+(`--initialCheckpointDir`), which helps where many similar files are solved one after the
+other. scone has two options for that, and in a loop every step names both:
+
+    build/scone --pmp step_07.json --outDir step_07 --hot-start start --save-start start
+
+`--save-start DIR` writes points of the path of the run into DIR, early ones as well as
+late ones, and `--hot-start DIR` goes on from one of them. DIR is not a checkpoint. It
+is written at the end of a run, and only by one that is certified, so a run that was
+stopped cannot be continued from it. The variables of the two files must be the same.
+The blocks need not be. A block is recognised by its text in the file, the blanks and
+the line ends between its numbers included, so let one program write all files of a
+loop. A new block may be violated at the point where the run begins, and blocks may be
+missing. The result is certified as in every run. Where the folder is of no use, or
+missing as in the first step of a loop, a line of the report says so and the run starts
+from scratch. `docs/OPTIONS.md`, "Starting from an earlier run", has the details, and
+`docs/LIMITS.md`, "The hot start", what it does not do.
 
 **`iterations.json`.** It has SDPB's keys where scone's iteration has the quantity
 (`iteration`, `total_time`, `iter_time`, `mu`, `P-obj`, `D-obj`, `gap`, `p-err`,
@@ -403,13 +454,17 @@ written.
 scaling; scone imposes the block as the file has it, which is the same constraint only
 for a positive factor. A solve of a file with a block whose sample scaling is not
 positive ends with exit status 1 after its report, with or without `--outDir`, and no
-`out.txt` of it has text (`docs/LIMITS.md`, "Matrix files").
+`out.txt` of it has text (`docs/LIMITS.md`, "Matrix files"). A file that is refused while
+it is read, because a block without variables is not positive or two opposite blocks
+contradict each other, ends with exit status 3 before that test: "infeasible" is then
+said of the blocks as the file has them.
 
 **Threads.** With the same build, the files of the folder do not depend on the number
 of threads, except the times in `iterations.json` and the last digits of
-`primalObjective` and `dualityGap` in `out.txt`. Between two machines or two compilers
-y can differ beyond the digits that the iteration holds (in the 25th digit of the bound
-on example 4), far below the gap.
+`primalObjective` and `dualityGap` in `out.txt`. (With 4 threads or more these last digits
+can also change between two runs of one command.) Between two machines or two compilers
+y can differ beyond the digits that the iteration holds (in the 23rd digit of the bound
+on example 4, between Apple clang and GCC), far below the gap.
 
 **Speed.** How scone compares with SDPB in time is measured on the problems of the paper
 (arXiv:2612.18881); nothing on this page is a measurement of time. One thing to know before
@@ -427,8 +482,9 @@ the script does not read the multipliers.
 
 ## What is absent
 
-- **Checkpoints.** scone neither writes nor reads one. There is no
-  `c_minus_By.<iteration>.json`, and a run cannot be resumed.
+- **Checkpoints.** A run that is stopped leaves none, and cannot be resumed; there is no
+  `c_minus_By.<iteration>.json`. What a certified run can leave for a later one is another
+  thing ("A start from an earlier run", above).
 - **The files of SDPB's timing run.** With several MPI processes SDPB leaves
   `c_minus_By.0/c_minus_By.json` and `iterations.0.json` in its folder. scone does not
   write them.
@@ -437,7 +493,10 @@ the script does not read the multipliers.
 - **Polynomial constraints**: files of degree one or more are refused.
 - **MPI.** scone runs on one node.
 - **SDPB's stopping rules** other than the gap: no thresholds on residuals, no
-  `--findPrimalFeasible` or `--findDualFeasible`, no detection of a feasible jump.
+  `--findPrimalFeasible` or `--findDualFeasible`, no detection of a feasible jump. To ask
+  only whether some y satisfies all blocks, give an objective of zeros: the run then ends
+  with exit status 0 at the first y that does, with 3 where it is proved that there is
+  none, and with 1 where neither is found.
 - **A folder after a run without a result**: see "A run that is stopped" and "A problem
   without a solution" above.
 
@@ -448,12 +507,13 @@ Both programs were run on three matrix files with every solution file written
 number read with 400 digits. SDPB was version 3.1.0 for the two examples and 3.0.0-90
 for the third file, run with the precision and the gap of the table and its default
 error thresholds of 1e-30; scone was version 0.1.0, with `--gap` as in the table and
-default options otherwise. Its reading of a matrix file is the one that this version
-gives with `--metric unitarity`, bit for bit. Under the default of this version, `--metric
-all`, the change of variables of these files is computed from all their rows ("A second
-attempt on a matrix file", above): the bound is held to the gap in the same way, and the
-digits of y beyond those that the gap fixes are those of another change of variables
-("The solution y", above). The comparison below was not made again with that reading.
+default options otherwise. Its run on a matrix file is the one that this version makes
+with `--direct off --metric unitarity`, bit for bit. Under the defaults of this version
+the change of variables of these files is computed from all their rows ("A second
+attempt on a matrix file", above), and the path begins with a direct start: the bound is
+held to the gap in the same way, and the digits of y beyond those that the gap fixes are
+others ("The solution y", above). The comparison below was not made again with these
+defaults.
 
 | | example 2: `examples/02_toy_sdpb` | example 4: `examples/04_two_particles_2d_sdpb` | a single-scalar bootstrap problem from the benchmarks of the paper |
 |---|---|---|---|
@@ -471,9 +531,9 @@ digits of y beyond those that the gap fixes are those of another change of varia
 
 The row of the two intervals says what was seen on these three files; it is not a
 property of the two solvers. On `tests/data/sdpb_ref/medium.json` at a gap of 1e-15
-(SDPB at 448 bits, the folder `m_loop` of `tests/data/sdpb_ref/sdpb_small.tar.xz`) it
-is SDPB's interval that lies inside scone's, and both hold the optimum of SDPB's run
-at a gap of 1e-30.
+(SDPB at 448 bits, the folder `m_loop` of `tests/data/sdpb_ref/sdpb_small.tar.xz`)
+the two intervals overlap by default, neither inside the other, and with `--direct off`
+SDPB's lies inside scone's. All three hold the optimum of SDPB's run at a gap of 1e-30.
 
 Each solver was also compared with the optimum, taken from SDPB at a much smaller gap
 (1e-30 for example 4, 1e-25 for the third file):
@@ -504,7 +564,8 @@ What not to rely on:
 
 - **The digits of y beyond about half of those of the gap.** At a gap of 1e-15 scone's y
   was right to 6e-9 and 8e-9 of its largest component; SDPB's was sharper at the same
-  gap. Lower `--gap` if y matters: at 1e-25 it was right to 2e-17 on example 4.
+  gap. Lower `--gap` if y matters: at 1e-25 it was right to 2e-17 on example 4 ("The
+  solution y", above, has the numbers of this version).
 - **The digits of x and X**, in either solver, at an ordinary gap.
 - **`primalError`, `dualError` and `iterations.json`** as SDPB's quantities.
 - **A number in every `out.txt`**: `inf` and an empty file occur.
@@ -515,21 +576,27 @@ What not to rely on:
   `--precision` and the checkpoint options, replace `mpirun -n N` by `--threads N`.
   Without `--threads` scone takes the number of `OMP_NUM_THREADS`, and without that
   every processor that the job may use.
-- It tests the exit status: 0 certified; 1 not solved, read `out.txt`; 3 infeasible,
-  as the file shows when it is read (any other infeasible file ends with 1, as a run
-  that did not converge does: exit status 1 does not say whether a file has a solution); 2
-  is an error of the call; 5 is a folder or a file that could not be written, at the
-  start of the run or when the result was there, and the `out.txt` of that result has
-  no text.
+- It tests the exit status: 0 certified; 1 not solved, read `out.txt`; 3 proved to have
+  no solution, and `out.txt` is empty where the file shows that when it is read (a file
+  without a solution can also end with 1, as a run that did not converge does: exit
+  status 1 does not say whether a file has a solution); 2 is an error of the call; 5 is
+  a folder or a file that could not be written, at the start of the run or when the
+  result was there, and the `out.txt` of that result has no text.
 - After exit status 1 it takes `dualObjective` for a bound only if `terminateReason` is
-  not `"not converged: y is not shown to satisfy the constraints"`.
+  not `"not converged: y is not shown to satisfy the constraints"`. After exit status 3
+  there is no bound.
+- It excludes the points of a scan at which there is no solution: exit status 3 says so,
+  and 1 leaves it open. In version 0.3.0 a matrix file without a solution ended with 1
+  unless the file showed the contradiction when it was read.
 - It tests `terminateReason`: only `"found primal-dual optimal solution"` means
   success, as before.
 - It reads `out.txt`: an empty file means no result; `primalObjective` and `dualityGap`
   can be `inf`.
 - It reads `c_minus_By` to find binding blocks: no change, but the two blocks of an
   equality pair are exact zeros.
-- It restarts from a checkpoint: not possible; each run starts from the file.
+- It starts from the checkpoint of an earlier run on a similar file: give every step
+  `--hot-start DIR --save-start DIR`, with one folder DIR ("A start from an earlier run",
+  above). A run that was stopped cannot be continued.
 - It deletes the output folder before each run: keep doing so. A script that neither
   deletes the folder nor tests the exit status can read the `out.txt` of an earlier
   run as the result of this one: after exit status 2 nothing is touched, and after

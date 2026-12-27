@@ -795,8 +795,18 @@ static long structural_zeros(const Mp* A, const long m, const int n, const DM& T
   return must;
 }
 
-// Returns false (leaving A and T untouched) if something could not be certified.
-static bool attempt(std::vector<Mp>& Av, long m, int n, std::vector<Mp>& Tv, const Call& call, Result& res) {
+// A result that is not written yet: T, and the rows of Q = A T as digits.
+struct Pending {
+  DM T;
+  std::vector<long> cs, Erow;
+  int cut = 0;
+  std::vector<Blk> blks[3];
+  Stats stt;
+  long LT = 0;
+  Tick at[4];   // when the work began, when T was found, when the product began, when it had passed its checks
+};
+// Returns false if something could not be certified.  Reads A only: write_result() puts the result in the place of A and T.
+static bool attempt(const std::vector<Mp>& Av, long m, int n, const Call& call, Result& res, Pending& out) {
   const Mp* A = Av.data();
   const Tick T0 = tick();
   primes();
@@ -973,18 +983,36 @@ static bool attempt(std::vector<Mp>& Av, long m, int n, std::vector<Mp>& Tv, con
     if (q < 0 || x[q] < 0) { why("non-positive diagonal of T"); return false; }
   }
   if (g_opt.fail_late) { why("ORTHO_FAIL_LATE is set (a test: the result was complete and had passed its checks)"); return false; }
+  out.T = std::move(T);
+  out.cs.swap(sc.cs);
+  out.Erow.swap(Erow);
+  out.cut = cut;
+  out.blks[0].swap(blks_a);
+  out.blks[1].swap(blks_b);
+  out.blks[2].swap(blks_r);
+  out.stt = stt;
+  out.LT = LT;
+  out.at[0] = T0; out.at[1] = T1s; out.at[2] = T3s; out.at[3] = T4s;
+  return true;
+}
 
-  // ---- 5. outputs (nothing was written to A or T before this point) ----
+// ---- 5. outputs (nothing was written to A or T before this point) ----
+static void write_result(const Pending& W, std::vector<Mp>& Av, const long m, const int n, std::vector<Mp>& Tv) {
+  const DM& T = W.T;
+  const std::vector<long>& Erow = W.Erow;
+  const int cut = W.cut;
+  const Stats& stt = W.stt;
+  const Tick T0 = W.at[0], T1s = W.at[1], T3s = W.at[2], T4s = W.at[3];
   const long tbits = dm_maxbits(T) + 8;
 #pragma omp parallel for schedule(dynamic, 8)
   for (long k = 0; k < n; ++k)
     for (long l = k; l < n; ++l) {
       mpfr_ptr x = Tv[(size_t)k * n + l].v;
       if (mpfr_get_prec(x) < tbits) mpfr_set_prec(x, roundup(tbits, 64));
-      digits_to_mpfr(x, T.e(k, l), T.nd, 24L * T.lo + sc.cs[k]);
+      digits_to_mpfr(x, T.e(k, l), T.nd, 24L * T.lo + W.cs[k]);
     }
   for (int pass = 0; pass < 3; ++pass) {
-    const std::vector<Blk>& bl = pass == 0 ? blks_a : (pass == 1 ? blks_b : blks_r);
+    const std::vector<Blk>& bl = W.blks[pass];
 #pragma omp parallel for schedule(dynamic, 1)
     for (long bi = 0; bi < (long)bl.size(); ++bi) {
       const Blk& b = bl[bi];
@@ -1004,15 +1032,39 @@ static bool attempt(std::vector<Mp>& Av, long m, int n, std::vector<Mp>& Tv, con
   ORTHO_VLOG("ortho_modular: %ld x %d  wall (cpu) s:  scan %.2f (%.2f)  sketch+factor %.2f (%.2f)  refine %.2f (%.2f)  product %.2f (%.2f)  output %.2f (%.2f)  total %.2f (%.2f)\n", m, n,
        (T1s - T0).w, (T1s - T0).c, stt.t_stage1.w, stt.t_stage1.c, stt.t_stage2.w, stt.t_stage2.c, (T4s - T3s).w, (T4s - T3s).c, (T5s - T4s).w, (T5s - T4s).c, (T5s - T0).w,
        (T5s - T0).c);
-  ORTHO_VLOG("               f1 %d digits, |T1|_1 2^%.1f, |T2|_1 2^%.1f, LT %ld, of which sketch %.2f s\n", stt.f1, stt.t1bits, stt.t2bits, LT, stt.t_sketch);
-  return true;
+  ORTHO_VLOG("               f1 %d digits, |T1|_1 2^%.1f, |T2|_1 2^%.1f, LT %ld, of which sketch %.2f s\n", stt.f1, stt.t1bits, stt.t2bits, W.LT, stt.t_sketch);
+}
+// The squares of the lengths of the rows of Q of a result that is not written yet, from the leading digits of their entries.
+static void row_squares(const Pending& W, const long m, const int n, std::vector<double>& square) {
+  square.assign(m, 0.0);
+  for (const std::vector<Blk>& bl : W.blks) {
+#pragma omp parallel for schedule(dynamic, 1)
+    for (long bi = 0; bi < (long)bl.size(); ++bi) {
+      const Blk& b = bl[bi];
+      for (size_t r = 0; r < b.rows.size(); ++r) {
+        if (b.bad[r]) continue;
+        const long shift = 24L * W.cut - W.Erow[b.rows[r]] + 24L * W.T.lo;
+        double sum = 0;
+        for (int l = 0; l < n; ++l) {
+          const dig* const x = b.dg.data() + ((size_t)l * b.nbpad + r) * b.ndout;
+          double v = 0;
+          int q = b.ndout - 1;
+          while (q > 0 && x[q] == 0) --q;
+          for (int a = q; a >= 0 && a > q - 4; --a) v += std::ldexp((double)x[a], (int)std::max(-2000L, std::min(2000L, 24L * a + shift)));
+          sum += v * v;
+        }
+        square[b.rows[r]] = sum;
+      }
+    }
+  }
 }
 
 // A (m x n, column-major) -> Q = A T in place, T (n x n, row-major, zeros on entry) upper triangular with a positive
 // diagonal.  Returns false, with A and T untouched and res.why set, if the result cannot be certified.  T is the
 // inverse Cholesky factor of A^T A to 2^-44, not to the precision of the data: any well-conditioned T will do, as Q
 // is the product of the rows with the T that is kept.  One call at a time; any number of calls in a process.
-inline bool orthonormalise(std::vector<Mp>& A, long m, int n, std::vector<Mp>& T, const Call& call, Result& res) {
+// compute(): the same without the writing; write_result() does that.
+inline bool compute(const std::vector<Mp>& A, long m, int n, size_t size_of_T, const Call& call, Result& res, Pending& out) {
   const double t0 = omp_get_wtime();
   res = Result();
   // every call starts from the defaults, with nothing left over from an earlier one
@@ -1048,15 +1100,26 @@ inline bool orthonormalise(std::vector<Mp>& A, long m, int n, std::vector<Mp>& T
   if (g_opt.fT > 3) res.t_digits = std::min(g_opt.fT, 1 + std::max(2 * g_opt.fY - 1, 4));   // as find_T rounds T
   bool ok = false;
   if (m <= 0 || n <= 0) why("an empty matrix");
-  else if ((size_t)m * (size_t)n != A.size() || (size_t)n * (size_t)n != T.size()) why("the sizes of the arguments do not fit");
+  else if ((size_t)m * (size_t)n != A.size() || (size_t)n * (size_t)n != size_of_T) why("the sizes of the arguments do not fit");
   else if (m < n) why("fewer rows than columns: the columns are dependent");
   else if (g_opt.force_fallback) why("ORTHO_FALLBACK is set (a test)");
-  else ok = attempt(A, m, n, T, call, res);
+  else ok = attempt(A, m, n, call, res, out);
   pool_clear();
   res.ok = ok;
   if (!ok) res.why = g_why.empty() ? std::string("no reason was recorded") : g_why;
   res.seconds = omp_get_wtime() - t0;
   return ok;
+}
+inline bool orthonormalise(std::vector<Mp>& A, long m, int n, std::vector<Mp>& T, const Call& call, Result& res) {
+  {
+    Pending out;
+    if (!compute(A, m, n, T.size(), call, res, out)) return false;
+    const double t0 = omp_get_wtime();
+    write_result(out, A, m, n, T);
+    res.seconds += omp_get_wtime() - t0;
+  }
+  pool_clear();   // (the digits of T came from the pool, and have just gone back to it)
+  return true;
 }
 
 }   // namespace ortho_modular

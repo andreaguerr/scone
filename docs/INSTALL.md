@@ -81,8 +81,8 @@ for a few minutes.
 
 ## Build
 
-    tar -xzf scone-0.3.0.tar.gz
-    cd scone-0.3.0
+    tar -xzf scone-1.0.0.tar.gz
+    cd scone-1.0.0
     make
 
 Every command of this page is typed in that folder. `make` runs one compiler command,
@@ -90,11 +90,11 @@ which takes about a minute, and writes `build/scone`. Then
 
     build/scone --version
 
-prints `scone 0.3.0`, and `build/scone --help` prints the options.
+prints `scone 1.0.0`, and `build/scone --help` prints the options.
 
 The compiler command that `make` prints is, on Linux,
 
-    g++ -std=c++17 -O3 -march=native -Wall -Wno-unknown-pragmas -fopenmp -ffp-contract=off -DSCONE_VERSION='"0.3.0"' -o build/scone src/main.cpp -lmpfr -lgmp
+    g++ -std=c++17 -O3 -march=native -Wall -Wno-unknown-pragmas -fopenmp -ffp-contract=off -DSCONE_VERSION='"1.0.0"' -o build/scone src/main.cpp -lmpfr -lgmp
 
 and on macOS the same with `clang++`, `-mcpu=native`, `-Xclang -fopenmp`, the folders of
 Homebrew and `-lomp`, and without `-ffp-contract=off`. The flags that matter, and why:
@@ -137,13 +137,13 @@ macOS the Makefile is written for Apple's compiler.
 
     make check
 
-runs three tests, one after the other, and fails if any of them fails. Together they
+runs five tests, one after the other, and fails if any of them fails. Together they
 take a few minutes. They test the program that `make` built: `make` records its
-compiler and its processor flag in `build/built_with`, and `make check` builds its two
+compiler and its processor flag in `build/built_with`, and `make check` builds its four
 self-tests with them, so that after `make ARCH=-march=x86-64-v3` or `make CXX=g++-12` a
 plain `make check` is right.
 
-1. `python3 tests/run.py`: about a thousand small problems with known answers. Each
+1. `python3 tests/run.py`: more than a thousand small problems with known answers. Each
    line of its output starts with `ok` or `FAIL`, and it ends, with the number of this
    version in the place of N,
 
@@ -169,13 +169,26 @@ plain `make check` is right.
        SELFTEST PASS
        hashes: all N equal to tests/qr_selftest.expected: this build computes the same bits
 
-   The lines before these, in both self-tests, name the test matrices in the words of
-   the routine that is tested; only the last two matter. In the third test "no factor
-   from the routine" is not a failure: on those matrices the routine is meant to
-   decline.
+   The lines before these, in the second and the third test, name the test matrices in
+   the words of the routine that is tested; only the last two matter. In the third test
+   "no factor from the routine" is not a failure: on those matrices the routine is meant
+   to decline.
+4. `tests/decimal_selftest.sh`: the code that turns the decimal numbers of a file into
+   binary ones, on its own, on about 220,000 texts: what it makes of a text is compared
+   with what the library MPFR makes of it, bit for bit. It ends with a line that counts
+   the texts and then
 
-The cases of `tests/run.py` use few threads, whatever the machine; the two self-tests
-also run on every processor for a part of their time.
+       SELFTEST PASS
+
+5. `tests/factor_selftest.sh`: the factorisations of larger problems, on their own,
+   against sums with many more digits and against plain loops, with one hash per test
+   matrix compared with `tests/factor_selftest.expected`. It ends with
+
+       N of N passed
+       hashes: all N equal to tests/factor_selftest.expected: this build computes the same bits
+
+The cases of `tests/run.py` use few threads, whatever the machine; the second and the
+third test also run on every processor for a part of their time.
 
 The output of `make check` can go to a file or through a pipe, as in a job script:
 
@@ -211,8 +224,8 @@ Then try the examples:
 - **A traceback of Python that ends `TypeError: __init__() got an unexpected keyword
   argument 'capture_output'`**: the Python is older than 3.7.
 - **`tests/syrk_selftest.sh: Permission denied`**, or the same for
-  `tests/qr_selftest.sh`: the file lost its permission to be run when the folder was
-  unpacked or copied. `chmod +x tests/syrk_selftest.sh tests/qr_selftest.sh
+  `tests/qr_selftest.sh` or `tests/decimal_selftest.sh`: the file lost its permission to
+  be run when the folder was unpacked or copied. `chmod +x tests/*_selftest.sh
   examples/run_all.sh` restores it.
 - **`hashes: ... DIFFER ...: this build does NOT compute the same bits`**: the compiler
   did not keep the floating-point operations as they are written. Look at the compiler
@@ -231,8 +244,8 @@ Then try the examples:
 
 If you were given the SHA-256 of the archive, compare it before unpacking:
 
-    shasum -a 256 scone-0.3.0.tar.gz       # macOS
-    sha256sum scone-0.3.0.tar.gz           # Linux
+    shasum -a 256 scone-1.0.0.tar.gz       # macOS
+    sha256sum scone-1.0.0.tar.gz           # Linux
 
 Inside the folder, `MANIFEST` lists every file with its SHA-256. It shows that the
 folder is complete and unchanged since it was assembled:

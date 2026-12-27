@@ -16,10 +16,15 @@ matter). The headers, by what they hold:
 | `src/cone.hpp`, `src/pmp.hpp` | the readers of the native format and of SDPB matrix files. `src/pmp.hpp` also holds the change of variables: the choice between its two ways, and Gram-Schmidt |
 | `src/ortho_modular.hpp`, `src/modmat.hpp` | the change of variables by exact integer products modulo primes |
 | `src/ipm.hpp` | the interior-point iteration |
+| `src/path_file.hpp` | the file `path_points.bin` of `--save-start`, which `--hot-start` reads |
+| `src/groups.hpp` | the groups of unknowns that no row links |
 | `src/syrk_tiles.hpp` | the blocked product that forms the Schur complement, the one costly matrix of an iteration, in double-double |
+| `src/chol_tiles.hpp` | its Cholesky factor by blocks of columns, on the kernels of the product, and the solves with a factor in double-double |
+| `src/doubles.hpp` | the same product and factor in machine numbers (`--schur auto`) |
 | `src/qr_precond.hpp`, `src/qr_check.hpp` | the fast routine for the triangular factor of the QR route (`--qr fast`), and the check that the solver puts behind it |
 | `src/sdpb_out.hpp` | the output folder in SDPB's layout (`--outDir`) |
 | `src/dd.hpp`, `src/mp.hpp`, `src/real.hpp`, `src/smallmat.hpp` | double-double numbers, MPFR numbers, the arithmetic that an entry of `--work` runs in, and the small matrices of the blocks |
+| `src/decimal.hpp` | the conversion of the decimal numbers of a file. It gives the same bits as the function `mpfr_strtofr` of MPFR, and leaves to that function the numbers that it does not decide |
 
 The version of the program is written in one place, the first line of the file
 `VERSION`. The Makefile hands it to the compiler, and `build/scone --version` and the
@@ -38,46 +43,52 @@ values, its default and an example. In short:
   matrix file with blocks of both kinds under `--metric all`). Such a run can end with
   exit status 0 at a point that is not optimal; its result line says "by the ESTIMATE of
   --gap-rule distance", and its `out.txt` does not have SDPB's words for an optimum. It
-  exists so that the two rules can be compared. Under it no larger start, no second
-  attempt and no run under `--metric unitarity` behind a run of the default is made, and
-  the rows have no weights
+  exists so that the two rules can be compared. Under it no direct start, no larger
+  start, no second attempt and no run under `--metric unitarity` behind a run of the
+  default is made, and the rows have no weights
   (`docs/HOW_IT_WORKS.md`, sections 2 and 3; `docs/SDPB.md`, "A second attempt on a
   matrix file"), so that none of them can be what leads to an exit status 0 on an
-  estimate. The default is `--gap-rule metric`, the certificate, of which `certificate`
-  is a second name.
+  estimate. Nor is there a proof with multipliers that a problem has no solution. The
+  default is `--gap-rule metric`, the certificate, of which `certificate` is a second
+  name.
 - `--feas X` is the tolerance of that rule on the residual of the multiplier equation;
   under the default rule it has no effect.
-- `--schur dot` forms the Schur complement by one dot product for each entry instead of
-  the blocked product (`--schur tiles`, the default).
+- `--schur tiles` forms the Schur complement always by the blocked product in
+  double-double, where the default, `--schur auto`, takes machine numbers first from 192
+  unknowns; `--schur dot` forms it by one dot product for each entry.
 - `--rho X` puts a proximal weight on the path; it is an experiment, and 0, the
   default, is the exact central path.
 - `--dump-rows FILE` writes the constraint rows as they are read and stops.
 
 `--qr gs` and `--ortho gs`, which a user may need, also serve comparisons: each takes
-the slower of the two ways in which one step is computed (`docs/OPTIONS.md`).
+the slower of the two ways in which one step is computed (`docs/OPTIONS.md`). So does
+`--direct off`, which gives the run of version 0.3.0, step for step.
 
 ## Environment variables
 
 The program reads the variables below. They are settings of its developers, for tests,
 and all but two are read without checks. A run in which one of those that change the
-computation is set says so in its report: "NOTE: developer settings are in force
-(environment: SCONE_STALL=10): this run is not the solver as the README describes it",
-"NOTE: the change of variables was computed with developer settings (environment:
-ORTHO_ZETA=5)", or, at the head of the report, for the four that switch off or provoke
-a second attempt, "NOTE: the developer setting SCONE_ONE_ATTEMPT is in force
-(environment: SCONE_ONE_ATTEMPT=1): nothing is tried a second time in this run. ...".
+computation is set says so in its report: "NOTE: developer
+settings are in force (environment: SCONE_STALL=10): this run is not the solver as the
+README describes it", "NOTE: the change of variables was computed with developer
+settings (environment: ORTHO_ZETA=5)", or, at the head of the report, for the four that
+switch off or provoke a second attempt, "NOTE: the developer setting SCONE_ONE_ATTEMPT
+is in force (environment: SCONE_ONE_ATTEMPT=1): nothing is tried a second time in this
+run. ...".
 
 | variable | what it does |
 |---|---|
 | `SCONE_EXACT_WORK` | native files, and the pairs of opposite 1 x 1 blocks of a matrix file: how much exact arithmetic the elimination of the equalities may spend, in the reader's units of work (default 1e10; 0: never in fractions). Each step of the elimination counts (equalities that it changes) x (entries of its pivot row) x (bits of the longest fraction among them): 7 dense equalities in 131 unknowns with numbers of 135 digits take 2e7 units, 20 in 800 unknowns 3e9, 40 in 400 unknowns 1.1e10. Beyond the allowance the equalities are eliminated in rounded numbers, each carried with a bound on its error, and the report says so; a matrix file leaves its pairs as they stand |
-| `SCONE_DEBUG=1` | more lines on the standard error, each starting with `[debug]`: the scales of the file, the times of the parts of the preconditioning, the steps of the certificate, the peak memory at each part of a run, and one line for every factorisation through QR |
+| `SCONE_DEBUG=1` | more lines on the standard error, each starting with `[debug]`: the scales of the file, the times of the parts of the preconditioning, the steps of the certificate, the numbers of every attempt to prove that there is no solution, the peak memory at each part of a run, and one line for every factorisation through QR |
 | `SCONE_ORTHO_HASH=1` | one line on the standard error with a hash of the triangular matrix and of the new rows of the change of variables; the same on every machine for the same file |
 | `SCONE_CHECK_FRACTIONS=1` | native files: the reader tested on itself, its exact numbers against its rounded ones, with one line on the standard error |
-| `SCONE_DUMP=FILE` | after the centring, write the slack and the multiplier of every block to FILE and stop, with exit status 0 |
+| `SCONE_DUMP=FILE` | in a run that centres (with `--direct off`, with several objectives, or behind a direct start that gave no result): after the centring, write the slack and the multiplier of every block to FILE and stop, with exit status 0. A run whose direct start arrives writes nothing and goes to its end |
 | `SCONE_RANKBITS` | matrix files: the number of bits below which an entry of a block counts as dependent on the others (default: the smaller of 256 and three quarters of `--prec`) |
-| `SCONE_INIT_S` | the starting slack of the generic start, 1 without it. With this variable in the environment, whatever its value, scone makes one start with that starting slack: nothing is recorded on its path and no larger start is made (`docs/HOW_IT_WORKS.md`, section 3). A second attempt inherits the variable: it means one start in each attempt |
+| `SCONE_INIT_S` | the starting slack of the direct start and of the generic start in the run of `--direct off`, 1 without it. With this variable in the environment, whatever its value, that run makes one generic start with that starting slack: nothing is recorded on its path and no larger start is made (`docs/HOW_IT_WORKS.md`, section 3). A second attempt inherits the variable: it means one such start in each attempt |
+| `SCONE_CORRECTIONS=N` | how many corrections a step of the path takes at most (`docs/HOW_IT_WORKS.md`, section 3), on the paths that take them: those of a direct start, of a hot start, and of a list of several objectives. 3 without it; 0: none. The run of `--direct off` takes none, whatever the value. With 0 no constraint takes a step of its own either |
+| `SCONE_HOT_FLOOR` | only where the folder of `--hot-start` holds `centred_y.txt` and no `path_points.bin`: a centring then starts from the point of that file, and a slack whose smallest eigenvalue is below this number is raised there first (1e-30 without it) |
 | `SCONE_SINGLE=1`, `SCONE_STALL` | one step length for y and the multipliers, and the number of iterations without progress after which an entry of `--work` gives up (40): they change the path of the iteration |
-| `SCONE_ONE_ATTEMPT` | with any value that is not empty: nothing is tried a second time. A matrix file whose run ends without a certificate is not solved a second time, neither with no block taken for bounding nor, under the default `--metric all`, as under `--metric unitarity`; no run without weights of the rows follows one with them (the first run has its weights all the same: add `--row-weights off` for a run without); a generic start whose path does not arrive is not made again with larger starting slacks, and no limit beyond 2^40 is measured for the exact products of the change of variables; `SCONE_NO_BOUNDING`, `SCONE_ORTHO_LIMIT40` and `SCONE_METRIC_NET` are not read. The report says so in its third line |
+| `SCONE_ONE_ATTEMPT` | with any value that is not empty: nothing is tried a second time. A matrix file whose run ends without a certificate is not solved a second time, neither with no block taken for bounding nor, under the default `--metric all`, as under `--metric unitarity`; no run without weights of the rows follows one with them (the first run has its weights all the same: add `--row-weights off` for a run without); a generic start whose path does not arrive is not made again with larger starting slacks, and no limit beyond 2^40 is measured for the exact products of the change of variables; `SCONE_NO_BOUNDING`, `SCONE_ORTHO_LIMIT40` and `SCONE_METRIC_NET` are not read. The report says so in its third line. The run of `--direct off` behind a direct start that gave no result is part of the same run and follows all the same: add `--direct off` for a run without the direct start |
 | `SCONE_ROW_WEIGHTS` | set by the program itself, never by a user: when a run in which the rows have weights ends with exit status 1, or stops in its change of variables, the program starts the same command line again with this variable, and that run has none (`docs/HOW_IT_WORKS.md`, section 2, "A weight for each row"). Its value is the number of the process, a colon, and `e` (the run ended without a certificate within the gap asked), `c` (it stopped in its change of variables) or `m` (it was refused memory there). The run that finds a value of this form with the number of its own process prints the NOTE between the two reports. Any other value is ignored. A user who wants a run without weights names `--row-weights off` |
 | `SCONE_NO_BOUNDING` | matrix files: no block is taken for bounding, so that the inner product of the change of variables is over all rows, every block with its own rows; the run is one attempt, and its report says so in its third line. It is a setting for a file whose false bounding block stands next to true ones, which the second attempt under `--metric unitarity` does not reach (`docs/LIMITS.md`, "Matrix files"). A file with unitarity blocks and positivity blocks needs it no longer for the exact products: under the default, `--metric all`, its inner product is over all rows already, its bounding blocks in the frame in which they bound the unknowns. The program sets this variable itself when it starts the second attempt of `--metric unitarity` on a matrix file, to a value that begins with the number of its own process (`docs/SDPB.md`); a value of that form is not for a user to write |
 | `SCONE_METRIC_NET` | set by the program itself, never by a user: when a run under the default on a matrix file with blocks of both kinds ends with exit status 1 after its change of variables, as a run without a certificate within the gap asked ends, or stops in its change of variables, the program starts the same command line again with this variable, read as under `--metric unitarity` (`docs/SDPB.md`, "A second attempt on a matrix file", which also says where it does not). Its value is a record of nine fields separated by colons: the number of the process, `c` (the run stopped in its change of variables) or `e` (it ended otherwise), the blocks that the reader took for bounding, their rows, all rows, the unknowns, the blocks that it did not take for bounding, the objectives of the run, and those of them that ended without a certificate within the gap asked. The run that finds a record of this form with the number of its own process prints the NOTE of that run and reads the file as under `--metric unitarity`; a value of that form is not for a user to write. Any other value is ignored and is handed on to no run that the program starts. Under `SCONE_ONE_ATTEMPT`, `SCONE_NO_BOUNDING` and `SCONE_ORTHO_LIMIT40` it is not read |
@@ -90,16 +101,20 @@ a second attempt, "NOTE: the developer setting SCONE_ONE_ATTEMPT is in force
 
 ## The tests
 
-`make check` runs three things, one after the other, and fails if any of them fails
+`make check` runs five things, one after the other, and fails if any of them fails
 (`docs/INSTALL.md`, "Check", says what each prints at its end):
 
 1. `python3 tests/run.py`, small problems with known answers;
 2. `tests/syrk_selftest.sh`, the blocked product of `src/syrk_tiles.hpp` on its own;
 3. `tests/qr_selftest.sh`, the fast routine of the QR route and the solver's check of
-   it, on their own.
+   it, on their own;
+4. `tests/decimal_selftest.sh`, the conversion of decimal numbers of `src/decimal.hpp`
+   on its own;
+5. `tests/factor_selftest.sh`, the Cholesky factors of `src/chol_tiles.hpp` and
+   `src/doubles.hpp` on their own.
 
 `make` writes the compiler and the processor flag of the build into `build/built_with`,
-and `make check` hands them to the two self-tests: a plain `make check` after
+and `make check` hands them to the four self-tests: a plain `make check` after
 `make ARCH=...` or `make CXX=...` tests that build.
 
 **`tests/run.py [path/to/scone]`** writes every case to `build/tests/` and prints one
@@ -109,11 +124,36 @@ before the options of the case itself:
 
     SCONE_TEST_ARGS="--ortho gs" python3 tests/run.py      # the whole suite on Gram-Schmidt
     SCONE_TEST_ARGS="--schur dot" python3 tests/run.py     # one dot product for each entry
+    SCONE_TEST_ARGS="--schur tiles" python3 tests/run.py   # no factor in machine numbers
 
-The suite is meant to pass without it, with each of these two values, and with both.
+The suite is meant to pass without it, with each of these values, and with the first and
+the second together.
 It is not meant to pass with every option: with `--ortho fast` some cases expect a
 message that only Gram-Schmidt gives, and with `--qr gs` the case that tests the default
-of `--qr` cannot pass. Some groups of cases run only when what they need is there, and a
+of `--qr` cannot pass.
+
+The cases come in groups. All but the first have a name, which stands in front of the
+names of their cases. The groups on the centring and on what follows it name
+`--direct off` themselves. The last six are about how a path begins and how it can end,
+and about what is faster in a large problem:
+
+- `centred point`: the point that `--save-start` writes into `centred_y.txt`, and the
+  centring that starts from it where a folder holds that file alone;
+- `hot start`: `--save-start` and `--hot-start`. `tests/run.py` reads and writes the
+  file of the path with code of its own. A file that is cut, damaged or made up must not
+  be used, and wherever a hot start is given up, the files of the run must be those of
+  the run without it;
+- `direct`: the direct start, and the run of `--direct off` behind one that gives no
+  result, line for line and file for file;
+- `no solution`: exit status 3 with multipliers. Two proofs are checked in exact
+  fractions, from the problem file and the files that the run writes. Problems whose
+  constraints leave hardly any room, down to 1e-60, must never end with that status;
+- `groups of unknowns`: problems whose unknowns fall into groups, against the same
+  problems solved without looking for them;
+- `factor in machine numbers`: `--schur auto` against `--schur tiles` on problems with
+  200 unknowns, and the cases in which the factor in double-double has to take over.
+
+Some groups of cases run only when what they need is there, and a
 line in parentheses after `N of N passed` says so when they did not run:
 
 - the cases that put `tools/check_cone.py` next to the solver need a Python with the
@@ -132,7 +172,10 @@ line in parentheses after `N of N passed` says so when they did not run:
 - a few cases need larger files of the development tree: a problem with a pair of
   opposite inequalities (`SCONE_TEST_PAIR_PROBLEM`) and the mixed-correlator matrix
   file on a grid of 9 points (`SCONE_TEST_MIXED9`). The head of `tests/run.py` lists
-  these variables.
+  these variables;
+- the four cases of `left-over registration` are about macOS: what a process that was
+  killed at its start has left in `/tmp` for the OpenMP library of LLVM must not end a
+  later run.
 
 **`tests/syrk_selftest.sh`** builds `tests/syrk_selftest.cpp` with the compiler and the
 processor flag that it is given in the environment variables `CXX` and `ARCH`, compares
@@ -161,6 +204,25 @@ number, and the QR routine is run on all the threads and on 1, 2, 3 and 4 of the
 `tests/syrk_selftest.sh` also reads `PARMIN`, the `SYRK_PAR_MIN` of its build: 0 by
 default, so that tiny products run on several threads too; 1000000, the solver's value,
 runs them on one.
+
+**`tests/decimal_selftest.sh [COUNT [SEED]]`** builds `tests/decimal_selftest.cpp`, with
+`CXX`, `ARCH` and `EXTRA` as above, and compares `src/decimal.hpp` with the function
+`mpfr_strtofr` of MPFR: the value bit for bit, its sign, and whether it was rounded. The
+texts are some written by hand, 20,000 numbers such as a matrix file holds, and COUNT
+random ones (200,000 without it): numbers that lie half way between two numbers of the
+precision asked and their neighbours in the last digit, long ones, damaged ones. The
+conversion may leave a text to `mpfr_strtofr`, but none of the 20,000. It has no
+`--quick` and no `--update`: nothing is compared with a stored file. Its last line is
+`SELFTEST PASS` or `SELFTEST FAIL`.
+
+**`tests/factor_selftest.sh`** builds `tests/factor_selftest.cpp`, with `CXX`, `ARCH` and
+`EXTRA` as above. The product and the factor in machine numbers must have the bits of
+plain loops that do the same operations in the same order, on 1, 2, 3 and 5 threads, and
+one hash for each of them must be that of `tests/factor_selftest.expected`, so that they
+are the same on every processor. The factors and the solves in double-double are compared
+with sums at 320 bits; their last digits may depend on the compiler. `--update` writes
+the hashes again after a change of the arithmetic of `src/doubles.hpp`. Its last lines
+are `N of N passed` and the line about the hashes.
 
 **`tests/writers.py [path/to/scone]`** is not part of `make check`: `python3
 tests/writers.py` runs it, after `make`. It holds the cases of the two Python tools that
@@ -199,4 +261,4 @@ and the compiler is told not to add any of its own (`docs/INSTALL.md`, "Build").
 its known answer. Each example folder carries the report and the `out.txt` of one run
 (`expected_output.txt`, `expected_out.txt`), with every time replaced by the letter T.
 When a change of the program changes what it prints, these files and the lines that
-`README.md` and `docs/OUTPUT.md` quote from the first of them have to be written again.
+`README.md` and `docs/OUTPUT.md` quote from a report have to be written again.

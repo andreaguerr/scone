@@ -361,6 +361,7 @@ const char* const short_of_gap = "not converged: the bounds are proved, the gap 
 const char* const unconfirmed = "not converged: the bounds are proved, the point is not confirmed by the solver's own check";
 const char* const no_certificate = "not converged: no certificate, no upper bound is established";
 const char* const not_feasible = "not converged: y is not shown to satisfy the constraints";
+const char* const no_solution = "no solution: no y satisfies the constraints, proved with multipliers";
 const char* const estimate = "solved by the estimate of --gap-rule distance, not certified";
 const char* const diameter = "solved by --gap-rule distance with the diameter of the feasible set, not certified";
 const char* const no_estimate = "not converged under --gap-rule distance: no upper bound is established";

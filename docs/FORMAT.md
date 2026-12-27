@@ -120,8 +120,8 @@ The command
 solves it. The exact maximum is 13/5, at y = (4/5, 2/5, 3/5, 13/5). With the default gap
 of 1e-12 the report gives the two bounds
 
-    bound: b.y                         = 2.599999999999103981654908774515202599887e+00
-    upper bound on the optimum         = 2.600000000000481272622984190258033887190e+00
+    bound: b.y                         = 2.599999999995829642881657438531701652412e+00
+    upper bound on the optimum         = 2.600000000000433624119355818101024438391e+00
 
 its last line is `verdict: optimal, certified`, the exit status is 0, and `out/y.txt`
 holds the four components of y (`docs/OUTPUT.md`). The digits beyond the gap differ from
@@ -603,12 +603,17 @@ line is `verdict: optimal, certified`.
 or line ends: the layout of `y.txt`. For a matrix file n is the number of variables that
 the normalization leaves, the n of its `y.txt`.
 
+These two are files that a user writes. `--hot-start DIR` reads a binary file that an
+earlier run of scone has written (`docs/OPTIONS.md`, "Starting from an earlier run").
+
 ## The files that scone writes
 
 `--out DIR` writes `DIR/y.txt`, in the layout that `--eval-y` reads (a line `<n> 1`,
 then the n components of y, one on a line), and `DIR/out.txt`, seven lines `key =
 value;` with the keys of SDPB's `out.txt`. For a matrix file, `--outDir DIR` writes the
 whole output folder of SDPB. Both are described file by file in `docs/OUTPUT.md`.
+`--save-start DIR` writes the two files from which a later run on a similar problem can go
+on (`docs/OPTIONS.md`, "Starting from an earlier run").
 
 ## Exit status
 
@@ -617,7 +622,7 @@ whole output folder of SDPB. Both are described file by file in `docs/OUTPUT.md`
 | 0 | solved: the result is certified (for `--objectives`: every objective) |
 | 1 | a run that did not end as solved, or a file that is refused |
 | 2 | a bad command line |
-| 3 | the problem is infeasible, as the file shows when it is read, or as its numbers show when the centring meets constraints that cannot hold together |
+| 3 | no y satisfies the constraints: the file shows it when it is read, or its numbers show it when a centring meets constraints that cannot hold together, or the multipliers of the run prove it |
 | 5 | a folder or a file of the output cannot be written: a folder is tested before any work, a file of the result can fail when the result is there |
 
 With `--eval-y` nothing is solved: the status is 0 if the given y satisfies every
